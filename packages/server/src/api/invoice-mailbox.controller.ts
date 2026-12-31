@@ -194,6 +194,10 @@ export class MailboxFilesController {
   @Get()
   @RequiresPermission('incoming_invoice.read')
   list(@CurrentIdentity() identity: RequestIdentity) {
+    // Before the files: a pass that ends in between may have brought one more,
+    // and whoever looks on asks once again.
+    const reading = this.mailboxes.reads(identity.tenantId)
+
     return this.database.readingTenant(identity, async (tx) => {
       const row = await mailboxRow(tx)
       const files = await tx
@@ -224,7 +228,7 @@ export class MailboxFilesController {
             : {
                 problem: row.problem,
                 stopped: row.stopped,
-                reading: this.mailboxes.reads(identity.tenantId),
+                reading,
               },
         files: files.slice(0, filesShown),
         more: files.length > filesShown,

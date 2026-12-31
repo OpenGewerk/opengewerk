@@ -119,7 +119,9 @@ beforeEach(() => {
     }
 
     if (path === '/mailbox-files/notices/put-away') {
-      files = files.filter((each) => each.problem === null)
+      const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
+
+      files = files.filter((each) => !ids.includes(each.id))
     }
 
     if (method === 'PUT' || method === 'DELETE' || path.endsWith('/put-away')) {
@@ -466,7 +468,11 @@ describe('what came by mail', () => {
     await waitFor(() => {
       expect(sent()).toEqual([['POST', '/mailbox-files/notices/put-away', { ids: ['n-1', 'n-2'] }]])
     })
-    expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'n-1.pdf weglegen' })).toBeNull()
+    })
+    expect(screen.getByRole('button', { name: 'n-3.pdf weglegen' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
   })
 
   it('says that the list did not load, and loads it again', async () => {

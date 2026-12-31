@@ -1450,7 +1450,7 @@ describe('a pass over the mailbox', () => {
     expect(await lastUid()).toBe('4')
   })
 
-  it('passes over a mail the server never handed out before, without asking for it again', async () => {
+  it('passes over a mail the server never handed out before, without an hour of tries once more', async () => {
     const at = new Date(Date.now() - 86_400_000)
 
     await save().expect(204)
@@ -1469,7 +1469,7 @@ describe('a pass over the mailbox', () => {
     withheld = 1
     fetched = []
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
-    expect(fetched).toEqual([2])
+    expect(fetched).toEqual([1, 2])
     // Behind both of them, and not in front of them again the next time.
     expect(await lastUid()).toBe('2')
   })
@@ -1485,6 +1485,60 @@ describe('a pass over the mailbox', () => {
     expect((await waiting()).files).toHaveLength(1)
     mails = [...mails, { uid: 2, ...mail }]
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 1 })
+  })
+
+  it('takes a mail for no other that came at the same moment and is as large', async () => {
+    const at = new Date(Date.now() - 86_400_000)
+    const never = mailWith([paper('nie.pdf')])
+    const invoice = mailWith([paper('da.pdf')])
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: never, size: 5_000, arrivedAt: at },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    withheld = 10
+
+    for (let times = 0; times < triesPerMail; times += 1) {
+      await app.get(InvoiceMailboxes).passOverAll()
+    }
+
+    // The other one came between the last pass and the new numbers.
+    numberAnew('8', [...mails, { uid: 0, source: invoice, size: 5_000, arrivedAt: at }])
+    withheld = 1
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
+  })
+
+  it('takes a mail in after all that the server hands out under its new number', async () => {
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([paper()]), arrivedAt: new Date(Date.now() - 86_400_000) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    withheld = 10
+
+    for (let times = 0; times < triesPerMail; times += 1) {
+      await app.get(InvoiceMailboxes).passOverAll()
+    }
+
+    numberAnew('8', mails)
+    withheld = null
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
+  })
+
+  it('does not try a mail for an hour once more that kept failing by what is in it', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    scan = () => ({ state: 'failed', reason: 'Zeit abgelaufen.', reached: true })
+
+    for (let times = 0; times < triesPerMail; times += 1) {
+      await app.get(InvoiceMailboxes).passOverAll()
+    }
+
+    expect((await waiting()).files).toHaveLength(1)
+    numberAnew('8', mails)
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
+    expect((await waiting()).files).toHaveLength(1)
   })
 
   it('passes nothing over in another mailbox, and goes on doing so in the same one', async () => {
@@ -1515,16 +1569,23 @@ describe('a pass over the mailbox', () => {
     await save().expect(204)
     mails = [{ uid: 10, source: mailWith([paper()]) }]
     await pass()
+    // Laid into the folder once more, it is as old as the last time.
+    await daysAgo(15)
+    mails = [{ uid: 11, source: mailWith([paper()]) }]
+    await pass()
+    expect(
+      await count("select 1 from mailbox_mails where created_at > now() - interval '1 day'"),
+    ).toBe(1)
     // A mail nothing was taken from is not kept in mind either.
-    mails = [{ uid: 11, source: mailWith([]) }]
+    mails = [{ uid: 12, source: mailWith([]) }]
     await pass()
     expect(await remembered()).toBe(1)
     await daysAgo(15)
-    mails = [{ uid: 12, source: mailWith([xml()]) }]
+    mails = [{ uid: 13, source: mailWith([xml()]) }]
     await pass()
     expect(await remembered()).toBe(2)
     await daysAgo(17)
-    mails = [{ uid: 13, source: mailWith([xml(ublInvoice.replace('</', '\n</'))]) }]
+    mails = [{ uid: 14, source: mailWith([xml(ublInvoice.replace('</', '\n</'))]) }]
     await pass()
     expect(await remembered()).toBe(1)
     await http().delete('/settings/invoice-mailbox').set('x-test-identity', owner).expect(204)
@@ -1585,7 +1646,9 @@ describe('a pass over the mailbox', () => {
 
     await save().expect(204)
     mails = []
-    closing = new Error('Die Verbindung ist weg.')
+    const broken = new Error('Die Verbindung ist weg.')
+
+    closing = broken
     meanwhile = () => held
     context.answerWithinMs = 50
 
@@ -1594,7 +1657,7 @@ describe('a pass over the mailbox', () => {
       expect(said).not.toHaveBeenCalled()
       goOn()
       await app.get(InvoiceMailboxes).settled()
-      expect(said).toHaveBeenCalledTimes(1)
+      expect(said).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(north), broken)
     } finally {
       // Also where something failed above: the next test clears the tables.
       goOn()

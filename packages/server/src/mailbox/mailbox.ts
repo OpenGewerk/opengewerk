@@ -12,7 +12,7 @@ import {
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq, inArray, lt } from 'drizzle-orm'
+import { and, eq, inArray, lt, or } from 'drizzle-orm'
 
 import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
@@ -113,6 +113,11 @@ export type MailboxPass =
 
 /** A mail of a pass, and whether it was there when the server numbered its mails anew. */
 type MailToTake = FoundMail & { readonly again: boolean }
+
+/** The checksum of a mail once it was fetched, also for whoever only tells of it afterwards. */
+interface Fetched {
+  sha256: string | null
+}
 
 type KeptFile = Awaited<ReturnType<IncomingFiles['fromMail']>>
 
@@ -408,8 +413,10 @@ export class InvoiceMailboxes {
   ): Promise<Counts> {
     const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
 
+    const fetched: Fetched = { sha256: null }
+
     try {
-      const taken = await this.takeMail(tenantId, row, session, mail, null)
+      const taken = await this.takeMail(tenantId, row, session, mail, null, fetched)
 
       this.failures.delete(key)
 
@@ -438,6 +445,7 @@ export class InvoiceMailboxes {
         session,
         mail,
         'Die E-Mail ließ sich auch nach mehreren Versuchen nicht übernehmen. Sie liegt im Postfach.',
+        fetched,
       )
 
       this.failures.delete(key)
@@ -456,16 +464,14 @@ export class InvoiceMailboxes {
     session: MailboxSession,
     mail: MailToTake,
     givenUp: string | null,
+    fetched: Fetched,
   ): Promise<Counts> {
     // Only what is read again: a mail somebody laid into the folder once more
     // is one they want to have read.
     const passedOver = async (sha256: string) =>
       mail.again && (await this.passedOver(tenantId, row, session, mail, sha256))
     const nothing = { invoices: 0, files: 0, refused: 0 }
-
-    if (await passedOver(checksumOf(mail, null))) {
-      return nothing
-    }
+    let toldBefore = false
 
     const taken: Taken[] = []
     let problem =
@@ -475,13 +481,31 @@ export class InvoiceMailboxes {
         : null)
     const source =
       problem === null
-        ? await session.source(mail.uid).catch((error: unknown) => {
+        ? await session.source(mail.uid).catch(async (error: unknown) => {
+            // Told before that the server does not hand it over: no hour of tries once more.
+            if (error instanceof MailboxUnreachable && (await passedOver(checksumOf(mail, null)))) {
+              toldBefore = true
+
+              return null
+            }
+
             throw error instanceof MailboxUnreachable ? new MailNotHandedOver(error.message) : error
           })
         : null
-    const sha256 = checksumOf(mail, source)
 
-    if (source !== null && (await passedOver(sha256))) {
+    if (toldBefore) {
+      return nothing
+    }
+
+    if (source !== null) {
+      fetched.sha256 = checksumOf(mail, source)
+    }
+
+    // By its bytes wherever there are any: two mails may well have the same
+    // size and the same moment, and one of them an invoice nobody saw yet.
+    const sha256 = fetched.sha256 ?? checksumOf(mail, null)
+
+    if (givenUp === null && (await passedOver(sha256))) {
       return nothing
     }
 
@@ -845,8 +869,12 @@ async function remember(tx: TenantTransaction, tenantId: TenantId, sha256: strin
 
   before.setUTCDate(before.getUTCDate() - daysRemembered)
 
-  await tx.delete(mailboxMails).where(lt(mailboxMails.createdAt, before))
-  await tx.insert(mailboxMails).values({ tenantId, mailSha256: sha256 }).onConflictDoNothing()
+  // With the mail itself, if it was laid into the folder once more: it is as
+  // old as the last time.
+  await tx
+    .delete(mailboxMails)
+    .where(or(lt(mailboxMails.createdAt, before), eq(mailboxMails.mailSha256, sha256)))
+  await tx.insert(mailboxMails).values({ tenantId, mailSha256: sha256 })
 }
 
 /**
