@@ -53,8 +53,13 @@ const today = berlinClock(new Date()).day
 const year = today.slice(0, 4)
 const everything = ['read:ledger', 'read:documents', 'read:periods']
 
-const drawing = new TextEncoder().encode('%PDF-1.7 Probedruck')
-const standIn: Renderer = () => Promise.resolve(drawing)
+/** Every print is another one, as it is outside: the same bytes would hide whose they are. */
+let prints = 0
+const standIn: Renderer = () => {
+  prints += 1
+
+  return Promise.resolve(new TextEncoder().encode(`%PDF-1.7 Probedruck ${String(prints)}`))
+}
 
 type Body = Record<string, unknown>
 interface Page {
@@ -442,6 +447,7 @@ describe('accounts and balances for a tax firm', () => {
     expect(items.find((item) => item['number'] === '1400')).toMatchObject({
       account_type: 'receivable',
     })
+    expect(items.find((item) => item['number'] === '1776')).toMatchObject({ account_type: 'tax' })
   })
 })
 
@@ -483,8 +489,10 @@ describe('what is open for a tax firm', () => {
          select tenant_id, '${row}', content from document_snapshots where document_id = '${final.id}';
        insert into payments (id, tenant_id, customer_id, received_on, amount_cents, account, reversed_on, reversed_at)
          values ('${row}', '${north}', '${customer}', '2025-06-10', 19000, 'bank', '2025-08-01', now());
-       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
-         values ('${north}', '${row}', 'invoice', '${row}', 19000, '2025-06-10');
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, discount_cents,
+                                        allocated_on, discount_split, correction_id, split)
+         values ('${north}', '${row}', 'invoice', '${row}', 18000, 1000, '2025-06-10', '{}', null, null),
+                ('${north}', '${row}', 'release', '${row}', 4000, 0, '2025-07-01', null, '${row}', '{}');
        commit;`,
     )
 
@@ -496,9 +504,11 @@ describe('what is open for a tax firm', () => {
     expect([
       await open('2025-05-01'),
       await open('2025-05-02'),
+      // Nineteen thousand with the discount, of which four were given back later.
       await open('2025-06-10'),
+      await open('2025-07-01'),
       await open('2025-08-01'),
-    ]).toEqual([undefined, 119_000, 100_000, 119_000])
+    ]).toEqual([undefined, 119_000, 100_000, 104_000, 119_000])
     await admin.query(
       `begin; set local session_replication_role = replica;
        delete from payment_allocations where payment_id = '${row}'; delete from payments where id = '${row}';
@@ -806,12 +816,12 @@ describe('what a business buys, for a tax firm', () => {
   })
 
   it('was paid until the day the payment was cancelled', async () => {
-    const id = await bill('W-2', {})
+    const id = await bill('W-2', { discounts: [{ until: '2026-06-30', hundredths: 200 }] })
     const { id: payment } = await call(
       'post',
       `/incoming-invoices/${id}/payments`,
       201,
-      { version: 2, paidOn: '2026-06-10', amountCents: 11_900, discountCents: 0 },
+      { version: 2, paidOn: '2026-06-10', amountCents: 11_662, discountCents: 238 },
       boss,
     )
 
@@ -857,6 +867,47 @@ describe('what a business buys, for a tax firm', () => {
     expect(new Set(body['journal_entry_ids'] as string[])).toEqual(
       new Set(its.map((item) => item['id'])),
     )
+
+    // Asked for April, the journal has the goods, and neither March nor May.
+    const april = await page('/journal?from=2026-04-01&to=2026-04-30', firm)
+
+    expect(new Set(april.items.map((item) => item['booking_date']))).toEqual(
+      new Set(['2026-04-10']),
+    )
+  })
+
+  it('is open the other way round where the supplier owes it', async () => {
+    const id = await bill('W-7', { creditNote: true })
+
+    expect(await openOn('2026-06-10', id)).toBe(-11_900)
+  })
+
+  it('may be booked on an account of its own, with the name it gave it', async () => {
+    await call(
+      'post',
+      '/settings/chart/accounts',
+      201,
+      { chart: 'skr03', number: '3401', name: 'Kabel' },
+      boss,
+    )
+    await bill('W-8', {
+      positions: [
+        { account: '3401', tax: 'standard', netCents: 20_000, taxCents: 3_800, jobId: null },
+      ],
+    })
+
+    const accounts = (await page('/accounts?limit=500', firm)).items
+    const balances = (await page(`/balances?as_of=${today}`, firm)).items
+
+    expect(accounts.find((item) => item['number'] === '3401')).toMatchObject({
+      name: 'Kabel',
+      account_type: 'expense',
+      is_active: true,
+    })
+    expect(balances.find((item) => item['account_number'] === '3401')).toMatchObject({
+      account_name: 'Kabel',
+      balance_cents: 20_000,
+    })
   })
 
   it('is there once it is in the books, and neither before nor when it was refused', async () => {
@@ -915,27 +966,69 @@ describe('what a business buys, for a tax firm', () => {
     await ask(`/documents/${other}/files/${sha256}`, firm).expect(404)
   })
 
-  it('stands in a month that says it is closed, and since when', async () => {
-    await admin.query(
-      `insert into journal_periods (tenant_id, year, month, locked_at)
-         values ($1, 2026, 3, now())`,
-      [west],
-    )
+  it('stands in a month that says it is closed and handed in, and since when', async () => {
+    const set = (key: string, value: number, from: string) =>
+      admin.query(
+        `insert into tenant_parameters (tenant_id, key, value, unit, valid_from)
+           values ($1, $2, $3, $4, $5)`,
+        [west, key, value, key === 'vat_return.months' ? 'months' : 'flag', from],
+      )
+
+    await set('vat_return.months', 1, '2026-01-01')
+    await set('vat_return.extension', 1, '2026-04-01')
+
+    const { figures } = await call('get', '/vat-returns/2026-03', 200, {}, boss)
+
+    await call('post', '/vat-returns/2026-03/filing', 201, { filedOn: '2026-04-12', figures }, boss)
 
     const { rows } = await admin.query<{ since: Date }>(
       'select locked_at as since from journal_periods where tenant_id = $1',
       [west],
     )
-
     const { items } = await page('/periods?year=2026', firm)
     const month = (name: string) => items.find((item) => item['identifier'] === name)
 
     expect(month('2026-03')).toMatchObject({
       is_locked: true,
       locked_at: `${rows[0]?.since.toISOString().slice(0, 19) ?? ''}Z`,
+      vat_return: {
+        status: 'submitted',
+        is_preview: false,
+        submitted_at: '2026-04-12T00:00:00Z',
+        permanent_extension: false,
+      },
     })
-    expect(month('2026-04')).toMatchObject({ is_locked: false })
+    expect(month('2026-04')).toMatchObject({
+      is_locked: false,
+      vat_return: { status: 'draft', permanent_extension: true },
+    })
     expect(month('2026-04')).not.toHaveProperty('locked_at')
+  })
+
+  it('stands in a quarter that is closed with the last of its months', async () => {
+    const quarter = async () =>
+      (
+        await database.readingTenant({ tenantId: west, reason: 'tax-firm' }, (tx) =>
+          periodsPage(tx, '2027-04-10' as IsoDate, 2027, { limit: 100, cursor: null }),
+        )
+      ).items.find((item) => item.identifier === '2027-Q1')
+    const closed = (month: number, on: string) =>
+      planted(
+        `insert into journal_periods (tenant_id, year, month, locked_at)
+           values ('${west}', 2027, ${String(month)}, '${on}T08:30:00Z')`,
+      )
+
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, value, unit, valid_from)
+         values ($1, 'vat_return.months', 3, 'months', '2027-01-01')`,
+      [west],
+    )
+    await closed(1, '2027-02-03')
+    await closed(3, '2027-04-02')
+    expect(await quarter()).toMatchObject({ is_locked: false, locked_at: null })
+    // Closed last, though it is not the last month.
+    await closed(2, '2027-04-05')
+    expect(await quarter()).toMatchObject({ is_locked: true, locked_at: '2027-04-05T08:30:00Z' })
   })
 })
 
@@ -985,6 +1078,22 @@ describe('a document for a tax firm', () => {
     expect(answer.headers['content-disposition']).toBe('attachment')
     await ask(path.replace(/[0-9a-f]{8}$/, '00000000')).expect(404)
     await ask(path, await connected(['read:ledger'])).expect(403)
+  })
+
+  it('names its own files and gives out no other one, of the same customer neither', async () => {
+    const [one, other] = [await issued(customer), await issued(customer)]
+    const of = async (id: string) =>
+      (
+        (await ask(`/documents/${id}`).expect(200)).body as { files: { sha256: string }[] }
+      ).files.map((file) => file.sha256)
+    const [its, theirs] = [await of(one.id), await of(other.id)]
+
+    expect(its).toHaveLength(1)
+    expect(theirs).toHaveLength(1)
+    expect(its).not.toEqual(theirs)
+    expect(await of(one.id)).toEqual(its)
+    await ask(`/documents/${one.id}/files/${its[0] ?? ''}`).expect(200)
+    await ask(`/documents/${one.id}/files/${theirs[0] ?? ''}`).expect(404)
   })
 
   it('gives out each of its files, also where the one beside it is damaged', async () => {
@@ -1082,6 +1191,24 @@ describe('a document for a tax firm', () => {
 
     await ask(`/documents/${String(draft)}`).expect(404)
     await ask('/documents/keiner').expect(404)
+
+    // What went to a customer and belongs to no books.
+    const quote = newId<'document'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       create temp table moved on commit drop as select * from documents where id = '${final.id}';
+       update moved set id = '${quote}', number = 'AN-1', kind = 'quote';
+       insert into documents select * from moved;
+       insert into document_snapshots (tenant_id, document_id, content)
+         select tenant_id, '${quote}', content from document_snapshots where document_id = '${final.id}';
+       commit;`,
+    )
+    await ask(`/documents/${quote}`).expect(404)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from document_snapshots where document_id = '${quote}'; delete from documents where id = '${quote}'; commit;`,
+    )
 
     const elsewhere = await connected(everything, somebody(south, 'moritz', 'owner'))
 

@@ -9,7 +9,7 @@ import { renewalDays, roleKeys, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { migrationsFolder } from '../database/migrations.js'
 import {
@@ -396,10 +396,26 @@ describe('a token', () => {
 
     await redeem(code).expect(200)
 
+    const lookups = vi.spyOn(database, 'forInstance')
     const answers = await Promise.all(Array.from({ length: 20 }, () => redeem('0000-0000')))
 
     expect(answers.filter(({ status }) => status === 400)).toHaveLength(10)
     expect(answers.filter(({ status }) => status === 429)).toHaveLength(10)
+    // Neither the answer nor the good code among them would say so: the rest is not looked up at all.
+    expect(lookups).toHaveBeenCalledTimes(10)
+    lookups.mockRestore()
+  })
+
+  it('is handed to every firm of an address that asks at the same moment', async () => {
+    const pairs = []
+
+    for (let firm = 0; firm < 12; firm += 1) {
+      pairs.push((await connected()).pair)
+    }
+
+    const answers = await Promise.all(pairs.map((pair) => renew(pair)))
+
+    expect(answers.map(({ status }) => status)).toEqual(pairs.map(() => 200))
   })
 })
 
@@ -538,6 +554,9 @@ describe('what a firm asks', () => {
     expect((await admin.query('select status_code from access_log')).rows).toEqual([
       { status_code: 304 },
     ])
+
+    // The log has that line now, so the state from before is an old one.
+    await log(pair.access_token, { 'If-None-Match': etag }, '?limit=1').expect(200)
   })
 
   it('goes nowhere when its line cannot be written', async () => {

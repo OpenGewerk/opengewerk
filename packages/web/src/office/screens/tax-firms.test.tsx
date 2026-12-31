@@ -201,7 +201,9 @@ describe('the firms read anew and not answered', () => {
     expect(await screen.findByRole('button', { name: again })).toBeTruthy()
     expect(screen.getByText('Verbunden')).toBeTruthy()
     failing = null
+    firms = [{ ...connected, name: 'Kanzlei Herbst' }]
     await userEvent.click(screen.getByRole('button', { name: again }))
+    expect(await screen.findByText('Kanzlei Herbst')).toBeTruthy()
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: again })).toBeNull()
     })

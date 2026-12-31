@@ -99,6 +99,8 @@ function yearAsked(query: Asked): number | null {
 @Controller('api/kanzlei/v1')
 export class TaxFirmApiController {
   private readonly tries = new Map<string, readonly number[]>()
+  /** The last try of an address that is still being looked up. */
+  private readonly turns = new Map<string, Promise<void>>()
 
   constructor(
     private readonly database: Database,
@@ -149,25 +151,48 @@ export class TaxFirmApiController {
     }
 
     const form = Object.fromEntries(new URLSearchParams(body?.toString('utf8') ?? ''))
-    const granted = await grantToken(this.database, form, new Date())
 
-    if (!('error' in granted)) {
-      response.status(200)
+    return this.inTurn(address, async () => {
+      // Looked up again: others from this address may have been refused meanwhile.
+      const refusals = this.refusalsOf(address)
+
+      if (refusals.length >= triesAllowed) {
+        return this.tooMany(response, address)
+      }
+
+      const granted = await grantToken(this.database, form, new Date())
+
+      if ('error' in granted) {
+        this.refuse(address, [...refusals, Date.now()])
+        response.status(400)
+      } else {
+        response.status(200)
+      }
 
       return granted
+    })
+  }
+
+  /**
+   * One try of an address after the other: many at the same moment would all
+   * be looked up before the first of them counts as refused.
+   */
+  private async inTurn<Result>(address: string, work: () => Promise<Result>): Promise<Result> {
+    const mine = (this.turns.get(address) ?? Promise.resolve()).then(work)
+    const done = mine.then(
+      () => undefined,
+      () => undefined,
+    )
+
+    this.turns.set(address, done)
+
+    try {
+      return await mine
+    } finally {
+      if (this.turns.get(address) === done) {
+        this.turns.delete(address)
+      }
     }
-
-    // Looked up again: others from this address may have been refused meanwhile.
-    const refusals = this.refusalsOf(address)
-
-    if (refusals.length >= triesAllowed) {
-      return this.tooMany(response, address)
-    }
-
-    this.refuse(address, [...refusals, Date.now()])
-    response.status(400)
-
-    return granted
   }
 
   /** When this address was refused lately, the oldest first. */
