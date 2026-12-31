@@ -394,12 +394,14 @@ describe('money that came in', () => {
 
   it('asks for a look where the fee of a reminder is as much as one of its invoices', () => {
     const remindedBy = ['MA-2026-0007']
-    const told = (invoiceCents: number) =>
+    const told = (...invoiceCents: readonly number[]) =>
       bankProposals(came(10_500, 'RE-2026-0041 MA-2026-0007'), {
         ...nothing,
         receivables: [
           receivable('RE-2026-0041', 10_000, { remindedBy }),
-          receivable('RE-2026-0042', invoiceCents, { remindedBy }),
+          ...invoiceCents.map((cents, at) =>
+            receivable(`RE-2026-005${String(at)}`, cents, { remindedBy }),
+          ),
           receivable('MA-2026-0007', 500, { reminder: true }),
         ],
       }).map((proposal) => [
@@ -413,6 +415,10 @@ describe('money that came in', () => {
       [['RE-2026-0041', 'MA-2026-0007'], false, 'der Betrag passt mehrfach'],
     ])
     expect(told(600)).toEqual([[['RE-2026-0041', 'MA-2026-0007'], true, 'der Betrag stimmt']])
+    // Also where the reminder asks for more than these.
+    expect(told(500, 700)).toEqual([
+      [['RE-2026-0041', 'MA-2026-0007'], false, 'der Betrag passt mehrfach'],
+    ])
   })
 
   it('goes to the invoices of a reminder before its fee, in whatever order they come', () => {
@@ -480,10 +486,35 @@ describe('money that came in', () => {
     expect(told(9_800, [20_000, 10_000], 0, 'MA-2026-0007', discount)).toEqual([
       [['RE-2026-0102'], true, 'der Betrag stimmt abzüglich Skonto'],
     ])
+    // The discount of another one makes no second choice of the same.
+    expect(
+      bankProposals(came(5_000, 'MA-2026-0007'), {
+        ...nothing,
+        receivables: [
+          receivable('RE-2026-0101', 10_000, { remindedBy, discount }),
+          receivable('RE-2026-0102', 5_000, { remindedBy }),
+        ],
+      }),
+    ).toMatchObject([{ shares: [{ number: 'RE-2026-0102' }], exact: true }])
+    // One with nothing left but its discount takes no money.
+    expect(told(9_800, [200, 10_000], 0, 'MA-2026-0007', discount)).toEqual([
+      [['RE-2026-0102'], true, 'der Betrag stimmt abzüglich Skonto'],
+    ])
+    // All of it is all of it, however many there are.
+    expect(
+      told(
+        1_300,
+        Array.from({ length: 13 }, () => 100),
+      )[0]?.[1],
+    ).toBe(true)
     // Of so many nobody knows whether it is the only one.
     expect(told(9, [9, ...Array.from({ length: 12 }, () => 100)])).toEqual([
       [['RE-2026-0101'], false, 'der Betrag passt mehrfach'],
     ])
+    // An invoice less its discount beside the one it names, which is less its own as well.
+    expect(
+      told(19_600, [10_000, 10_000, 30_000], 0, 'RE-2026-0101 MA-2026-0007', discount)[0],
+    ).toEqual([['RE-2026-0101', 'RE-2026-0102'], true, 'der Betrag stimmt abzüglich Skonto'])
     // An invoice it names goes before another one that is as much.
     expect(told(11_900, [20_000, 11_900], 0, 'RE-2026-0101 MA-2026-0007')).toEqual([
       [['RE-2026-0101'], false, 'es ist weniger als offen'],
@@ -556,6 +587,15 @@ describe('money that came in', () => {
         [receivable('RE-2026-0042', 10_550, { remindedBy })],
       )[0],
     ).toEqual([['p-4'], false])
+    // Beside the invoices the bank names it is one of the payments that are together this amount.
+    expect(
+      told(20_550, 'RE-2026-0041 RE-2026-0043 MA-2026-0007', [
+        invoice,
+        paid('p-5', 10_000, ['RE-2026-0042']),
+        paid('p-8', 10_000, ['RE-2026-0043']),
+        fee,
+      ]),
+    ).toEqual([[['p-1', 'p-8', 'p-2'], true]])
     // And with one on account it goes behind the invoices the reminder asks for.
     expect(
       told(20_000, 'MA-2026-0007', [
@@ -723,6 +763,35 @@ describe('money that came in', () => {
         ['RE-2026-0044', 49_000],
       ])[0],
     ).toEqual([['41', '42'], false])
+    // Its fee and its discount count with it.
+    const discount = { amountCents: 1_000, lastDay: day('2026-12-24') }
+    const booked = two.map(([id, amountCents]) =>
+      recorded(id, {
+        amountCents,
+        on: day('2026-11-20'),
+        numbers: [`RE-2026-00${id}`],
+        remindedBy: ['MA-2026-0007'],
+      }),
+    )
+    const beside = (...receivables: readonly OpenReceivable[]) =>
+      bankProposals(came(119_000, 'MA-2026-0007'), { ...nothing, recorded: booked, receivables })[0]
+        ?.exact
+    const remindedBy = ['MA-2026-0007']
+
+    expect(beside(receivable('RE-2026-0043', 70_000, { remindedBy }))).toBe(true)
+    expect(beside(receivable('RE-2026-0043', 70_000, { remindedBy, discount }))).toBe(false)
+    expect(
+      beside(
+        receivable('RE-2026-0043', 68_500, { remindedBy }),
+        receivable('MA-2026-0007', 500, { reminder: true }),
+      ),
+    ).toBe(false)
+    expect(
+      beside(
+        receivable('RE-2026-0043', 68_500, { remindedBy }),
+        receivable('MA-2026-0008', 500, { reminder: true }),
+      ),
+    ).toBe(true)
     // Of more than are put together in every way nobody knows.
     expect(
       remindedOf(
