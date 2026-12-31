@@ -159,6 +159,7 @@ export function TableFilePanel({
         ref={picker}
         type="file"
         accept={acceptedFiles}
+        disabled={busy || locked}
         aria-label="Datei wählen"
         className="sr-only"
         onChange={(event) => {

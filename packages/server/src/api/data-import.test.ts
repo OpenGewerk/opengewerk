@@ -440,11 +440,12 @@ describe('a list that goes out', () => {
         ['Kunde', 'Anschrift des Kunden', 'Bezeichnung', 'Straße', 'Ort'],
         ['Anna Berg', 'Hafenstraße 12, 20457 Hamburg', 'Haus', 'Kai 1', 'Hamburg'],
         ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 2', 'Hamburg'],
-        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 3', 'Hamburg'],
+        // No street, and still told by its town.
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', '', 'Bremen'],
       ],
       contacts: [
         ['Kunde', 'Anschrift des Kunden', 'Objekt', 'Anschrift des Objekts', 'Nachname'],
-        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 3, Hamburg', 'Jensen'],
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Bremen', 'Jensen'],
         ['Anna Berg', 'Hafenstraße 12, 20457 Hamburg', '', '', 'Thal'],
       ],
       installations: [
@@ -499,7 +500,7 @@ describe('a list that goes out', () => {
     expect(await tree()).toEqual(before)
     expect(before.map((row) => Object.values(row))).toEqual([
       ['Am Deich', 'Kai', '2', null, 'Box'],
-      ['Am Deich', 'Kai', '3', 'Jensen', null],
+      ['Am Deich', null, null, 'Jensen', null],
       ['Hafenstraße', 'Kai', '1', 'Thal', null],
     ])
   })
@@ -616,7 +617,24 @@ describe('what a list that goes out holds', () => {
     expect(await rowsOf('select number, unit from articles order by number')).toEqual(stored)
   })
 
-  it('is no more than fits, and is refused without being read as a whole', async () => {
+  it.each(importKinds)(
+    'is asked for with a limit, so that no list is read as a whole: %s',
+    async (kind) => {
+      const asked: string[] = []
+
+      holdQuery((text, values) => {
+        asked.push(`${text} -- ${JSON.stringify(values)}`)
+
+        return false
+      })
+      await database.readingTenant({ tenantId: north, userId: 'lena' } as never, (tx) =>
+        exportOf(tx, kind, 'csv', '2026-12-31' as never, 4_710),
+      )
+      expect(asked.filter((text) => / limit \$\d+ -- .*\b4711\]$/.test(text))).toHaveLength(1)
+    },
+  )
+
+  it('is refused when it is more than fits', async () => {
     await take('customers', [['Name'], ['Anna'], ['Berta'], ['Clara']])
 
     const reading = (most: number) =>

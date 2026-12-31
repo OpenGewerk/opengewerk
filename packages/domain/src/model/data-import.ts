@@ -623,6 +623,19 @@ export function likelySameCustomer(one: CustomerTraits, other: CustomerTraits): 
 /** How many at one address a row is compared with by parts of their names, whatever words it has. */
 const mostNeighbours = 300
 
+/** The longest name whose parts are all remembered: 63 of them, and nobody's name has more words. */
+const mostWords = 6
+
+/** Every choice among the words of a name, in their order, with the whole of it; none for a longer one. */
+function partsOf(words: ReadonlySet<string>): readonly string[] {
+  return words.size > mostWords
+    ? []
+    : [...words].reduce<string[]>(
+        (parts, word) => [...parts, word, ...parts.map((part) => `${part} ${word}`)],
+        [],
+      )
+}
+
 interface Neighbour {
   readonly keys: CustomerKeys
   readonly said: string
@@ -631,8 +644,9 @@ interface Neighbour {
 /**
  * The customers there are, by what can make a new one the same. Asked for
  * every row of a list: a house with a thousand tenants is not compared
- * tenant by tenant. Names that are alike share a word, so only those that do
- * are looked at, and the same name is found among any number.
+ * tenant by tenant. A name that is alike is a part of the other, and the
+ * parts are remembered, so that it is found among any number. Only names of
+ * more than six words are looked for among those that share a word with them.
  */
 function knownCustomers() {
   const said = new Map<string, string>()
@@ -681,6 +695,14 @@ function knownCustomers() {
         remember(`a ${keys.place} ${keys.name}`, words)
       }
 
+      if (keys.place !== '' && keys.name !== '') {
+        remember(`w ${keys.place} ${[...keys.words].join(' ')}`, words)
+
+        for (const part of partsOf(keys.words)) {
+          remember(`o ${keys.place} ${part}`, words)
+        }
+      }
+
       const neighbour = { keys, said: words }
 
       for (const word of keys.place === '' ? [] : keys.words) {
@@ -702,6 +724,11 @@ function knownCustomers() {
           : (said.get(`a ${keys.place} ${keys.name}`) ??
             // One of the same name that has no address.
             said.get(`a  ${keys.name}`) ??
+            // One whose name holds all of this one, or is a part of it.
+            said.get(`o ${keys.place} ${[...keys.words].join(' ')}`) ??
+            partsOf(keys.words)
+              .map((part) => said.get(`w ${keys.place} ${part}`))
+              .find((words) => words !== undefined) ??
             nearest(keys).find((each) => alikeInName(keys, each.keys))?.said)) ??
         null
       )

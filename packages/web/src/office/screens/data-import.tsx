@@ -17,7 +17,7 @@ import {
   TableFilePanel,
 } from '@opengewerk/platform-web/office'
 import { useRights } from '@opengewerk/platform-web/session'
-import { useSync } from '@opengewerk/platform-web/sync'
+import { RequestRefused, useSync } from '@opengewerk/platform-web/sync'
 import { Check, ChevronDown, Download, Eye } from 'lucide-react'
 import { useRef, useState } from 'react'
 
@@ -113,6 +113,9 @@ function Export({ kinds }: { readonly kinds: readonly ImportKind[] }) {
     </Panel>
   )
 }
+
+const unsure =
+  'Vom Server kam keine Antwort. Vielleicht ist alles schon übernommen: Eine neue Vorschau zeigt, was schon da ist.'
 
 function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
   const client = useSync()
@@ -282,7 +285,19 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
             onClick={() => {
               setWriting(true)
               void step(async () => {
-                setDone(await takeDataImport({ kind, sheet, mapping, still: [...still] }))
+                try {
+                  setDone(await takeDataImport({ kind, sheet, mapping, still: [...still] }))
+                } catch (error) {
+                  if (error instanceof RequestRefused && error.status < 500) {
+                    throw error
+                  }
+
+                  // No answer of the server: it may have written. A second
+                  // click would write the doubles somebody wanted once more.
+                  choose(mapping)
+                  setProblem(unsure)
+                }
+
                 // The lists of the office are read from this device.
                 void client.synchronise().catch(() => undefined)
               }).finally(() => {

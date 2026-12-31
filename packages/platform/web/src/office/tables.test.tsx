@@ -149,6 +149,8 @@ describe('the file a table is taken from', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Andere Datei' }).disabled).toBe(
       true,
     )
+    // Reached by the keyboard as well, though nobody sees it.
+    expect(screen.getByLabelText<HTMLInputElement>('Datei wählen').disabled).toBe(true)
   })
 })
 

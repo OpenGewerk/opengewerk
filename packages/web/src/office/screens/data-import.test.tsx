@@ -42,6 +42,7 @@ const planned: readonly ShownRow[] = [
 
 let role: string
 let refused: string | null
+let refusedAs: number
 let plan: readonly ShownRow[]
 let held: Promise<void> | null
 let heldAt: string
@@ -72,6 +73,7 @@ beforeEach(() => {
   synchronise.mockClear()
   role = 'owner'
   refused = null
+  refusedAs = 422
   plan = planned
   held = null
   heldAt = '/data-import/plan'
@@ -100,7 +102,7 @@ beforeEach(() => {
     }
 
     if (path === '/data-import' && refused !== null) {
-      return new Response(JSON.stringify({ message: refused }), { status: 422 })
+      return new Response(JSON.stringify({ message: refused }), { status: refusedAs })
     }
 
     const answers: Readonly<Record<string, unknown>> = {
@@ -181,6 +183,21 @@ describe('taking a list over', () => {
     expect(sent('/data-import')).toHaveLength(2)
   })
 
+  it('asks for a new preview where the rows may be written already', async () => {
+    refused = 'Bad Gateway'
+    refusedAs = 502
+    open()
+    await choose()
+    await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Zeile 3/ }))
+    await userEvent.click(screen.getByRole('button', { name: '2 Kunden übernehmen' }))
+    expect(await screen.findByText(/Vielleicht ist alles schon übernommen/)).toBeTruthy()
+    // Nothing to press again, and nothing wanted any more.
+    expect(screen.queryByRole('button', { name: /übernehmen$/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
+    expect(await screen.findByRole('button', { name: '1 Kunde übernehmen' })).toBeTruthy()
+  })
+
   it('shows no preview of columns that were chosen differently meanwhile', async () => {
     let answer = () => undefined as void
 
@@ -229,6 +246,13 @@ describe('taking a list over', () => {
     await choose()
     await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
     await userEvent.click(await screen.findByRole('button', { name: '1 Kunde übernehmen' }))
+
+    await userEvent.upload(
+      screen.getByLabelText('Datei wählen', { selector: 'input' }),
+      new File(['y'], 'andere.xlsx'),
+      { applyAccept: false },
+    )
+    expect(calls.filter((each) => each.path === '/data-import/file')).toHaveLength(1)
 
     for (const name of ['Was steht in der Tabelle?', 'Blatt', 'Feld für Firma']) {
       expect([name, (screen.getByLabelText(name) as HTMLSelectElement).disabled]).toEqual([

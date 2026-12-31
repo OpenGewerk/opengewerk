@@ -376,7 +376,8 @@ async function cellsOf(
             customer: customers.name,
             customerAt: placeOf(customers),
             site: sites.designation,
-            siteAt: placeOf(sites),
+            // Its id first: Drizzle takes a joined object whose first column is null for none.
+            siteAt: { id: sites.id, ...placeOf(sites) },
           })
           .from(contacts)
           .leftJoin(sites, eq(sites.id, contacts.siteId))

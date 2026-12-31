@@ -1,4 +1,10 @@
-import { cellText, suggestedMapping, tableColumns, tableRecords } from '@opengewerk/platform-domain'
+import {
+  cellText,
+  suggestedMapping,
+  tableColumns,
+  tableHeadKey,
+  tableRecords,
+} from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -241,6 +247,22 @@ describe('a list of customers', () => {
         ['Berg', 'Kai 1', '20457'],
       ]).at(-1)?.reason,
     ).toBe('Steht wohl schon in Zeile 402.')
+  })
+
+  it('finds a part of a name behind any number that share its words', () => {
+    const house = [
+      ...Array.from({ length: 400 }, (_, index) => `Anna A${String(index)}`),
+      ...Array.from({ length: 400 }, (_, index) => `Berg B${String(index)}`),
+    ]
+    const last = (there: string, row: string) =>
+      plan('customers', [
+        ['Kunde', 'Straße', 'PLZ'],
+        ...[...house, there, row].map((name) => [name, 'Kai 1', '20457']),
+      ]).at(-1)?.reason
+
+    expect(last('Berg', 'Anna Berg')).toBe('Steht wohl schon in Zeile 802.')
+    expect(last('Anna Berg Thal', 'Anna Berg')).toBe('Steht wohl schon in Zeile 802.')
+    expect(last('Anna Thal', 'Anna Berg')).toBeNull()
   })
 
   // A fraction of a second; compared word by word it was more than twenty.
@@ -578,7 +600,7 @@ describe('the fields of a list', () => {
     for (const kind of importKinds) {
       const { fields } = importKindWords[kind]
       const names = fields.flatMap((field) => [
-        ...new Set([field.label, ...(field.names ?? [])].map((name) => name.toLowerCase())),
+        ...new Set([field.label, ...(field.names ?? [])].map((name) => tableHeadKey(name))),
       ])
 
       expect([kind, new Set(fields.map((field) => field.key)).size]).toEqual([kind, fields.length])
