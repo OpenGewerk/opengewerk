@@ -108,7 +108,8 @@ export const mailboxFiles = pgTable(
  * The mails something was taken from or told of (#1502), by a checksum and
  * nothing that says whose they were. Read again after the server numbered its
  * mails anew, none of them is told twice, and what was put away stays away.
- * They go once no mail of that age is read again.
+ * Once no mail of that age is read again, they go with the next one something
+ * is taken from.
  */
 export const mailboxMails = pgTable(
   'mailbox_mails',

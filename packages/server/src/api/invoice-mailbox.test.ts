@@ -2039,10 +2039,18 @@ describe('a file that waits', () => {
     const ids = files.filter((file) => file.fileName !== 'c.pdf').map((file) => file.id)
 
     expect(ids).toHaveLength(3)
-    await putAway({ ids }, technician).expect(403)
-    await putAway({ ids }, as(north, 'bookkeeping')).expect(204)
+
+    // Refused, and nothing gone all the same.
+    for (const who of [technician, as(north, 'tax_adviser'), as(north, 'tax_auditor')]) {
+      await putAway({ ids }, who).expect(403)
+      expect(await names()).toHaveLength(4)
+    }
+
     // Each business puts away its own.
     await putAway({ ids: files.map((file) => file.id) }, as(south, 'owner')).expect(204)
+    expect(await names()).toHaveLength(4)
+    await putAway({ ids }, as(north, 'bookkeeping')).expect(204)
+    expect(await names()).toEqual(['Rechnung 4711.pdf', 'c.pdf'])
 
     for (const body of [
       {},
