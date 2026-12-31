@@ -77,13 +77,21 @@ const plain = (text: string | null | undefined): string | null => {
   return line === '' ? null : line
 }
 
-/** The kind of a file an invoice can be, from its bytes first; null for a picture, a signature and the rest. */
+/**
+ * The kind of a file an invoice can be, from its bytes first; null for a
+ * picture, a signature and the rest. One that only says it is a PDF, empty or
+ * damaged, is told and not passed over: it may be the invoice.
+ */
 function kindOf(name: string, mimeType: string, bytes: Uint8Array): MailFile['kind'] | null {
   if (isPdf(bytes)) {
     return 'pdf'
   }
 
-  return xmlTypes.has(mimeType) || /\.xml$/i.test(name) ? 'xml' : null
+  if (xmlTypes.has(mimeType) || /\.xml$/i.test(name)) {
+    return 'xml'
+  }
+
+  return mimeType === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf' : null
 }
 
 /** The sender, the subject and the files of a mail an invoice can be, also of one forwarded as a whole. */
@@ -112,9 +120,7 @@ export async function readMail(source: Uint8Array, tenantId: string): Promise<Re
       const bytes = new Uint8Array(content)
       const kind = kindOf(filename ?? '', mimeType, bytes)
 
-      return kind === null || bytes.byteLength === 0
-        ? []
-        : [{ name: endingIn(filename ?? 'Anhang', [kind]), bytes, kind }]
+      return kind === null ? [] : [{ name: endingIn(filename ?? 'Anhang', [kind]), bytes, kind }]
     }),
   }
 }

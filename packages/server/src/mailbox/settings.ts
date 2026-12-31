@@ -110,6 +110,17 @@ async function settingsLock(tx: TenantTransaction, tenantId: TenantId): Promise<
   )
 }
 
+/**
+ * Many readers beside each other, and none beside a writer: the row and the
+ * password are two statements. Saved between the two, the new password would
+ * go to the server from before.
+ */
+async function settingsRead(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock_shared(hashtextextended(${`invoice-mailbox:${tenantId}`}, 0))`,
+  )
+}
+
 export type MailboxRow = typeof invoiceMailboxes.$inferSelect
 
 export async function mailboxRow(tx: TenantTransaction): Promise<MailboxRow | null> {
@@ -134,6 +145,8 @@ export async function mailboxView(
   tenantId: TenantId,
   key: SecretKey,
 ): Promise<MailboxView | null> {
+  await settingsRead(tx, tenantId)
+
   const row = await mailboxRow(tx)
 
   if (row === null) {
@@ -160,6 +173,8 @@ export async function keptConnection(
   tenantId: TenantId,
   key: SecretKey,
 ): Promise<{ readonly row: MailboxRow; readonly connection: MailboxConnection | null } | null> {
+  await settingsRead(tx, tenantId)
+
   const row = await mailboxRow(tx)
 
   if (row === null) {

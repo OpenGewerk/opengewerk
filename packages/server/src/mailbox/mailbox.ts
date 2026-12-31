@@ -16,6 +16,7 @@ import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
 import { acceptInvoice } from '../api/read-or-refuse.js'
 import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
+import { isPdf } from '../purchase/is-pdf.js'
 import { UnreadableInvoice } from '../purchase/invoice-xml.js'
 import { type InvoiceToKeep, type ReadingBudget, readingBudget } from '../purchase/read-received.js'
 import { keepReceivedInvoice } from '../purchase/received-invoices.js'
@@ -569,6 +570,18 @@ export class InvoiceMailboxes {
 
     if (file.bytes.byteLength > largestFileBytes) {
       return { kind: 'refused', name, problem: 'Die Datei ist zu groß und nicht gespeichert.' }
+    }
+
+    if (file.bytes.byteLength === 0) {
+      return { kind: 'refused', name, problem: 'Die Datei ist leer.' }
+    }
+
+    if (file.kind === 'pdf' && !isPdf(file.bytes)) {
+      return {
+        kind: 'refused',
+        name,
+        problem: 'Die Datei ist kein lesbares PDF und nicht gespeichert.',
+      }
     }
 
     const begun = performance.now()

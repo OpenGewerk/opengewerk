@@ -405,6 +405,32 @@ describe('the settings of the mailbox', () => {
     expect(fetched).toEqual([11, 3])
   })
 
+  it('take the password to no server from before while others are being saved', async () => {
+    await save().expect(204)
+    opened = []
+
+    const saving = await admin.connect()
+
+    try {
+      await saving.query('begin')
+      await saving.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `invoice-mailbox:${north}`,
+      ])
+
+      // Begun meanwhile, the pass and the screen wait for both, server and password.
+      const [read, seen] = [pass(), view()]
+
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await saving.query("update invoice_mailboxes set host = 'imap.neu.example'")
+      await saving.query('commit')
+      await read
+      expect(opened).toMatchObject([{ host: 'imap.neu.example' }])
+      expect((await seen).mailbox).toMatchObject({ host: 'imap.neu.example' })
+    } finally {
+      saving.release()
+    }
+  })
+
   it('are for whoever keeps the mail settings, in the own business', async () => {
     await save(settings, office).expect(403)
     await save(settings, technician).expect(403)
@@ -615,6 +641,30 @@ describe('a pass over the mailbox', () => {
     expect(told).toHaveLength(1)
     expect(told[0]?.notes).toContain('- E-Mail von rechnung@gh.example: Eicar-Test')
     expect(told[0]?.notes).not.toContain('0800')
+  })
+
+  it('tells of an attachment that is empty or no PDF, and does not pass over it', async () => {
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith([
+          { ...xml(''), name: 'leer.xml' },
+          { name: 'leer.pdf', type: 'application/pdf', bytes: new Uint8Array() },
+          { ...paper('kaputt.pdf'), bytes: new TextEncoder().encode('kein PDF') },
+        ]),
+      },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 3 })
+
+    const { files } = await waiting()
+
+    expect(files.map(({ fileName, problem }) => [fileName, problem]).sort()).toEqual([
+      ['kaputt.pdf', 'Die Datei ist kein lesbares PDF und nicht gespeichert.'],
+      ['leer.pdf', 'Die Datei ist leer.'],
+      ['leer.xml', 'Die Datei ist leer.'],
+    ])
+    expect(read).toEqual([])
   })
 
   it('tries a mail again while the scanner does not answer, and goes on after it', async () => {
