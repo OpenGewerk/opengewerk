@@ -16,6 +16,7 @@ import {
   Euro,
   Eye,
   File,
+  FileSpreadsheet,
   FileOutput,
   HandCoins,
   History,
@@ -180,6 +181,14 @@ const settings = [
     about: 'Das Postfach, aus dem OpenGewerk Rechnungen von Lieferanten von selbst holt.',
     icon: Inbox,
     right: 'mail.read',
+  },
+  {
+    key: 'import',
+    to: '/einstellungen/import',
+    title: 'Import und Export',
+    about: 'Kunden, Objekte, Anlagen und Artikel aus einer Tabelle übernehmen oder mitnehmen.',
+    icon: FileSpreadsheet,
+    right: 'settings.read',
   },
   {
     key: 'sicherung',

@@ -126,6 +126,8 @@ export interface TableFilePanelProps {
   readonly onFile: (file: File) => void
   /** While the file is on its way and being read. */
   readonly busy?: boolean
+  /** While what was chosen is being written: neither the file nor the sheet is another one then. */
+  readonly locked?: boolean
   /** Why the file that was chosen is not a table, in the words of the server. */
   readonly problem?: string | null
   /** Under the button before a file is chosen: what the table should hold. */
@@ -143,6 +145,7 @@ export function TableFilePanel({
   onSheet,
   onFile,
   busy = false,
+  locked = false,
   problem = null,
   hint,
 }: TableFilePanelProps) {
@@ -156,6 +159,7 @@ export function TableFilePanel({
         ref={picker}
         type="file"
         accept={acceptedFiles}
+        disabled={busy || locked}
         aria-label="Datei wählen"
         className="sr-only"
         onChange={(event) => {
@@ -193,6 +197,7 @@ export function TableFilePanel({
             {file.sheets.length > 1 ? (
               <FilterSelect
                 label="Blatt"
+                disabled={locked}
                 width="lg:w-[200px]"
                 value={String(sheet)}
                 options={file.sheets.map((one, index) => ({
@@ -214,7 +219,7 @@ export function TableFilePanel({
           size={file ? 'small' : 'normal'}
           tone={file ? 'secondary' : 'primary'}
           icon={Upload}
-          disabled={busy}
+          disabled={busy || locked}
           onClick={() => picker.current?.click()}
         >
           {busy ? 'Datei wird gelesen' : file ? 'Andere Datei' : 'Datei wählen'}
@@ -237,6 +242,8 @@ export interface ColumnsPanelProps {
   readonly fields: readonly TableField[]
   readonly mapping: ColumnMapping
   readonly onChange: (mapping: ColumnMapping) => void
+  /** While what was chosen is being written. */
+  readonly locked?: boolean
   /** Under the table: what is said about columns that stay out. */
   readonly note?: ReactNode
 }
@@ -249,7 +256,14 @@ export interface ColumnsPanelProps {
  * not taken stays out. Which fields still need a column is said under the
  * table, and holds whoever uses this back from going on.
  */
-export function ColumnsPanel({ sheet, fields, mapping, onChange, note }: ColumnsPanelProps) {
+export function ColumnsPanel({
+  sheet,
+  fields,
+  mapping,
+  onChange,
+  locked = false,
+  note,
+}: ColumnsPanelProps) {
   const columns = tableColumns(sheet)
   const missing = fieldsWithoutColumn(mapping, fields)
   const options = [
@@ -259,6 +273,7 @@ export function ColumnsPanel({ sheet, fields, mapping, onChange, note }: Columns
   const choice = (index: number, name: string) => (
     <FilterSelect
       label={`Feld für ${name}`}
+      disabled={locked}
       width="lg:w-[280px]"
       value={fieldOfColumn(mapping, index) ?? leftOut}
       options={options}

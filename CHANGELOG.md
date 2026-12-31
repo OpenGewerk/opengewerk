@@ -30,6 +30,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   jede Datei vorher. Im Postfach wird nichts gelöscht oder verschoben. Das Passwort liegt versiegelt in der Datenbank.
   Einschränkung: Angemeldet wird mit Benutzername und Passwort; Microsoft 365 lässt das nicht mehr zu, dort hilft eine
   Weiterleitung in ein anderes Postfach. Neu dazu kommen die Pakete `imapflow` und `postal-mime`. Migration 0217.
+- Import und Export der Stammdaten (#349). Unter „Einstellungen“, „Import und Export“ kommen Kunden, Objekte,
+  Ansprechpartner, Anlagen und Artikel aus Excel oder CSV herein. Warum: Wer von einem anderen Programm kommt, hat
+  seine Kunden und Artikel als Liste und musste bisher jeden Eintrag abtippen. Bekannte Spalten erkennt OpenGewerk
+  selbst, und eine Vorschau zeigt vorher, was neu ist, was es wohl schon gibt und welche Zeile warum nicht geht.
+  Übernommen wird alles oder nichts. Dieselben Listen gibt es zum Mitnehmen, und sie lassen sich wieder einlesen, auch
+  wenn zwei Kunden gleich heißen: Dann entscheidet die Anschrift. Auch beim Anlegen eines Kunden steht jetzt ein
+  Hinweis, wenn es ihn wohl schon gibt. Die Vorlagen für den Proxy (`docker/proxy/apache.conf`,
+  `docker/proxy/nginx.conf`) lassen Tabellen über 2 MB durch; wer sie übernommen hat, zieht die geänderte Zeile nach.
+  Einschränkung: Zwei vorhandene Kunden lassen sich nicht zusammenführen, und eine Zeile mit mehr als 2.000 Zeichen in
+  den Notizen wird abgelehnt. Ein Blatt fasst beim Einlesen 10.000 Zeilen; eine längere Liste muss vorher geteilt
+  werden, auf mehrere Blätter oder, wenn sie für eine Datei zu groß ist, auf mehrere Dateien.
 - Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
   die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
   selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder

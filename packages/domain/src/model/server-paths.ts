@@ -47,6 +47,9 @@ export const serverPaths = [
   'received-invoices',
   // What came by mail and waits to be entered (#339).
   'mailbox-files',
+  // Master data from a table and into one (#349).
+  'data-import',
+  'data-export',
   'incoming-invoices',
   'income-statements',
   'monthly-analyses',

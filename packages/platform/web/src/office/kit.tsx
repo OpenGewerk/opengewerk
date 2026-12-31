@@ -372,12 +372,14 @@ export function FilterSelect({
   value,
   options,
   onChange,
+  disabled = false,
 }: {
   readonly label: string
   readonly width: string
   readonly value: string
   readonly options: readonly { readonly value: string; readonly label: string }[]
   readonly onChange: (value: string) => void
+  readonly disabled?: boolean
 }) {
   const id = useId()
 
@@ -389,10 +391,11 @@ export function FilterSelect({
       <select
         id={id}
         value={value}
+        disabled={disabled}
         onChange={(event) => {
           onChange(event.target.value)
         }}
-        className="h-8 w-full cursor-pointer appearance-none rounded-control border border-line-strong bg-surface pr-7 pl-2.5 text-[13px] text-ink max-lg:h-10 max-lg:text-[15px]"
+        className="h-8 w-full cursor-pointer appearance-none rounded-control border border-line-strong bg-surface pr-7 pl-2.5 text-[13px] text-ink disabled:cursor-not-allowed disabled:text-disabled max-lg:h-10 max-lg:text-[15px]"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>

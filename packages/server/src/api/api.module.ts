@@ -71,6 +71,7 @@ import { DunningController } from './dunning.controller.js'
 import { CashBookController, CashNotesController } from './cash-book.controller.js'
 import { IncomingFiles } from './incoming-file.js'
 import { InvoiceMailboxController, MailboxFilesController } from './invoice-mailbox.controller.js'
+import { DataExportController, DataImportController } from './data-import.controller.js'
 import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { IncomeStatementsController } from './income-statements.controller.js'
 import { MonthlyAnalysesController } from './monthly-analyses.controller.js'
@@ -432,6 +433,8 @@ export class ApiModule {
         ReceivedInvoicesController,
         InvoiceMailboxController,
         MailboxFilesController,
+        DataImportController,
+        DataExportController,
         IncomingInvoicesController,
         IncomeStatementsController,
         MonthlyAnalysesController,

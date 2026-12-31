@@ -1562,8 +1562,9 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   und für den Postausgang.** Eine Datei für die Ablage an `/files/` darf 25 MB
   haben, ebenso ein Kontoauszug an `POST /bank/statements`, eine E-Rechnung an
   `POST /received-invoices` und der Beleg zu einer Eingangsrechnung an
-  `POST /incoming-invoices/<Rechnung>/file`. Eine Übertragung des Postausgangs an
-  `POST /sync` darf 8 MB haben. Der Proxy lässt an diesen Pfaden 50 MB durch. Eine Datei eines Imports
+  `POST /incoming-invoices/<Rechnung>/file`. Eine Tabelle mit Stammdaten darf
+  als Datei an `POST /data-import/file` 10 MB haben, gelesen an `/data-import/plan` und `/data-import` 16 MB, eine Übertragung des Postausgangs an
+  `POST /sync` 8 MB. Der Proxy lässt an diesen Pfaden 50 MB durch. Eine Datei eines Imports
   aus DATANORM an `PUT /suppliers/<Lieferant>/imports/files/<Prüfsumme>` darf
   200 MB haben, und der Proxy lässt sie bis dahin durch. Alle diese Pfade liest die
   Anwendung erst, wenn feststeht, wer sie schickt, und die Grenze, die für einen

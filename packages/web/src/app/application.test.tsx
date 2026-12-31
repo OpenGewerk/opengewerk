@@ -362,6 +362,7 @@ describe('what each entry hands to the foundation', () => {
       'regiebericht',
       'e-mail',
       'rechnungspostfach',
+      'import',
       'sicherung',
       'zugaenge',
       'datenschutz',

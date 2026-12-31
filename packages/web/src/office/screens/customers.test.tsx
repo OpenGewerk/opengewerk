@@ -297,6 +297,32 @@ describe('the record of a customer', () => {
   })
 })
 
+describe('a new customer who is there already (#349)', () => {
+  it('is told with the way to the one there is, and kept from nothing', async () => {
+    server.put('customers', {
+      ...customer('c-1', 'Familie Berg', 'private', 'Hamburg'),
+      email: 'familie@berg.example',
+    })
+    await mount('/kunden/neu')
+    await userEvent.type(await screen.findByLabelText('Name'), 'Jemand anders')
+    expect(screen.queryByText(/Gibt es wohl schon/)).toBeNull()
+    await userEvent.type(screen.getByLabelText('E-Mail'), 'FAMILIE@berg.example')
+
+    const note = await screen.findByText(/Gibt es wohl schon/)
+
+    expect(within(note).getByRole('link', { name: 'Familie Berg' }).getAttribute('href')).toBe(
+      '/kunden/c-1',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Kunde anlegen' }))
+    await waitFor(() => {
+      expect(server.all('customers').map((each) => each['name'])).toEqual([
+        'Familie Berg',
+        'Jemand anders',
+      ])
+    })
+  })
+})
+
 describe('the reminders of a customer (#316)', () => {
   it('show what they rest on among the facts', async () => {
     server.put('customers', {

@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream'
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 import { outgoingTableRows, tooLongForATable } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
@@ -295,6 +296,11 @@ describe('the answer with a table', () => {
   })
 
   it('is refused in words for a list longer than a table goes out with, and never cut', () => {
+    /** The rows that go out, the header and the empty line at the end taken off. */
+    const sent = (file: ReturnType<typeof tableAnswer>) =>
+      String((file.getStream() as Readable).read())
+        .trimEnd()
+        .split('\r\n').length - 1
     const rowsOf = (count: number) => Array.from({ length: count }, () => ['AN-00012'])
     const longest = tableAnswer(
       { name: 'Anlagen', columns: ['Nummer'], rows: rowsOf(outgoingTableRows) },
@@ -302,7 +308,7 @@ describe('the answer with a table', () => {
       '2026-10-11',
     )
 
-    expect(longest.getHeaders().length).toBeGreaterThan(outgoingTableRows)
+    expect(sent(longest)).toBe(outgoingTableRows)
     expect(() =>
       tableAnswer(
         { name: 'Anlagen', columns: ['Nummer'], rows: rowsOf(outgoingTableRows + 1) },
@@ -313,5 +319,19 @@ describe('the answer with a table', () => {
     expect(tooLongForATable).toBe(
       'Die Liste hat mehr als 50.000 Zeilen. Grenzen Sie sie mit dem Filter ein.',
     )
+    // A route that lets more out says how many, and holds to that.
+    const more = { name: 'Artikel', columns: ['Nummer'], rows: rowsOf(outgoingTableRows + 1) }
+
+    expect(sent(tableAnswer(more, 'csv', '2026-10-11', outgoingTableRows + 1))).toBe(
+      outgoingTableRows + 1,
+    )
+    expect(() =>
+      tableAnswer(
+        { ...more, rows: rowsOf(outgoingTableRows + 2) },
+        'csv',
+        '2026-10-11',
+        outgoingTableRows + 1,
+      ),
+    ).toThrow('Die Liste hat mehr als 50.001 Zeilen.')
   })
 })

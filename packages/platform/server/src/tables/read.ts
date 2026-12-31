@@ -7,7 +7,7 @@ import {
 } from '@opengewerk/platform-domain'
 
 import { isZip } from '../files/zip.js'
-import { SheetRows, tableBudget, TableRefused } from './limits.js'
+import { SheetRows, tableBudget, TableRefused, withoutProtection } from './limits.js'
 import { workbookSheets } from './workbook.js'
 
 /**
@@ -69,7 +69,7 @@ function separatedValues(bytes: Uint8Array): TableSheet {
   // A value at a time, so that the limits are asked while the file is read
   // and not after every row of it was held in memory.
   readCsv(text, (line, column, cell) => {
-    sheet.put(line, column, cell)
+    sheet.put(line, column, withoutProtection(cell))
   })
 
   return { name: '', rows: sheet.rows }

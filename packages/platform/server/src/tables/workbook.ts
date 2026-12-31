@@ -1,7 +1,7 @@
 import { cellText, tableLimits, type TableSheet } from '@opengewerk/platform-domain'
 
 import { unzip, ZipRefused } from '../files/zip.js'
-import { SheetRows, tableBudget, TableRefused } from './limits.js'
+import { SheetRows, tableBudget, TableRefused, withoutProtection } from './limits.js'
 import { readXml } from './xml.js'
 
 /**
@@ -203,7 +203,7 @@ function sharedStrings(xml: string): string[] {
         // empty cell counts for no limit. Only the end of a string that was
         // begun: a closing tag without its opening one would read the last
         // string again, as often as a file repeats it.
-        strings.push(cellText(unescaped(current)))
+        strings.push(cellText(withoutProtection(unescaped(current))))
         current = ''
         inString = false
       } else if (name === 'rPh') {
@@ -491,9 +491,9 @@ function textOf(type: string, format: number, value: string, inline: string, rea
     case 's':
       return value.trim() === '' ? '' : (reading.shared[Number(value)] ?? '')
     case 'inlineStr':
-      return unescaped(inline)
+      return withoutProtection(unescaped(inline))
     case 'str':
-      return unescaped(value)
+      return withoutProtection(unescaped(value))
     case 'b':
       return value.trim() === '1' ? 'ja' : 'nein'
     case 'e':

@@ -127,6 +127,33 @@ describe('the file a table is taken from', () => {
       screen.getByRole<HTMLButtonElement>('button', { name: 'Datei wird gelesen' }).disabled,
     ).toBe(true)
   })
+
+  it('keeps the file, the sheet and the columns while what was chosen is written', () => {
+    render(
+      <>
+        <TableFilePanel
+          file={{ name: 'lager.xlsx', sheets: [shelves, { ...shelves, name: 'Zweites' }] }}
+          sheet={0}
+          onSheet={vi.fn()}
+          onFile={vi.fn()}
+          locked
+        />
+        <ColumnsPanel sheet={shelves} fields={fields} mapping={{}} onChange={vi.fn()} locked />
+      </>,
+    )
+
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Blatt' }).disabled).toBe(true)
+
+    const choices = screen.getAllByRole<HTMLSelectElement>('combobox')
+
+    expect(choices.length).toBeGreaterThan(1)
+    expect(choices.filter((choice) => !choice.disabled)).toEqual([])
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Andere Datei' }).disabled).toBe(
+      true,
+    )
+    // Reached by the keyboard as well, though nobody sees it.
+    expect(screen.getByLabelText<HTMLInputElement>('Datei wählen').disabled).toBe(true)
+  })
 })
 
 describe('the columns of a sheet and their fields', () => {
