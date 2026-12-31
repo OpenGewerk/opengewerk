@@ -303,8 +303,10 @@ describe('a list that is taken over', () => {
 
     expect([status, (body as { message: string }).message]).toEqual([
       409,
-      expect.stringContaining('inzwischen ein anderer Artikel'),
+      expect.stringContaining('Beim nächsten Versuch bleibt die Zeile außen vor'),
     ])
+    // As the sentence says: the next attempt leaves the row out.
+    expect((await send('/data-import', list).expect(201)).body).toEqual({ taken: 0, left: 1 })
     expect(await rowsOf('select designation from articles')).toEqual([{ designation: 'Andere' }])
   })
 
@@ -546,6 +548,7 @@ describe('what a list that goes out holds', () => {
         ['Bleibt', '', 'Bleibt'],
         ['Bleibt', '', 'Geht'],
         ['Bleibt', 'Haus geht', 'Mit dem Haus'],
+        ['Bleibt', 'Haus bleibt', 'Geht vom Haus'],
       ],
       installations: [
         ['Kunde', 'Objekt', 'Art', 'Bezeichnung'],
@@ -568,7 +571,7 @@ describe('what a list that goes out holds', () => {
       `begin; set local session_replication_role = replica;
        update customers set deleted_at = now() where name = 'Geht';
        update sites set deleted_at = now() where designation = 'Haus geht';
-       update contacts set deleted_at = now() where family_name = 'Geht';
+       update contacts set deleted_at = now() where family_name like 'Geht%';
        update installations set deleted_at = now() where designation = 'Box geht';
        update articles set deleted_at = now() where designation = 'Geht';
        commit;`,
@@ -628,9 +631,12 @@ describe('what a list that goes out holds', () => {
         return false
       })
       await database.readingTenant({ tenantId: north, userId: 'lena' } as never, (tx) =>
-        exportOf(tx, kind, 'csv', '2026-12-31' as never, 4_710),
+        exportOf(tx, kind, 'csv', '2026-12-31' as never, true, 4_710),
       )
-      expect(asked.filter((text) => / limit \$\d+ -- .*\b4711\]$/.test(text))).toHaveLength(1)
+      expect(asked.filter((text) => / limit \$\d+ -- .*\b4711\]$/.test(text))).toHaveLength(
+        // Those of customers and those of sites are asked for one after the other.
+        kind === 'contacts' ? 2 : 1,
+      )
     },
   )
 
@@ -639,7 +645,7 @@ describe('what a list that goes out holds', () => {
 
     const reading = (most: number) =>
       database.readingTenant({ tenantId: north, userId: 'lena' } as never, (tx) =>
-        exportOf(tx, 'customers', 'csv', '2026-12-31' as never, most),
+        exportOf(tx, 'customers', 'csv', '2026-12-31' as never, true, most),
       )
 
     expect((await reading(3)).rows).toHaveLength(3)
@@ -660,6 +666,29 @@ describe('who may', () => {
     await out('customers', 'csv', as(north, 'bookkeeping')).expect(200)
     await send('/data-import', one, as(north, 'bookkeeping')).expect(403)
     await out('installations', 'csv', as(north, 'bookkeeping')).expect(403)
+  })
+
+  it('are told of a site only with the right to read sites, also beside its people', async () => {
+    await take('customers', [['Name'], ['Familie Berg']])
+    await take('sites', [
+      ['Kunde', 'Bezeichnung', 'Straße', 'Ort'],
+      ['Familie Berg', 'Ferienhaus', 'Geheimweg 7', 'Hamburg'],
+    ])
+    await take('contacts', [
+      ['Kunde', 'Objekt', 'Nachname'],
+      ['Familie Berg', '', 'Berg'],
+      ['Familie Berg', 'Ferienhaus', 'Hauswart'],
+    ])
+
+    const given = async (role: RoleKey) =>
+      ((await out('contacts', 'csv', as(north, role)).expect(200)).body as Buffer).toString('utf8')
+
+    expect(await given('office')).toMatch(/Ferienhaus;"?Geheimweg 7, Hamburg"?;.*Hauswart/)
+
+    const bookkeeping = await given('bookkeeping')
+
+    expect(bookkeeping).toContain('Berg')
+    expect(bookkeeping).not.toMatch(/Ferienhaus|Geheimweg|Hauswart/)
   })
 
   // Written out and not read from the rights, so that a kind with the wrong

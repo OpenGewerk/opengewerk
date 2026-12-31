@@ -256,7 +256,7 @@ export async function writeRows(
             // Somebody entered one of the numbers in the office meanwhile.
             throw isUniqueViolation(error, 'articles_number_once')
               ? new ConflictException(
-                  'Eine der Nummern hat inzwischen ein anderer Artikel. Bitte die Vorschau neu laden.',
+                  'Eine der Nummern hat inzwischen ein anderer Artikel. Übernommen wurde nichts. Beim nächsten Versuch bleibt die Zeile außen vor.',
                 )
               : error
           })
@@ -315,10 +315,11 @@ export async function exportOf(
   kind: ImportKind,
   format: 'csv' | 'xlsx',
   today: IsoDate,
+  maySites: boolean,
   most = format === 'csv' ? mostLinesOut : outgoingTableRows,
 ): Promise<OutgoingTable> {
   const { title, fields } = importKindWords[kind]
-  const rows = await cellsOf(tx, kind, most + 1, today)
+  const rows = await cellsOf(tx, kind, most + 1, today, maySites)
 
   if (rows.length > most) {
     throw new UnprocessableEntityException(
@@ -342,6 +343,7 @@ async function cellsOf(
   kind: ImportKind,
   most: number,
   today: IsoDate,
+  maySites: boolean,
 ): Promise<readonly Cells[]> {
   switch (kind) {
     case 'customers': {
@@ -368,43 +370,52 @@ async function cellsOf(
         notes: row.notes,
       }))
     }
-    case 'contacts':
-      return (
-        await tx
-          .select({
-            contact: contacts,
-            customer: customers.name,
-            customerAt: placeOf(customers),
-            site: sites.designation,
-            // Its id first: Drizzle takes a joined object whose first column is null for none.
-            siteAt: { id: sites.id, ...placeOf(sites) },
-          })
-          .from(contacts)
-          .leftJoin(sites, eq(sites.id, contacts.siteId))
-          .innerJoin(
-            customers,
-            sql`${customers.id} = coalesce(${contacts.customerId}, ${sites.customerId})`,
-          )
-          .where(and(isNull(contacts.deletedAt), isNull(sites.deletedAt), inLists))
-          .orderBy(
-            asc(customers.name),
-            sql`${sites.designation} nulls first`,
-            asc(contacts.familyName),
-            asc(contacts.id),
-          )
-          .limit(most)
-      ).map(({ contact, customer, customerAt, site, siteAt }) => ({
-        customer,
-        customerAddress: addressInOne(customerAt),
-        site,
-        siteAddress: siteAt === null ? null : addressInOne(siteAt),
-        givenName: contact.givenName,
-        familyName: contact.familyName,
-        role: contact.role,
-        contactEmail: contact.email,
-        contactPhone: contact.phone,
-        contactMobile: contact.mobile,
-      }))
+    case 'contacts': {
+      const shown = {
+        contact: contacts,
+        customer: customers.name,
+        customerAt: placeOf(customers),
+      }
+      const ofCustomers = await tx
+        .select(shown)
+        .from(contacts)
+        .innerJoin(customers, eq(customers.id, contacts.customerId))
+        .where(and(isNull(contacts.deletedAt), inLists))
+        .orderBy(asc(customers.name), asc(contacts.familyName), asc(contacts.id))
+        .limit(most)
+      // A person of a site goes out with the site, and stays here with it:
+      // without its site the row would come back in as one of the customer.
+      const ofSites = maySites
+        ? await tx
+            .select({ ...shown, site: sites.designation, siteAt: placeOf(sites) })
+            .from(contacts)
+            .innerJoin(sites, eq(sites.id, contacts.siteId))
+            .innerJoin(customers, eq(customers.id, sites.customerId))
+            .where(and(isNull(contacts.deletedAt), isNull(sites.deletedAt), inLists))
+            .orderBy(
+              asc(customers.name),
+              asc(sites.designation),
+              asc(contacts.familyName),
+              asc(contacts.id),
+            )
+            .limit(most)
+        : []
+
+      return [...ofCustomers.map((row) => ({ ...row, site: null, siteAt: {} })), ...ofSites].map(
+        ({ contact, customer, customerAt, site, siteAt }) => ({
+          customer,
+          customerAddress: addressInOne(customerAt),
+          site,
+          siteAddress: addressInOne(siteAt),
+          givenName: contact.givenName,
+          familyName: contact.familyName,
+          role: contact.role,
+          contactEmail: contact.email,
+          contactPhone: contact.phone,
+          contactMobile: contact.mobile,
+        }),
+      )
+    }
     case 'sites':
       return (
         await tx

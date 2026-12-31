@@ -425,6 +425,56 @@ describe('a list of what hangs on a customer', () => {
     ).toMatchObject([{ state: 'refused' }])
   })
 
+  it('keeps two numbers of an address apart, however they are written', () => {
+    const at = (street: string, houseNumber: string, postalCode: string) => ({
+      customers: [{ id: 'c-1', name: 'Berg', street, houseNumber, postalCode, city: 'Hamburg' }],
+    })
+    const state = (address: string, there: ReturnType<typeof at>) =>
+      plan(
+        'sites',
+        [
+          ['Kunde', 'Anschrift des Kunden', 'Bezeichnung'],
+          ['Berg', address, 'Haus'],
+        ],
+        there,
+      )[0]?.state
+
+    expect(state('Weg 11, 2345 Hamburg', at('Weg', '1', '12345'))).toBe('refused')
+    expect(state('Weg 1, 12345 Hamburg', at('Weg', '1', '12345'))).toBe('new')
+    expect(state('HAFENSTRASSE 12 20457 HAMBURG', at('Hafenstraße', '12', '20457'))).toBe('new')
+    expect(state('Hafenstr.12,20457 Hamburg', at('Hafenstraße', '12', '20457'))).toBe('new')
+  })
+
+  // A fraction of a second; with each compared to each it was more than ten.
+  it('finds the one of a name among thousands of it', () => {
+    const flats = Array.from({ length: 3_000 }, (_, index) => ({
+      id: `s-${String(index)}`,
+      customerId: 'c-1',
+      designation: 'Wohnung',
+      street: 'Kai',
+      houseNumber: String(index),
+      postalCode: '20457',
+      city: 'Hamburg',
+    }))
+    const rows = plan(
+      'installations',
+      [
+        ['Kunde', 'Objekt', 'Anschrift des Objekts', 'Art', 'Bezeichnung'],
+        ...Array.from({ length: 9_000 }, (_, index) => [
+          'Hausverwaltung Kai',
+          'Wohnung',
+          `Kai ${String(index % 3_000)}, 20457 Hamburg`,
+          'Wallbox',
+          `Box ${String(index)}`,
+        ]),
+      ],
+      { customers: [{ id: 'c-1', name: 'Hausverwaltung Kai' }], sites: flats },
+    )
+
+    expect(rows.filter((row) => row.state === 'new')).toHaveLength(9_000)
+    expect(rows[2_999]?.parentId).toBe('s-2999')
+  }, 5_000)
+
   it('hangs a person on the site the row names, and on the customer without one', () => {
     const there = {
       customers: [berg],

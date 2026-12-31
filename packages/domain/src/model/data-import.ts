@@ -816,21 +816,34 @@ export function addressInOne(address: ImportAddress): string | null {
   return parts.filter((part) => part !== '').join(', ') || null
 }
 
+/** Two numbers beside each other stay two: "Weg 1, 12345" is not "Weg 11, 2345". */
 const addressKey = (address: string): string =>
-  tableNameKey(address).replace(/str(?:asse|aße)/g, 'str')
+  address
+    .split(/(?<=\d)[^\p{L}\p{N}]+(?=\d)/u)
+    .map(tableNameKey)
+    .join(' ')
+    .replace(/str(?:asse|aße)/g, 'str')
 
 /**
- * Those of one name that are at the address the row gives, or all of them
- * where it gives none. A single one that is somewhere else is not the one the
- * row means either: the one it means was not taken over.
+ * Finds those of one name, and of them those at the address the row gives. A
+ * single one that is somewhere else is not the one the row means either: the
+ * one it means was not taken over. The keys are made once for each record, so
+ * that thousands of one name cost a row no more than one.
  */
-function atAddress<Row extends ImportAddress>(
-  found: readonly Row[],
-  address: string | null,
-): readonly Row[] {
-  return address === null
-    ? found
-    : found.filter((each) => addressKey(addressInOne(each) ?? '') === addressKey(address))
+function byName<Row extends ImportAddress>(rows: readonly Row[], nameOf: (row: Row) => string) {
+  const named = new Map<string, Row[]>()
+  const placed = new Map<string, Row[]>()
+  const placeKey = (name: string, address: string) => `${name}\n${addressKey(address)}`
+
+  for (const row of rows) {
+    add(named, nameOf(row), row)
+    add(placed, placeKey(nameOf(row), addressInOne(row) ?? ''), row)
+  }
+
+  return (name: string, address: string | null) => ({
+    known: named.has(name),
+    found: (address === null ? named.get(name) : placed.get(placeKey(name, address))) ?? [],
+  })
 }
 
 /** The one record a name fits, or the sentence that says why there is none. */
@@ -854,17 +867,11 @@ export function planImport(
   records: readonly TableRecord[],
   there: ImportHoldings,
 ): readonly PlannedRow[] {
-  const customersByName = new Map<string, (typeof there.customers)[number][]>()
-
-  for (const customer of there.customers) {
-    add(customersByName, tableNameKey(customer.name), customer)
-  }
-
-  const sitesByName = new Map<string, (typeof there.sites)[number][]>()
-
-  for (const site of there.sites) {
-    add(sitesByName, `${site.customerId} ${tableNameKey(site.designation)}`, site)
-  }
+  const customersNamed = byName(there.customers, (customer) => tableNameKey(customer.name))
+  const sitesNamed = byName(
+    there.sites,
+    (site) => `${site.customerId} ${tableNameKey(site.designation)}`,
+  )
 
   const customerOf = (record: TableRecord) => {
     const name = needed(record, 'customer', 'Kunde')
@@ -875,11 +882,11 @@ export function planImport(
       'Anschrift des Kunden',
       tableLimits.cellLength,
     )
-    const named = customersByName.get(tableNameKey(name)) ?? []
+    const { known, found } = customersNamed(tableNameKey(name), address)
 
     return onlyOne(
-      atAddress(named, address),
-      named.length === 0
+      found,
+      !known
         ? `Den Kunden „${name}“ gibt es nicht. Zuerst die Kunden übernehmen.`
         : `Den Kunden „${name}“ gibt es nicht mit der Anschrift „${address ?? ''}“.`,
       `Es gibt mehrere Kunden mit dem Namen „${name}“. Welcher gemeint ist, sagt die Spalte „Anschrift des Kunden“.`,
@@ -889,11 +896,11 @@ export function planImport(
     const site = needed(record, 'site', 'Objekt')
 
     const address = textOf(record, 'siteAddress', 'Anschrift des Objekts', tableLimits.cellLength)
-    const named = sitesByName.get(`${customerId} ${tableNameKey(site)}`) ?? []
+    const { known, found } = sitesNamed(`${customerId} ${tableNameKey(site)}`, address)
 
     return onlyOne(
-      atAddress(named, address),
-      named.length === 0
+      found,
+      !known
         ? `Das Objekt „${site}“ gibt es bei diesem Kunden nicht. Zuerst die Objekte übernehmen.`
         : `Das Objekt „${site}“ gibt es bei diesem Kunden nicht mit der Anschrift „${address ?? ''}“.`,
       `Bei diesem Kunden heißen mehrere Objekte „${site}“. Welches gemeint ist, sagt die Spalte „Anschrift des Objekts“.`,

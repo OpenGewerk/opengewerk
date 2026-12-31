@@ -23,5 +23,5 @@ Wer von einem anderen Programm kommt, hat seine Kunden und Artikel meist schon a
 - Bei Artikeln geht der Verkaufspreis mit hinaus, der heute gilt. Frühere und künftige Preise stehen nicht in der Liste. Ansprechpartner von Lieferanten auch nicht, denn für Lieferanten gibt es hier keine Liste.
 - Der Verkaufspreis eines Artikels gilt ab heute und ist netto. Gilt er für 10, 100 oder 1.000 Stück oder Meter, steht das in der Spalte „Preiseinheit“; fehlt sie, gilt er für eine Einheit. Cent trennt ein Komma: „1.250“ könnte auch 1,25 heißen und bleibt deshalb außen vor. Große Kataloge vom Großhandel kommen besser als DATANORM über den [Lieferanten](/lieferanten).
 - In die Listen zum Mitnehmen kommen keine Kunden, die nach einer Löschanfrage gesperrt sind.
-- Übernehmen dürfen Inhaber und Büro. Die Buchhaltung kann Kunden und Ansprechpartner mitnehmen. Ein Monteur sieht diese Seite nicht.
+- Übernehmen dürfen Inhaber und Büro. Die Buchhaltung kann Kunden und deren Ansprechpartner mitnehmen; wer an einem Objekt steht, fehlt in ihrer Liste, weil sie Objekte nicht sieht. Ein Monteur sieht diese Seite nicht.
 - Eine Excel-Datei zum Mitnehmen fasst 50.000 Zeilen. Bei einem größeren Artikelstamm nimmt man CSV.

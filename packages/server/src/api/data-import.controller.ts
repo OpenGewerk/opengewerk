@@ -180,7 +180,7 @@ export class DataExportController {
     const format = tableFormatOf(query)
     const today = todayInGermany()
     const table = await this.database.readingTenant(identity, (tx) =>
-      exportOf(tx, kind, format, today),
+      exportOf(tx, kind, format, today, isAllowed(identity, 'site.read')),
     )
 
     response.setHeader('Cache-Control', 'no-store')
