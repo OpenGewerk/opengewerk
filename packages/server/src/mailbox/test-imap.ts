@@ -108,6 +108,14 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
     'CAPABILITY IMAP4rev1' +
     (options.looksAt === undefined ? '' : ` MESSAGELIMIT=${String(options.looksAt)}`)
 
+  /** The mails of a search that names a day, or all of them. */
+  const cameSince = (command: string) => {
+    const [, day = '1-Jan-1970'] = /SINCE "?([\w-]+)"?/i.exec(command) ?? []
+    const since = new Date(`${day.replaceAll('-', ' ')} UTC`)
+
+    return mails.filter((mail) => mail.arrivedAt >= since)
+  }
+
   const answer = (socket: Socket, line: string): void => {
     const [, tag = '', command = ''] = /^(\S+) (.*)$/s.exec(line) ?? []
     const say = (text: string) => socket.write(`${text}\r\n`)
@@ -174,7 +182,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       const set = /\bUID ([\d:*,]+)/.exec(command.slice('UID SEARCH'.length))?.[1] ?? '1:*'
       const asked = inSet(
         set,
-        mails.map((mail) => mail.uid),
+        cameSince(command).map((mail) => mail.uid),
       ).sort((one, other) => one - other)
       const seen = asked.slice(-options.looksAt)
 
@@ -195,12 +203,8 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       )
       say(`${tag} OK done`)
     } else if (name.startsWith('UID SEARCH')) {
-      const [, day = '1-Jan-1970'] = /SINCE "?([\w-]+)"?/i.exec(command) ?? []
-      const since = new Date(`${day.replaceAll('-', ' ')} UTC`)
-
       say(
-        `* SEARCH ${mails
-          .filter((mail) => mail.arrivedAt >= since)
+        `* SEARCH ${cameSince(command)
           .map((mail) => String(mail.uid))
           .join(' ')}`,
       )

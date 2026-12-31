@@ -185,7 +185,15 @@ describe('the settings of the mailbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
     expect(await screen.findByText(refused)).toBeTruthy()
     expect(sent()).toMatchObject([['PUT', expect.any(String), { password: 'falsch' }]])
-    expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('falsch')
+
+    for (const [label, typed] of [
+      ['Server', 'imap.example.de'],
+      ['Benutzername', 'rechnung@nord.example.de'],
+      ['Passwort', 'falsch'],
+    ] as const) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(typed)
+    }
+
     await userEvent.type(screen.getByLabelText('Passwort'), 'es')
     expect(screen.queryByText(refused)).toBeNull()
   })

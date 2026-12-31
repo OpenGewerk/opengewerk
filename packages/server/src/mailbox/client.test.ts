@@ -247,14 +247,21 @@ describe('a mailbox', () => {
   it('asks on where the server looks at the newest mails only', async () => {
     const connection = await listening({
       looksAt: 2,
-      mails: [11, 12, 13, 14, 15].map((uid) => ({ uid, arrivedAt: new Date(), source: 'x' })),
+      mails: [11, 12, 13, 14, 15].map((uid) => ({
+        uid,
+        arrivedAt: new Date(uid === 11 ? '2026-11-01T10:00:00Z' : '2026-12-01T10:00:00Z'),
+        source: 'x',
+      })),
     })
     const session = await imapMailbox(here, inTheClear)(connection)
 
     // The first of them and no more than it hands over at a time; the others come next.
     expect((await session.after(10)).map((mail) => mail.uid)).toEqual([11, 12])
     expect((await session.after(12)).map((mail) => mail.uid)).toEqual([13, 14])
-    expect((await session.since(new Date(0))).map((mail) => mail.uid)).toEqual([11, 12])
+    // The day holds for each of the questions, not for the first alone.
+    expect((await session.since(new Date('2026-11-20T00:00:00Z'))).map((mail) => mail.uid)).toEqual(
+      [12, 13],
+    )
     await session.close()
   })
 
