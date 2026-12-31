@@ -322,7 +322,10 @@ jobs:
 
           EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
           FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
-          FAMILIAR = re.compile(r"\b(?:du|dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I)
+          # Not "ihr", which may as well mean "her".
+          FAMILIAR = re.compile(
+              r"\b(?:du|dir|dich|dein(?:e|em|en|er|es|s)?|euch|euer|eure(?:m|n|r|s)?)\b", re.I
+          )
           # Two strings put together, one ending and the next beginning.
           JOINED = re.compile(r"['\"`]\s*\+\s*['\"`]")
           # What may stand between two words of a sentence in a source: a string
@@ -356,8 +359,9 @@ jobs:
 
               What is worked out there may hold quotes and braces of its own, and
               the text goes on behind it. This counts braces and passes over short
-              strings; it is no parser, and a customer's text that needs one is
-              written more simply.
+              strings; it is no parser. A customer's text that needs one, such as
+              one put together in the braces of JSX, is written more simply or has
+              each of its parts in the list.
               """
               plain = []
               position = 0
@@ -456,6 +460,7 @@ jobs:
           REFUSED = (
               "`Hier finden Sie im Anhang ${day(facts.on)} deinen Beleg.`",
               "`Hier finden Sie im Anhang z. B. deinen Beleg.`",
+              "`Hier finden Sie im Anhang den Beleg für euch und eure Kunden.`",
               "`Hier finden Sie im Anhang (dir bekannt) den Beleg.`",
               "`Hier finden Sie im Anhang ${none ? `ohne ${count}` : ''} deinen Beleg.`",
               "`Hier finden Sie im Anhang ${day({ on: facts.on })} deinen Beleg.`",
