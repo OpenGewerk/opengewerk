@@ -831,6 +831,24 @@ describe('the instructions by mail', () => {
     ).toEqual([{ n: 0 }])
   })
 
+  it('go to an address with an apostrophe', async () => {
+    const { job } = await aCall({ email: "pat.o'connor@example.org" })
+
+    await http()
+      .post(`/jobs/${job}/instructions/mail`)
+      .set('x-test-identity', office())
+      .send({})
+      .expect(202)
+    expect(
+      (
+        await admin.query(
+          "select recipient_address from mail_outbox where kind = 'job_instructions' and job_id = $1",
+          [job],
+        )
+      ).rows,
+    ).toEqual([{ recipient_address: "pat.o'connor@example.org" }])
+  })
+
   it('are not sent by a technician, nor without an address, nor for a project', async () => {
     const { job } = await aCall()
 
