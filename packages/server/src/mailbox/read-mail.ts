@@ -1,7 +1,6 @@
-import { Worker } from 'node:worker_threads'
-
-import { plainFileName } from '../api/incoming-file.js'
-import { isPdf } from '../purchase/receive-invoice.js'
+import { isPdf } from '../purchase/is-pdf.js'
+import { askApart, inTurn, ReaderFailed, ReaderFellOver, ReaderTooSlow } from '../apart.js'
+import { endingIn } from '../files/file-name.js'
 
 /** A file a mail brought along. */
 export interface MailFile {
@@ -13,79 +12,61 @@ export interface MailFile {
 export interface ReadMail {
   /** "Elektro-Großhandel <rechnung@gh.example>", as the mail says it: anybody can write anything there. */
   readonly sender: string | null
+  /** The address alone, for a notice that goes out: the name beside it could be a sentence. */
+  readonly address: string | null
   readonly subject: string | null
   readonly files: readonly MailFile[]
+  /** Whether a mail attached to it was not read: damaged, or too deep inside others. */
+  readonly leftOut: boolean
+  /** Whether it has more parts than are looked at. */
+  readonly tooMany: boolean
+  /** Whether it, or one in it, is encrypted or packed as a whole. */
+  readonly sealed: boolean
 }
 
 /** A mail that cannot be read: damaged, or built so that reading it takes the server with it. */
 export class UnreadableMail extends Error {}
 
-/** The mail as the parser hands it over, with what is read of it. */
-interface ParsedMail {
+/** The mail as the reader hands it over (`read-mail-child.ts`), with what is read of it. */
+export interface ParsedMail {
   readonly from?: { readonly address?: string; readonly name?: string }
   readonly subject?: string
   readonly attachments: readonly {
     readonly filename: string | null
     readonly mimeType: string
-    readonly content: ArrayBuffer
+    readonly content: ArrayBuffer | Uint8Array
   }[]
+  readonly leftOut: boolean
+  readonly tooMany: boolean
+  readonly sealed: boolean
 }
 
-/** How long a mail is read, and with how much room; one of the largest size takes well under a second. */
-const limits = { ms: 20_000, heapMb: 1_024 }
+/** How long a mail is read; one of the largest size takes well under a second. */
+const mostMs = 20_000
 
-/**
- * Runs beside the server, in a thread of its own: anybody can send a mail that
- * takes the parser seconds or gigabytes, and nobody else is to wait for it.
- * A mail forwarded as a file is looked into, and one inside that; deeper ones
- * would be read once more with every level.
- */
-const parser = `
-const { parentPort, workerData } = require('node:worker_threads')
+async function parsed(source: Uint8Array, tenantId: string): Promise<ParsedMail> {
+  try {
+    return await inTurn(tenantId, () =>
+      askApart<ParsedMail>('mailbox/read-mail-child.js', { source }, mostMs),
+    )
+  } catch (error) {
+    // What the machine did to the reader is not the doing of the mail. Too slow
+    // and too much are, at once and without another try: the largest honest mail
+    // takes well under a second, and trying again holds up the mails behind it,
+    // which a sender could then do for as long as they like. A notice names it.
+    if (
+      error instanceof ReaderTooSlow ||
+      error instanceof ReaderFellOver ||
+      error instanceof ReaderFailed
+    ) {
+      throw new UnreadableMail('The mail could not be read.', { cause: error })
+    }
 
-void import(workerData.parser).then(async ({ default: PostalMime }) => {
-  const { from, subject, attachments } = await PostalMime.parse(workerData.source, {
-    attachmentEncoding: 'arraybuffer',
-    maxRfc822NestingDepth: 2,
-  })
-
-  parentPort.postMessage({
-    from,
-    subject,
-    attachments: attachments.map(({ filename, mimeType, content }) => ({ filename, mimeType, content })),
-  })
-})
-`
-
-function parsed(source: Uint8Array): Promise<ParsedMail> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(parser, {
-      eval: true,
-      execArgv: [],
-      workerData: { source, parser: import.meta.resolve('postal-mime') },
-      resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
-    })
-    const late = setTimeout(() => {
-      reject(new UnreadableMail('Reading it took too long'))
-      void worker.terminate()
-    }, limits.ms)
-
-    worker.once('message', (mail: ParsedMail) => {
-      resolve(mail)
-      void worker.terminate()
-    })
-    worker.once('error', (error) => {
-      reject(new UnreadableMail('The parser gave up', { cause: error }))
-    })
-    worker.once('exit', () => {
-      clearTimeout(late)
-      // Without an answer before it: whoever waits is told, and not left waiting.
-      reject(new UnreadableMail('The parser ended without an answer'))
-    })
-  })
+    throw error
+  }
 }
 
-const xmlTypes = new Set(['application/xml', 'text/xml', 'application/xhtml+xml'])
+const xmlTypes = new Set(['application/xml', 'text/xml'])
 
 /** A text of a mail as it is kept: one line, without control characters, and not endless. */
 const plain = (text: string | null | undefined): string | null => {
@@ -96,20 +77,31 @@ const plain = (text: string | null | undefined): string | null => {
   return line === '' ? null : line
 }
 
-/** The kind of a file an invoice can be, from its bytes first; null for a picture, a signature and the rest. */
+/**
+ * The kind of a file an invoice can be, from its bytes first; null for a
+ * picture, a signature and the rest. One that only says it is a PDF, empty or
+ * damaged, is told and not passed over: it may be the invoice.
+ */
 function kindOf(name: string, mimeType: string, bytes: Uint8Array): MailFile['kind'] | null {
   if (isPdf(bytes)) {
     return 'pdf'
   }
 
-  return (xmlTypes.has(mimeType) && mimeType !== 'application/xhtml+xml') || /\.xml$/i.test(name)
-    ? 'xml'
-    : null
+  // What a Mac keeps beside a file, sent along under the name of the file.
+  if (mimeType === 'application/applefile') {
+    return null
+  }
+
+  if (xmlTypes.has(mimeType) || /\.xml$/i.test(name)) {
+    return 'xml'
+  }
+
+  return mimeType === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf' : null
 }
 
 /** The sender, the subject and the files of a mail an invoice can be, also of one forwarded as a whole. */
-export async function readMail(source: Uint8Array): Promise<ReadMail> {
-  const mail = await parsed(source)
+export async function readMail(source: Uint8Array, tenantId: string): Promise<ReadMail> {
+  const mail = await parsed(source, tenantId)
   const from = mail.from
   const address = from?.address
   const name = from?.name ?? ''
@@ -122,14 +114,18 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
           ? address
           : `${name} <${address}>`,
     ),
+    // In quotes, the part before the @ may be a sentence as well, and so it may
+    // with what only looks like a space.
+    address: /^[!#-~]{1,254}$/.test(address ?? '') ? (address ?? null) : null,
     subject: plain(mail.subject),
+    leftOut: mail.leftOut,
+    tooMany: mail.tooMany,
+    sealed: mail.sealed,
     files: mail.attachments.flatMap(({ filename, mimeType, content }) => {
       const bytes = new Uint8Array(content)
       const kind = kindOf(filename ?? '', mimeType, bytes)
 
-      return kind === null || bytes.byteLength === 0
-        ? []
-        : [{ name: plainFileName(filename ?? `Anhang.${kind}`), bytes, kind }]
+      return kind === null ? [] : [{ name: endingIn(filename ?? 'Anhang', [kind]), bytes, kind }]
     }),
   }
 }

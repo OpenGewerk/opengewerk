@@ -1,3 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { ChildProcess } from 'node:child_process'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { constants, deflateRawSync, deflateSync } from 'node:zlib'
 
 import {
@@ -15,6 +20,7 @@ import { invoiceFindings, isCreditNote } from '@opengewerk/domain/received-invoi
 import { xmlRegisterInputProvider } from 'libxml2-wasm'
 import { describe, expect, it } from 'vitest'
 
+import { atOnce } from '../apart.js'
 import { ciiInvoice } from '../documents/cii.js'
 import {
   cancellation,
@@ -24,7 +30,9 @@ import {
   samples,
 } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
-import { largestInvoiceXmlBytes } from './invoice-xml.js'
+import { invoiceTags, largestInvoiceXmlBytes, mostText } from './invoice-xml.js'
+import { invoiceInPdf } from './pdf-invoice.js'
+import { mostUnpackedBytes, readingBudget, readReceived, readToKeep } from './read-received.js'
 import {
   mostInvoiceAttachments,
   readInvoiceAttachments,
@@ -36,6 +44,9 @@ import { ublCreditNote, ublInvoice } from './test-received.js'
 
 const bytes = (xml: string) => new TextEncoder().encode(xml)
 const read = (xml: string) => readInvoiceXml(bytes(xml))
+/** The business the files are for. */
+const north = 'north'
+const readFile = (file: Uint8Array, budget = readingBudget()) => readInvoiceFile(file, budget)
 const sum = (cents: readonly (number | null)[]) =>
   cents.reduce<number>((all, each) => all + (each ?? 0), 0)
 
@@ -377,6 +388,29 @@ describe('an invoice in UBL', () => {
   })
 })
 
+/** An e-invoice as a PDF that brings objects of so many megabytes along, a kilobyte each in the file. */
+async function packedTo(megabytes: number): Promise<Buffer> {
+  const whole = Buffer.from(await rawPdf([packedInvoice()]))
+  // The same megabyte of nothing again and again.
+  const start = deflateSync(Buffer.alloc(1_000_000, 32), { finishFlush: constants.Z_FULL_FLUSH })
+  const again = deflateRawSync(Buffer.alloc(1_000_000, 32), {
+    finishFlush: constants.Z_FULL_FLUSH,
+  })
+  const objects = Buffer.concat([start, ...Array.from({ length: megabytes }, () => again)])
+  const first = whole.toString('latin1').search(/\d+ 0 obj/)
+
+  // Put in by hand: the library that writes the file here leaves such a one out.
+  return Buffer.concat([
+    whole.subarray(0, first),
+    Buffer.from(
+      `999 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${String(objects.byteLength)} >>\nstream\n`,
+    ),
+    objects,
+    Buffer.from('\nendstream\nendobj\n\n'),
+    whole.subarray(first),
+  ])
+}
+
 /**
  * The largest buffer the PDF library unpacks into until `stop`, seen where its
  * streams grow.
@@ -603,7 +637,7 @@ describe('what a file writes that is no value', () => {
 describe('a file', () => {
   it('gives the XML a ZUGFeRD PDF carries, byte for byte', async () => {
     const xml = ciiInvoice(finalInvoice, 'en16931')
-    const file = await readInvoiceFile(
+    const file = await readFile(
       await zugferdPdf(await pdfWith({}), xml, new Date('2026-12-19T12:00:00Z')),
     )
 
@@ -613,7 +647,7 @@ describe('a file', () => {
   })
 
   it('takes the invoice and not another paper from a PDF that carries several', async () => {
-    const file = await readInvoiceFile(
+    const file = await readFile(
       await pdfWith({ 'lieferschein.xml': '<a/>', 'xrechnung.xml': ublInvoice }),
     )
 
@@ -636,7 +670,7 @@ describe('a file', () => {
       'kids',
     ],
   ] as const)('finds the invoice in a PDF where it is %s', async (_, papers, shape) => {
-    expect((await readInvoiceFile(await rawPdf(papers, shape))).invoice.number).toBe('RG-88123')
+    expect((await readFile(await rawPdf(papers, shape))).invoice.number).toBe('RG-88123')
   })
 
   it('unpacks no more of a PDF than an invoice may weigh', async () => {
@@ -644,37 +678,22 @@ describe('a file', () => {
 
     // Ten kilobytes in the file, and ten megabytes once it is unpacked.
     expect(much.byteLength).toBeLessThan(20_000)
-    await expect(readInvoiceFile(await rawPdf([packedInvoice({ content: much })]))).rejects.toThrow(
+    await expect(readFile(await rawPdf([packedInvoice({ content: much })]))).rejects.toThrow(
       /ausgepackt viel größer/,
     )
   })
 
   it('stops a PDF whose objects unpack to far more than a file holds', async () => {
-    const whole = Buffer.from(await rawPdf([packedInvoice()]))
-    // A thousand times the same megabyte of nothing, a kilobyte each.
-    const start = deflateSync(Buffer.alloc(1_000_000, 32), { finishFlush: constants.Z_FULL_FLUSH })
-    const again = deflateRawSync(Buffer.alloc(1_000_000, 32), {
-      finishFlush: constants.Z_FULL_FLUSH,
-    })
-    const objects = Buffer.concat([start, ...Array.from({ length: 1_000 }, () => again)])
-    const first = whole.toString('latin1').search(/\d+ 0 obj/)
-    // Put in by hand: the library that writes the file here leaves such a one out.
-    const bomb = Buffer.concat([
-      whole.subarray(0, first),
-      Buffer.from(
-        `999 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${String(objects.byteLength)} >>\nstream\n`,
-      ),
-      objects,
-      Buffer.from('\nendstream\nendobj\n\n'),
-      whole.subarray(first),
-    ])
-
+    const bomb = await packedTo(1_000)
     const largest = largestUnpacked()
 
     expect(bomb.byteLength).toBeLessThan(2_000_000)
 
     try {
-      await expect(readInvoiceFile(bomb)).rejects.toThrow(/ausgepackt viel größer/)
+      // In this thread, where the streams are counted.
+      await expect(invoiceInPdf(bomb, { left: mostUnpackedBytes })).rejects.toThrow(
+        /ausgepackt viel größer/,
+      )
     } finally {
       largest.stop()
     }
@@ -697,7 +716,7 @@ describe('a file', () => {
 
       names.set(PDFName.of('EmbeddedFiles'), context.register(tree))
 
-      return readInvoiceFile(await document.save())
+      return readFile(await document.save())
     }
 
     expect((await reading(100)).invoice.number).toBe('RG-88123')
@@ -709,7 +728,7 @@ describe('a file', () => {
       packedInvoice({ content: bytes('kaputt') }),
       packedInvoice({ filter: 'LZWDecode' }),
     ]) {
-      await expect(readInvoiceFile(await rawPdf([broken]))).rejects.toThrow(/ist beschädigt/)
+      await expect(readFile(await rawPdf([broken]))).rejects.toThrow(/ist beschädigt/)
     }
   })
 
@@ -741,16 +760,16 @@ describe('a file', () => {
     }
 
     // Broken into lines, as many programs write it, and without its padding.
-    for (const [content, text] of [
-      ['JVBE\n   Ri0x\nLjcK', '%PDF-1.7\n'],
-      ['YWI=', 'ab'],
-      ['YWI', 'ab'],
+    for (const [content, text, name] of [
+      ['JVBE\n   Ri0x\nLjcK', '%PDF-1.7\n', 'lieferschein-5512.pdf'],
+      ['YWI=', 'ab', 'lieferschein-5512.pdf.bin'],
+      ['YWI', 'ab', 'lieferschein-5512.pdf.bin'],
     ] as const) {
       const [paper] = readInvoiceAttachments(withContent(content))
 
       expect(Buffer.from(paper ?? []).toString()).toBe(text)
       expect(read(Buffer.from(withContent(content)).toString('utf8')).attachments).toEqual([
-        { name: 'lieferschein-5512.pdf', mediaType: 'application/pdf', sizeBytes: text.length },
+        { name, mediaType: 'application/pdf', sizeBytes: text.length },
       ])
     }
   })
@@ -795,7 +814,7 @@ describe('a file', () => {
 
   it('is an XML as it is, also behind a byte order mark', async () => {
     const original = bytes(`\uFEFF${ublInvoice.replace('<Invoice ', '<!-- %PDF- -->\n<Invoice ')}`)
-    const file = await readInvoiceFile(original)
+    const file = await readFile(original)
 
     expect(file.container).toBe('xml')
     expect(file.xml).toBe(original)
@@ -822,26 +841,326 @@ describe('a file', () => {
     ]
 
     for (const [name, file, reason] of reasons) {
-      await expect(readInvoiceFile(file), name).rejects.toThrow(reason)
+      await expect(readFile(file), name).rejects.toThrow(reason)
     }
   })
 
   it('shares what may be read among the files that come together', async () => {
-    const budget = { tags: 0 }
+    const budget = { ...readingBudget(), tags: 1_000 }
 
-    await readInvoiceFile(bytes(ublInvoice), ((budget.tags = 1_000), budget))
+    await readFile(bytes(ublInvoice), budget)
 
     const each = 1_000 - budget.tags
 
     expect(each).toBeGreaterThan(50)
     budget.tags = each
-    await expect(readInvoiceFile(bytes(ublInvoice), budget)).resolves.toBeDefined()
+    await expect(readFile(bytes(ublInvoice), budget)).resolves.toBeDefined()
     // Another XML that is no invoice has taken its part all the same.
     budget.tags = each + 2
-    await expect(readInvoiceFile(bytes('<Bestellung></Bestellung>'), budget)).rejects.toThrow()
+    await expect(readFile(bytes('<Bestellung></Bestellung>'), budget)).rejects.toThrow()
     expect(budget.tags).toBe(each)
     budget.tags -= 1
-    await expect(readInvoiceFile(bytes(ublInvoice), budget)).rejects.toThrow(/mehr Elemente/)
+    await expect(readFile(bytes(ublInvoice), budget)).rejects.toThrow(/mehr Elemente/)
+  })
+
+  /** Over a line of digits the library takes four times as long for twice as many. */
+  const endless = bytes(`%PDF-1.7\n1 0 obj\n1\nendobj\nx${'1'.repeat(400_000)}`)
+
+  it('gives up a PDF nobody gets through, and holds nobody up meanwhile', async () => {
+    let longest = 0
+    let last = performance.now()
+    const beat = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 10)
+    const budget = readingBudget(1_500)
+
+    await expect(readReceived(endless, north, null, budget)).rejects.toThrow(/dauert zu lange/)
+    clearInterval(beat)
+    // The beat that would have told is the one that did not come.
+    longest = Math.max(longest, performance.now() - last)
+    expect(longest).toBeLessThan(700)
+    // The time of those that come together is one, too: nothing is left for the next.
+    expect(budget.ms).toBeLessThanOrEqual(0)
+    await expect(
+      readReceived(await rawPdf([packedInvoice()]), north, null, budget),
+    ).rejects.toThrow(/dauert zu lange/)
+  })
+
+  it('gives up a PDF that fills the memory, and lives on', async () => {
+    // Twenty megabytes of names in a dictionary, unpacked within every measure.
+    const names = Array.from({ length: 2_200_000 }, (_, at) => `/${at.toString(36)} 1`).join('')
+    const packed = deflateSync(`5 0 <<${names}>>`)
+    const file = Buffer.concat([
+      Buffer.from(
+        '%PDF-1.7\n1 0 obj\n<</Type/Catalog>>\nendobj\n2 0 obj\n<</Type/ObjStm/N 1/First 4' +
+          `/Filter/FlateDecode/Length ${String(packed.byteLength)}>>\nstream\n`,
+      ),
+      packed,
+      Buffer.from('\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n'),
+    ])
+
+    // In a thread of this process, this would have been the end of all of it.
+    await expect(readReceived(file, north, null, readingBudget(60_000))).rejects.toThrow(
+      /zu viel Speicher|dauert zu lange/,
+    )
+    await expect(readReceived(await rawPdf([packedInvoice()]), north)).resolves.toBeDefined()
+  })
+
+  it('reads a few at once, and lets the others wait for a place', async () => {
+    const file = await rawPdf([packedInvoice()])
+    const order: string[] = []
+    let [alive, most] = [0, 0]
+    const started = (message: unknown) => {
+      const { process: child } = message as { process: ChildProcess }
+
+      alive += 1
+      most = Math.max(most, alive)
+      child.once('exit', () => {
+        alive -= 1
+      })
+    }
+
+    subscribe('child_process', started)
+
+    const slow = Array.from({ length: atOnce }, (_, at) =>
+      readReceived(endless, `slow ${String(at)}`, null, readingBudget(1_500)).catch(() => {
+        order.push('slow')
+      }),
+    )
+    const others = Array.from({ length: 4 }, async () => {
+      await readReceived(file, north)
+      order.push('read')
+    })
+
+    await Promise.all([...slow, ...others])
+    unsubscribe('child_process', started)
+    expect([alive, most]).toEqual([0, atOnce])
+    // None of them before a place was free, and each of them in the end.
+    expect(order[0]).toBe('slow')
+    expect(order.filter((each) => each === 'read')).toHaveLength(4)
+  })
+
+  it('shares what may be unpacked among the PDFs that come together', async () => {
+    const file = await packedTo(12)
+    const budget = readingBudget(60_000)
+    let read = 0
+
+    // One by one each of them may be: together they are no invoices any more.
+    await expect(readReceived(file, north)).resolves.toBeDefined()
+    await expect(
+      (async () => {
+        for (; read < 20; read += 1) {
+          await readReceived(file, north, null, budget)
+        }
+      })(),
+    ).rejects.toThrow(/ausgepackt viel größer/)
+    expect(read).toBeGreaterThan(0)
+  })
+
+  it('counts what the invoices themselves unpack to, for all PDFs together', async () => {
+    // Eight megabytes in a few kilobytes, and an invoice all the same.
+    const large = ublInvoice.replace(/>\s*$/, `>${' '.repeat(8_000_000)}`)
+    const file = await rawPdf([packedInvoice({ content: deflateSync(large) })])
+    const budget = readingBudget(60_000)
+    let read = 0
+
+    expect(file.byteLength).toBeLessThan(100_000)
+    await expect(
+      (async () => {
+        for (; read < 20; read += 1) {
+          await readFile(file, budget)
+        }
+      })(),
+    ).rejects.toThrow(/ausgepackt viel größer/)
+    expect(read).toBe(7)
+  })
+
+  it.each([
+    ['packed', {}],
+    ['as it is', { content: Buffer.from(ublInvoice), filter: null }],
+  ])('counts an invoice that lies there %s', async (_, change) => {
+    const file = await rawPdf([packedInvoice(change)])
+    const held = { left: mostUnpackedBytes }
+
+    await invoiceInPdf(file, held)
+
+    const taken = mostUnpackedBytes - held.left
+
+    expect(taken).toBeGreaterThanOrEqual(ublInvoice.length)
+    await expect(invoiceInPdf(file, { left: taken })).resolves.toBeDefined()
+    await expect(invoiceInPdf(file, { left: taken - 1 })).rejects.toThrow(/ausgepackt viel größer/)
+  })
+
+  it('reads no more text out of a file than an invoice has, however often one value is asked for', () => {
+    const [sample] = samples
+
+    if (sample === undefined) {
+      throw new Error('There is no sample to write an invoice from.')
+    }
+
+    const paidIn = (ways: number, reference: string) =>
+      ciiInvoice(sample.content, sample.profile).replace(
+        /<ram:ApplicableHeaderTradeSettlement>/,
+        `$&<ram:PaymentReference>${reference}</ram:PaymentReference>` +
+          '<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode></ram:SpecifiedTradeSettlementPaymentMeans>'.repeat(
+            ways,
+          ),
+      )
+
+    expect(read(paidIn(200, 'RE-4711')).payments.at(0)?.reference).toBe('RE-4711')
+    // Three megabytes and a hundred ways to pay: a third of a gigabyte, were each to have its own.
+    expect(() => read(paidIn(100, '7'.repeat(3_000_000)))).toThrow(/mehr Text/)
+    // What one file used up is there again for the next.
+    expect(read(paidIn(1, 'RE-4712')).payments.at(0)?.reference).toBe('RE-4712')
+  })
+
+  it('counts what was unpacked of an invoice that is too large as well', async () => {
+    const twelve = deflateSync(`${ublInvoice}${' '.repeat(12_000_000)}`)
+    const held = { left: mostUnpackedBytes }
+
+    await expect(
+      invoiceInPdf(await rawPdf([packedInvoice({ content: twelve })]), held),
+    ).rejects.toThrow(/ausgepackt viel größer/)
+    expect(mostUnpackedBytes - held.left).toBeGreaterThanOrEqual(largestInvoiceXmlBytes)
+  })
+
+  it('goes through a value once, however many entries ask for it', () => {
+    const [sample] = samples
+
+    if (sample === undefined) {
+      throw new Error('There is no sample to write an invoice from.')
+    }
+
+    const begun = performance.now()
+    const invoice = read(
+      ciiInvoice(sample.content, sample.profile).replace(
+        /<ram:ApplicableHeaderTradeSettlement>/,
+        `$&<ram:PaymentReference>${'<ram:a/>'.repeat(200_000)}</ram:PaymentReference>` +
+          '<ram:SpecifiedTradeSettlementPaymentMeans/>'.repeat(20_000),
+      ),
+    )
+
+    expect(invoice.payments.length).toBeGreaterThan(20_000)
+    // Six seconds, were the empty elements gone through with every payment.
+    expect(performance.now() - begun).toBeLessThan(3_000)
+  })
+
+  it('reads the XML beside the server as well, with its papers and what is wrong with it', async () => {
+    let longest = 0
+    let last = performance.now()
+    const beat = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 10)
+    // Nearly as many elements as an invoice may have.
+    const large = ublInvoice.replace('</Invoice>', `${'<a/>'.repeat(490_000)}</Invoice>`)
+    const file = await readToKeep(bytes(large), north)
+    const unnumbered = ublInvoice.replace('<cbc:ID>RG-88123</cbc:ID>', '')
+
+    clearInterval(beat)
+    longest = Math.max(longest, performance.now() - last)
+    expect(longest).toBeLessThan(400)
+    expect(file.keep).toMatchObject({ container: 'xml', syntax: 'ubl', number: 'RG-88123' })
+    expect(file.papers.map((each) => Buffer.from(each))).toEqual([Buffer.from('%PDF-1.7\n')])
+    expect((await readToKeep(bytes(unnumbered), north)).keep.findings).toContainEqual(
+      expect.objectContaining({ rule: 'BR-02' }),
+    )
+
+    // To look at: the invoice, and the paper at a place or none.
+    const looked = await readReceived(bytes(ublInvoice), north, 0)
+
+    expect(looked.invoice.number).toBe('RG-88123')
+    expect(Buffer.from(looked.paper ?? [])).toEqual(Buffer.from('%PDF-1.7\n'))
+    expect((await readReceived(bytes(ublInvoice), north, 7)).paper).toBeNull()
+    expect((await readReceived(bytes(ublInvoice), north)).paper).toBeNull()
+  })
+
+  it('hands on no more of an invoice than is kept, however much stands in it', async () => {
+    const long = ublInvoice
+      .replaceAll('RG-88123', 'R'.repeat(3_000_000))
+      .replace(
+        /<cbc:DocumentCurrencyCode>[^<]*/,
+        `<cbc:DocumentCurrencyCode>${'€'.repeat(100_000)}`,
+      )
+    const { keep } = await readToKeep(bytes(long), north)
+
+    expect(keep.number).toHaveLength(200)
+    expect(JSON.stringify(keep).length).toBeLessThan(20_000)
+  })
+
+  it('shares what may be read out of them among the files that come together', async () => {
+    const [sample] = samples
+
+    if (sample === undefined) {
+      throw new Error('There is no sample to write an invoice from.')
+    }
+
+    // One megabyte, asked for by thirty payments: every file for itself is one that may be read.
+    const file = bytes(
+      ciiInvoice(sample.content, sample.profile).replace(
+        /<ram:ApplicableHeaderTradeSettlement>/,
+        `$&<ram:PaymentReference>${'€'.repeat(1_000_000)}</ram:PaymentReference>` +
+          '<ram:SpecifiedTradeSettlementPaymentMeans/>'.repeat(30),
+      ),
+    )
+    const budget = readingBudget(60_000)
+
+    await expect(readToKeep(file, north, budget)).resolves.toBeDefined()
+    await expect(readToKeep(file, north, budget)).rejects.toThrow(/mehr Text/)
+    await expect(readToKeep(file, north)).resolves.toBeDefined()
+  })
+
+  it('names a paper by what it is, whatever the invoice calls it', () => {
+    const named = ublInvoice.replaceAll('lieferschein-5512.pdf', 'lieferschein.exe')
+    const program = named.replace(/(<cbc:EmbeddedDocumentBinaryObject[^>]*>)[^<]*/, '$1TVqQAAMA')
+
+    expect(read(named).attachments.map(({ name }) => name)).toEqual(['lieferschein.exe.pdf'])
+    expect(read(program).attachments.map(({ name }) => name)).toEqual(['lieferschein.exe.bin'])
+  })
+
+  it('counts the papers of an invoice as well', async () => {
+    const file = bytes(
+      ublInvoice.replace(
+        /(<cbc:EmbeddedDocumentBinaryObject[^>]*>)[^<]*/,
+        `$1${'A'.repeat(1_000_000)}`,
+      ),
+    )
+    const budget = readingBudget(60_000)
+
+    await readReceived(file, north, null, budget)
+    expect(mostText - budget.text).toBeGreaterThan(1_000_000)
+  })
+
+  it('is read by nothing of the server but the reader', () => {
+    const source = fileURLToPath(new URL('..', import.meta.url))
+    const files = readdirSync(source, { recursive: true, encoding: 'utf8' })
+      .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts'))
+      .map((path) => ({ name: basename(path), code: readFileSync(join(source, path), 'utf8') }))
+    const naming = (what: RegExp) =>
+      files
+        .filter(({ code }) => what.test(code))
+        .map(({ name }) => name)
+        .sort()
+
+    expect(naming(/\/(?:receive-invoice|pdf-invoice|read-ubl|read-cii)\.js\b/)).toEqual([
+      'read-received-child.ts',
+      'receive-invoice.ts',
+    ])
+    // The way to the elements of a file; a statement of the bank takes it as well.
+    expect(naming(/\bwithInvoiceXml\b/)).toEqual([
+      'invoice-xml.ts',
+      'read-camt.ts',
+      'receive-invoice.ts',
+    ])
+  })
+
+  it('counts attributes as well, which take their time like elements', () => {
+    const many = Array.from({ length: invoiceTags }, (_, n) => `a${String(n)}="" `)
+    const file = `<Invoice ${many.join('')}/>`
+
+    expect(file.length).toBeLessThan(largestInvoiceXmlBytes)
+    expect(() => read(file)).toThrow(/mehr Elemente/)
   })
 
   it('is refused with a document type, before anything it names is read', () => {

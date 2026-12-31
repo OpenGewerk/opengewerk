@@ -237,11 +237,12 @@ export function infectedFileMessage(facts: {
   const body = [
     facts.recipientName ? `Hallo ${facts.recipientName},` : 'Hallo,',
     '',
-    `am ${germanDate(facts.day)} hat der Virenscanner in einer hochgeladenen Datei ` +
-      'Schadsoftware gefunden. Die Datei ist nicht gespeichert, und das Gerät, von dem sie ' +
-      'kam, gehört geprüft:',
+    `am ${germanDate(facts.day)} hat der Virenscanner in einer Datei ` +
+      'Schadsoftware gefunden. Die Datei ist nicht gespeichert:',
     '',
     facts.finding,
+    '',
+    'Kam sie von einem Gerät, gehört es geprüft. Kam sie per E-Mail, öffne nichts aus ihr.',
     '',
     `Weitere Funde dieses Tages kommen ohne neue E-Mail in die Aufgabe „${infectedFileTaskTitle}“.`,
     '',
@@ -258,7 +259,7 @@ export function infectedFileMessage(facts: {
 export function infectedFilePush(): PushText {
   return {
     title: 'Datei abgewiesen',
-    body: 'Der Virenscanner hat eine hochgeladene Datei mit Schadsoftware abgewiesen.',
+    body: 'Der Virenscanner hat eine Datei mit Schadsoftware abgewiesen.',
   }
 }
 

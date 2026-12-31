@@ -137,7 +137,14 @@ function Mailbox({
         </NoteBox>
       )}
       <Panel title="Postfach" roomy>
-        <form className="flex flex-col gap-3" onSubmit={save}>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={save}
+          // What was refused were the settings before.
+          onChange={() => {
+            setProblem(null)
+          }}
+        >
           <SettingsText>
             Alle fünf Minuten sieht OpenGewerk nach neuen E-Mails. Eine E-Rechnung kommt zu den
             E-Rechnungen, ein einfaches PDF wartet dort auf das Erfassen. Im Postfach wird nichts

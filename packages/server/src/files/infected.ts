@@ -24,7 +24,8 @@ export { infectedFileTaskTitle }
 /** What the task says first, above the files. */
 const infectedFileIntro =
   'In diesen Dateien hat der Virenscanner heute Schadsoftware gefunden. Sie sind nicht ' +
-  'gespeichert. Die Geräte, von denen sie kamen, gehören geprüft.'
+  'gespeichert. Die Geräte, von denen sie kamen, gehören geprüft. Steht statt einer Person eine ' +
+  'E-Mail da, bitte nichts aus ihr öffnen.'
 
 /** How many files a task names one by one; the ones after are counted. */
 export const listedFindings = 20

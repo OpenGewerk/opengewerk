@@ -21,7 +21,8 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  *
  * Half a megabyte of PDF can hold half a gigabyte of nothing: what is packed
  * in it is unpacked within a budget, and of the papers attached only the one
- * that is the invoice.
+ * that is the invoice. How long that takes is up to the file, so it is done
+ * in a process that can be ended (`read-received.ts`), and only there.
  */
 
 /**
@@ -30,9 +31,6 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  * the first in this order is the invoice.
  */
 const embeddedNames = ['factur-x.xml', 'xrechnung.xml', 'zugferd-invoice.xml']
-
-/** The most everything packed may come to that the library unpacks while it opens the file. */
-const mostUnpackedBytes = 64_000_000
 
 /** The most entries looked at among the attached papers: a tree may lead in a circle. */
 const mostEntries = 10_000
@@ -86,8 +84,7 @@ function countUnpacking(): void {
 countUnpacking()
 
 /** The XML of the invoice in a PDF, or `UnreadableInvoice` with the reason there is none. */
-export async function embeddedInvoice(pdf: Uint8Array): Promise<Uint8Array> {
-  const held: Budget = { left: mostUnpackedBytes }
+export async function invoiceInPdf(pdf: Uint8Array, held: Budget): Promise<Uint8Array> {
   let looked: AttachedPapers
 
   try {
@@ -111,7 +108,7 @@ export async function embeddedInvoice(pdf: Uint8Array): Promise<Uint8Array> {
     const found = looked.papers.find((each) => each.names.includes(name))
 
     if (found) {
-      return unpacked(found.paper)
+      return unpacked(found.paper, held)
     }
   }
 
@@ -205,12 +202,16 @@ function namesOf(key: unknown, paper: PDFDict): readonly string[] {
   })
 }
 
-/** The bytes of a paper: as they lie there, or inflated, up to what an invoice may weigh. */
-function unpacked(paper: PDFDict): Uint8Array {
-  const held = paper.lookup(PDFName.of('EF'))
+/**
+ * The bytes of a paper: as they lie there, or inflated, up to what an invoice
+ * may weigh and to what is left of the budget. They count as well: whoever
+ * takes in several files keeps the invoices of all of them until the end.
+ */
+function unpacked(paper: PDFDict, budget: Budget): Uint8Array {
+  const file = paper.lookup(PDFName.of('EF'))
   const stream =
-    held instanceof PDFDict
-      ? [held.lookup(PDFName.of('F')), held.lookup(PDFName.of('UF'))].find(
+    file instanceof PDFDict
+      ? [file.lookup(PDFName.of('F')), file.lookup(PDFName.of('UF'))].find(
           (each) => each instanceof PDFRawStream,
         )
       : undefined
@@ -221,20 +222,38 @@ function unpacked(paper: PDFDict): Uint8Array {
 
   const packed = packingOf(stream)
 
-  if (packed === 'none') {
-    return stream.contents
-  }
-
   if (packed === 'other') {
     throw damaged()
   }
 
+  const bytes = packed === 'none' ? stream.contents : inflated(stream.contents, budget)
+
+  if (bytes.byteLength > budget.left) {
+    throw tooLarge()
+  }
+
+  budget.left -= bytes.byteLength
+
+  return bytes
+}
+
+function inflated(packed: Uint8Array, budget: Budget): Uint8Array {
+  const most = Math.min(largestInvoiceXmlBytes, budget.left)
+
   try {
-    const bytes = inflateSync(stream.contents, { maxOutputLength: largestInvoiceXmlBytes })
+    // At least one byte: the library takes no zero.
+    const bytes = inflateSync(packed, { maxOutputLength: Math.max(1, most) })
 
     return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   } catch (error) {
-    throw error instanceof RangeError ? tooLarge() : damaged()
+    if (error instanceof RangeError) {
+      // Unpacked up to there all the same, which the next file pays as well.
+      budget.left -= most
+
+      throw tooLarge()
+    }
+
+    throw damaged()
   }
 }
 

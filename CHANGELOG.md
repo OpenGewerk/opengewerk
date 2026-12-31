@@ -48,6 +48,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt sonst bei tausenden Umsätzen minutenlang alle
   anderen auf. Migration 0213.
 
+### Geändert
+
+- CodeRabbit prüft Pull Requests von Dependabot nicht mehr von selbst (`.coderabbit.yaml`). Warum: Ein Versionssprung
+  bringt ihm nichts zu prüfen und belegt nur sein Kontingent; bisher hat es Bots von sich aus ausgelassen, seit Ende
+  Dezember nicht mehr. Die CI und das Security-Review vor dem Merge bleiben.
+
 ### Behoben
 
 - In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
@@ -70,6 +76,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Unter „Einstellungen“, „Datenschutz“ lassen sich mehr als 200 fällige Einträge auf einmal löschen (#1331). Warum: Der
   Server nimmt höchstens 200 je Anfrage und lehnte sonst die ganze Auswahl ab. Jetzt gehen sie in mehreren Anfragen
   hinaus.
+- Der Test zu den Notdiensttarifen läuft auch am 31. Dezember (#1501). Warum: Er rechnete mit dem Kalenderjahr statt mit
+  366 Tagen, und an diesem einen Tag war jede Prüfung rot.
 - Neun Tests laufen auch nach dem Jahreswechsel (#1487). Sechs erwarteten Belegnummern aus 2026, drei zum Ende der
   Übergangsfrist bei der E-Rechnung stellten die Uhr zurück, die Datenbank aber nicht. Warum: Ab dem 1. Januar 2027 wäre
   jede Prüfung rot gewesen, ohne dass sich am Programm etwas geändert hat.
@@ -81,6 +89,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Hintergrund die Verfahrensdokumentation ablegte, und wurde je nach Zeitpunkt rot. Jetzt wartet sie vor der
   Momentaufnahme, bis jeder Betrieb seine Fassung hat. Die Prüfung des Updates lässt diese Einträge ebenfalls zu. Warum:
   Eine Prüfung, die ohne Grund rot wird, verdeckt einen echten Fehler an der Sicherung (#1493).
+
+### Sicherheit
+
+- Eine präparierte E-Rechnung hält die Instanz nicht mehr an (#339). Jede E-Rechnung, ob PDF oder XML, wird jetzt in
+  einem eigenen Prozess gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher; aus einer XML-Datei liest
+  OpenGewerk höchstens 40 Millionen Zeichen aus. Warum: Eine eigens dafür gebaute Datei von wenigen Kilobyte
+  beschäftigte den Server lange oder brauchte mehrere Gigabyte, und solange bekam niemand eine Antwort, auch kein
+  anderer Betrieb. Es brauchte dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0.
+  Eine Datei, die länger braucht, lehnt OpenGewerk ab; ein PDF aus dem Rechnungspostfach wartet dann als einfaches PDF.
+- Ein Anhang in einer E-Rechnung endet jetzt auf das, was er ist (#339): Aus `Lieferschein.exe` wird
+  `Lieferschein.exe.bin`, bei einem PDF `Lieferschein.exe.pdf`. Warum: Den Namen schreibt der Aussteller der Rechnung,
+  und ein Programm ließ sich so unter den Anhängen speichern und starten. Betroffen ist 0.12.0.
 
 ## [0.12.0] - 2026-12-30
 

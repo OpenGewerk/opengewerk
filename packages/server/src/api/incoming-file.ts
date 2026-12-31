@@ -26,6 +26,7 @@ import {
 } from '@opengewerk/platform-server'
 import type { Request } from 'express'
 
+import { plainFileName } from '../files/file-name.js'
 import type { RequestIdentity } from './identity.js'
 
 /** The header the name of the file travels in, as `encodeURIComponent` writes it. */
@@ -45,14 +46,6 @@ export function receivedFileName(header: string | undefined): string {
   }
 
   return plainFileName(name)
-}
-
-/** The name of a file without a way in front of it and without control characters. */
-export function plainFileName(name: string): string {
-  const last = name.split(/[\\/]/).at(-1) ?? ''
-  const plain = [...last.replace(/\p{C}/gu, '').trim()].slice(0, 255).join('')
-
-  return plain === '' ? 'Datei' : plain
 }
 
 export interface IncomingFile {

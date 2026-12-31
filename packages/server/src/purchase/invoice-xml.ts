@@ -27,24 +27,48 @@ export class OversizedInvoice extends UnreadableInvoice {}
 export const largestInvoiceXmlBytes = 10_000_000
 
 /**
- * How many tags may still be read. A tree takes time with every element, in
- * which nobody else is answered, and ten megabytes of empty ones have many
- * times as many as any invoice of that size. Whoever reads several files in
+ * How many tags and attributes may still be read. A tree takes time with every
+ * one of them, in which nobody else is answered, and ten megabytes of empty
+ * ones have many times as many as any invoice of that size. Whoever reads several files in
  * one go hands in one budget for all of them: packed, fifty fit into a mail.
  */
-export interface TagBudget {
+export interface XmlBudget {
   tags: number
+  /** How much text may still be read out of them, in characters. */
+  text: number
 }
 
 /** Enough for an invoice with thousands of lines. */
 export const invoiceTags = 500_000
 
-/** The tags of a file, counted no further than to one more than `most`. */
+/**
+ * How much text may be read out of an invoice, in characters. A value of
+ * megabytes that is read again with every one of thousands of entries comes to
+ * gigabytes, however small the file is; an invoice is read through a few times.
+ */
+export const mostText = 4 * largestInvoiceXmlBytes
+
+/** What is left of it for the file that is open. One is read from beginning to end before the next. */
+let textLeft = 0
+
+function counted(text: string): string {
+  textLeft -= text.length
+
+  if (textLeft < 0) {
+    throw new OversizedInvoice('Die XML-Datei ergibt mehr Text, als eine Rechnung je hat.')
+  }
+
+  return text
+}
+
+/** The tags and attributes of a file by their `<` and `=`, counted no further than to one more than `most`. */
 function tagsIn(bytes: Uint8Array, most: number): number {
   let tags = 0
 
-  for (let at = bytes.indexOf(60); at >= 0 && tags <= most; at = bytes.indexOf(60, at + 1)) {
-    tags += 1
+  for (const sign of [60, 61]) {
+    for (let at = bytes.indexOf(sign); at >= 0 && tags <= most; at = bytes.indexOf(sign, at + 1)) {
+      tags += 1
+    }
   }
 
   return tags
@@ -53,7 +77,7 @@ function tagsIn(bytes: Uint8Array, most: number): number {
 export function withInvoiceXml<Result>(
   bytes: Uint8Array,
   read: (root: XmlElement) => Result,
-  budget: TagBudget = { tags: invoiceTags },
+  budget: XmlBudget = { tags: invoiceTags, text: mostText },
 ): Result {
   if (bytes.byteLength > largestInvoiceXmlBytes) {
     throw new OversizedInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
@@ -91,7 +115,13 @@ export function withInvoiceXml<Result>(
       )
     }
 
-    return read(document.root)
+    textLeft = budget.text
+
+    try {
+      return read(document.root)
+    } finally {
+      budget.text = textLeft
+    }
   } finally {
     document.dispose()
   }
@@ -170,17 +200,28 @@ export class Part {
     return node instanceof XmlElement && this.namespaces.has(node.namespaceUri)
   }
 
+  /**
+   * What it holds, gone through once and kept: a value asked for with every one
+   * of thousands of entries would have all of its elements gone through as often.
+   */
+  private written: string | undefined
+
   /** The text along a way of names, trimmed, or null where there is none. */
   text(...names: readonly string[]): string | null {
-    const content = (names.length === 0 ? this : this.at(...names)).element?.content.trim() ?? ''
+    const part = names.length === 0 ? this : this.at(...names)
+
+    part.written ??= part.element?.content ?? ''
+
+    const content = counted(part.written).trim()
 
     return content === '' ? null : content
   }
 
   attribute(name: string): string | null {
-    const value = this.element?.attrs.find((each: XmlAttribute) => each.name === name)?.value.trim()
+    const found = this.element?.attrs.find((each: XmlAttribute) => each.name === name)
+    const value = found === undefined ? '' : counted(found.value).trim()
 
-    return value === undefined || value === '' ? null : value
+    return value === '' ? null : value
   }
 }
 

@@ -1,6 +1,7 @@
 import type { InvoiceAttachment } from '@opengewerk/domain/received-invoice'
 import type { XmlElement } from 'libxml2-wasm'
 
+import { paperName } from '../files/file-name.js'
 import { base64Bytes, base64Of, Part, type Values } from './invoice-xml.js'
 
 /**
@@ -52,7 +53,15 @@ export function attachmentsOf(root: XmlElement, values: Values): readonly Invoic
       return []
     }
 
-    return [{ name, mediaType, sizeBytes: base64Bytes(digits) }]
+    const beginning = new Uint8Array(Buffer.from(digits.slice(0, 2_000), 'base64'))
+
+    return [
+      {
+        name: name === null ? null : paperName(name, beginning),
+        mediaType,
+        sizeBytes: base64Bytes(digits),
+      },
+    ]
   })
 }
 

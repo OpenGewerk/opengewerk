@@ -50,18 +50,22 @@ function textIn(values: Readonly<Record<string, unknown>>, key: string): string 
 export function mailboxInput(body: unknown): MailboxInput {
   const values = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
   const security = mailboxSecurities.find((each) => each === values['security'])
-  const [host, username, folder] = [
+  const [host, username, named] = [
     textIn(values, 'host'),
     textIn(values, 'username'),
     textIn(values, 'folder') || 'INBOX',
   ]
+  // The one name that is the same in any case (RFC 9051, section 5.1): kept in
+  // one, or reading would begin anew and pass over what still waits.
+  const folder = named.toUpperCase() === 'INBOX' ? 'INBOX' : named
   const password = values['password']
 
   if (security === undefined) {
     throw new MailboxInvalid('Die Verschlüsselung ist TLS oder STARTTLS.')
   }
 
-  const port = values['port'] ?? defaultMailboxPorts[security]
+  // Only where none is said: what a form could not read as a number comes as null.
+  const port = values['port'] === undefined ? defaultMailboxPorts[security] : values['port']
 
   if (!isHostName(host)) {
     throw new MailboxInvalid(
@@ -106,6 +110,17 @@ async function settingsLock(tx: TenantTransaction, tenantId: TenantId): Promise<
   )
 }
 
+/**
+ * Many readers beside each other, and none beside a writer: the row and the
+ * password are two statements. Saved between the two, the new password would
+ * go to the server from before.
+ */
+async function settingsRead(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock_shared(hashtextextended(${`invoice-mailbox:${tenantId}`}, 0))`,
+  )
+}
+
 export type MailboxRow = typeof invoiceMailboxes.$inferSelect
 
 export async function mailboxRow(tx: TenantTransaction): Promise<MailboxRow | null> {
@@ -130,6 +145,8 @@ export async function mailboxView(
   tenantId: TenantId,
   key: SecretKey,
 ): Promise<MailboxView | null> {
+  await settingsRead(tx, tenantId)
+
   const row = await mailboxRow(tx)
 
   if (row === null) {
@@ -156,6 +173,8 @@ export async function keptConnection(
   tenantId: TenantId,
   key: SecretKey,
 ): Promise<{ readonly row: MailboxRow; readonly connection: MailboxConnection | null } | null> {
+  await settingsRead(tx, tenantId)
+
   const row = await mailboxRow(tx)
 
   if (row === null) {
@@ -191,11 +210,11 @@ export async function connectionToTry(
   tenantId: TenantId,
   key: SecretKey,
   wanted: MailboxInput,
-): Promise<{ readonly connection: MailboxConnection; readonly before: string | null }> {
+): Promise<{ readonly connection: MailboxConnection; readonly before: MailboxRow | null }> {
   const { password, ...settings } = wanted
 
   if (password !== null) {
-    return { connection: { ...settings, password }, before: stateOf(await mailboxRow(tx)) }
+    return { connection: { ...settings, password }, before: await mailboxRow(tx) }
   }
 
   const kept = await keptConnection(tx, tenantId, key)
@@ -208,7 +227,7 @@ export async function connectionToTry(
 
   return {
     connection: { ...settings, password: kept.connection.password },
-    before: stateOf(kept.row),
+    before: kept.row,
   }
 }
 
@@ -229,13 +248,14 @@ export async function keepMailbox(
   key: SecretKey,
   wanted: MailboxInput,
   opened: { readonly uidValidity: string; readonly uidNext: number },
-  before: string | null,
+  before: MailboxRow | null,
 ): Promise<void> {
   await settingsLock(tx, tenantId)
 
-  const row = await mailboxRow(tx)
+  // Held, so that no pass that runs meanwhile moves on the number kept here.
+  const [row = null] = await tx.select().from(invoiceMailboxes).for('update')
 
-  if (stateOf(row) !== before) {
+  if (stateOf(row) !== stateOf(before)) {
     throw new MailboxSavedMeanwhile(
       'Das Rechnungspostfach wurde inzwischen geändert. Bitte die Seite neu laden.',
     )
@@ -247,8 +267,12 @@ export async function keepMailbox(
     row.host.toLowerCase() === wanted.host.toLowerCase() &&
     row.username === wanted.username &&
     row.folder === wanted.folder &&
-    // A number that was not given out yet is of another mailbox.
-    (row.uidValidity !== opened.uidValidity || row.lastUid < opened.uidNext)
+    // A number that was not given out yet is of another mailbox. The one from
+    // before the server was asked: a pass that ran since may be further on by
+    // now, in this mailbox or in its new numbering.
+    (row.uidValidity !== opened.uidValidity ||
+      row.uidValidity !== before?.uidValidity ||
+      before.lastUid < opened.uidNext)
   const values = {
     ...settings,
     uidValidity: goesOn ? row.uidValidity : opened.uidValidity,

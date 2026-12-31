@@ -5,9 +5,11 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import {
   invoiceMailboxKey,
+  mailboxFilesKey,
   type MailboxFile,
   type MailboxView,
 } from '../../session/invoice-mailbox.js'
@@ -43,6 +45,8 @@ const waiting: MailboxFile = {
 let role: string
 let mailbox: MailboxView | null
 let files: readonly MailboxFile[]
+/** Whether more wait than the server lists. */
+let more: boolean
 let pass: unknown
 let refused: string | null
 let broken: boolean
@@ -50,6 +54,9 @@ let broken: boolean
 let failing: number | null
 let queries: QueryClient
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
+
+/** Something the bookkeeping may, so that it stands there once the role is loaded. */
+const RightsAreThere = () => (useMay('journal.read') ? <p>Rechte geladen</p> : null)
 
 const open = (page: ReactNode) => {
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -68,7 +75,8 @@ beforeEach(() => {
   role = 'owner'
   mailbox = kept
   files = [waiting]
-  pass = { state: 'read', invoices: 0, files: 0 }
+  more = false
+  pass = { state: 'read', invoices: 0, files: 0, refused: 0 }
   refused = null
   broken = false
   failing = null
@@ -102,6 +110,10 @@ beforeEach(() => {
       return Promise.resolve(new Response(JSON.stringify({ message: refused }), { status: 422 }))
     }
 
+    if (method === 'DELETE' && path.startsWith('/mailbox-files/')) {
+      files = files.filter((each) => path !== `/mailbox-files/${each.id}`)
+    }
+
     if (method === 'PUT' || method === 'DELETE') {
       return Promise.resolve(new Response(null, { status: 204 }))
     }
@@ -117,7 +129,7 @@ beforeEach(() => {
       '/mailbox-files': {
         mailbox: mailbox === null ? null : { problem: mailbox.problem, stopped: mailbox.stopped },
         files,
-        more: files.length > 1,
+        more,
       },
     }
 
@@ -134,6 +146,16 @@ describe('the settings of the mailbox', () => {
   it('are sent as typed, with the port of the encryption, and without a password nobody typed', async () => {
     open(<InvoiceMailboxScreen />)
     await userEvent.selectOptions(await screen.findByLabelText('Verschlüsselung'), 'starttls')
+
+    for (const [label, typed] of [
+      ['Server', 'mail.nord.example.de'],
+      ['Benutzername', 'eingang@nord.example.de'],
+      ['Ordner', 'Rechnungen'],
+    ] as const) {
+      await userEvent.clear(screen.getByLabelText(label))
+      await userEvent.type(screen.getByLabelText(label), typed)
+    }
+
     await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
     await waitFor(() => {
       expect(sent()).toEqual([
@@ -141,11 +163,11 @@ describe('the settings of the mailbox', () => {
           'PUT',
           '/settings/invoice-mailbox',
           {
-            host: 'imap.example.de',
+            host: 'mail.nord.example.de',
             port: 143,
             security: 'starttls',
-            username: 'rechnung@nord.example.de',
-            folder: 'INBOX',
+            username: 'eingang@nord.example.de',
+            folder: 'Rechnungen',
             password: null,
           },
         ],
@@ -163,7 +185,17 @@ describe('the settings of the mailbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
     expect(await screen.findByText(refused)).toBeTruthy()
     expect(sent()).toMatchObject([['PUT', expect.any(String), { password: 'falsch' }]])
-    expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('falsch')
+
+    for (const [label, typed] of [
+      ['Server', 'imap.example.de'],
+      ['Benutzername', 'rechnung@nord.example.de'],
+      ['Passwort', 'falsch'],
+    ] as const) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(typed)
+    }
+
+    await userEvent.type(screen.getByLabelText('Passwort'), 'es')
+    expect(screen.queryByText(refused)).toBeNull()
   })
 
   it('keep what somebody types when only the last pass changed, and no password once saved', async () => {
@@ -203,8 +235,15 @@ describe('the settings of the mailbox', () => {
 
   it('are not asked for where somebody may not read them', async () => {
     role = 'bookkeeping'
-    open(<InvoiceMailboxScreen />)
-    expect(await screen.findByText('Das Rechnungspostfach richtet der Inhaber ein.')).toBeTruthy()
+    open(
+      <>
+        <InvoiceMailboxScreen />
+        <RightsAreThere />
+      </>,
+    )
+    // Before the role is there nobody may, and the screen says the same.
+    expect(await screen.findByText('Rechte geladen')).toBeTruthy()
+    expect(screen.getByText('Das Rechnungspostfach richtet der Inhaber ein.')).toBeTruthy()
     expect(calls.map((each) => each.path)).not.toContain('/settings/invoice-mailbox')
   })
 })
@@ -295,11 +334,19 @@ describe('what came by mail', () => {
     await waitFor(() => {
       expect(sent()).toEqual([['DELETE', '/mailbox-files/f-1', null]])
     })
+    // Gone from the list as well, without anybody asking for it anew.
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Rechnung 4711.pdf öffnen' })).toBeNull()
+    })
   })
 
   it('says that more wait than it lists', async () => {
     files = [waiting, { ...waiting, id: 'f-2' }]
     open(<MailboxFiles />)
+    expect(await screen.findAllByRole('button', { name: /weglegen/ })).toHaveLength(2)
+    expect(screen.queryByText(/weitere warten/)).toBeNull()
+    more = true
+    await queries.invalidateQueries()
     expect(await screen.findByText(/Gezeigt sind die neuesten 2, weitere warten/)).toBeTruthy()
   })
 
@@ -310,16 +357,36 @@ describe('what came by mail', () => {
     expect(screen.queryByRole('button', { name: /öffnen/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /erfassen/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('steht der Grund dabei')
   })
 
   it('is fetched at once where somebody asks, and says what came of it', async () => {
-    pass = { state: 'read', invoices: 1, files: 2 }
+    pass = { state: 'read', invoices: 1, files: 2, refused: 0 }
     open(<MailboxFiles />)
     await userEvent.click(await screen.findByRole('button', { name: 'Jetzt abholen' }))
     expect(await screen.findByText('Übernommen: eine E-Rechnung und 2 Dateien.')).toBeTruthy()
     expect(sent().map(([method, path]) => [method, path])).toEqual([
       ['POST', '/settings/invoice-mailbox/pass'],
     ])
+  })
+
+  it('does not call taken in what was left out', async () => {
+    pass = { state: 'read', invoices: 0, files: 0, refused: 1 }
+    open(<MailboxFiles />)
+
+    const now = await screen.findByRole('button', { name: 'Jetzt abholen' })
+
+    await userEvent.click(now)
+    expect(
+      await screen.findByText('Übernommen wurde nichts. Der Grund steht in der Liste.'),
+    ).toBeTruthy()
+    pass = { state: 'read', invoices: 1, files: 0, refused: 2 }
+    await userEvent.click(now)
+    expect(
+      await screen.findByText(
+        'Übernommen: eine E-Rechnung. Nicht alles ließ sich übernehmen, der Grund steht in der Liste.',
+      ),
+    ).toBeTruthy()
   })
 
   it('says that the list did not load, and loads it again', async () => {
@@ -329,6 +396,15 @@ describe('what came by mail', () => {
     broken = false
     await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+  })
+
+  it('keeps the list where it did not load again, and says so', async () => {
+    open(<MailboxFiles />)
+    expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+    broken = true
+    await act(() => queries.invalidateQueries({ queryKey: mailboxFilesKey }))
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
   })
 
   it('says that nothing comes any more, and shows nothing at all without a mailbox', async () => {
@@ -341,8 +417,10 @@ describe('what came by mail', () => {
     calls = []
     open(<MailboxFiles />)
     await waitFor(() => {
-      expect(calls.map((each) => each.path)).toContain('/mailbox-files')
+      expect(queries.getQueryState(mailboxFilesKey)?.status).toBe('success')
     })
+    // The answer is told to the screen a moment after it is kept.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(screen.queryByText('Aus dem Postfach')).toBeNull()
   })
 })

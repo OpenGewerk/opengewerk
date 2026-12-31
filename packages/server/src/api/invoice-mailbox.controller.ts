@@ -16,7 +16,7 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { Database, isUuid } from '@opengewerk/platform-server'
+import { Database, isUuid, storedMediaType } from '@opengewerk/platform-server'
 import { desc, eq } from 'drizzle-orm'
 
 import { mailboxFiles, receivedInvoices } from '../database/schema/index.js'
@@ -37,6 +37,7 @@ import {
   mailboxView,
   removeMailbox,
 } from '../mailbox/settings.js'
+import { holdMailboxFile } from '../purchase/incoming-invoices.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { IncomingFiles, served } from './incoming-file.js'
@@ -236,7 +237,9 @@ export class MailboxFilesController {
       throw new NotFoundException('Diese Datei gibt es nicht mehr.')
     }
 
-    return served(await this.files.original(row.fileSha256), 'application/pdf', row.fileName)
+    const bytes = await this.files.original(row.fileSha256)
+
+    return served(bytes, storedMediaType(bytes, 'application/octet-stream'), row.fileName)
   }
 
   /** Puts a file away that is no invoice. It goes for good. */
@@ -248,12 +251,14 @@ export class MailboxFilesController {
     @Param('id') id: string,
   ): Promise<void> {
     const gone = isUuid(id)
-      ? await this.database.forTenant(identity, (tx) =>
-          tx
+      ? await this.database.forTenant(identity, async (tx) => {
+          await holdMailboxFile(tx, id)
+
+          return tx
             .delete(mailboxFiles)
             .where(eq(mailboxFiles.id, id as never))
-            .returning({ id: mailboxFiles.id }),
-        )
+            .returning({ id: mailboxFiles.id })
+        })
       : []
 
     if (gone.length === 0) {
