@@ -84,12 +84,12 @@ export async function firmsOf(tx: TenantTransaction, now: Date) {
       renewedAt: sql<string | null>`(
         select max(t.created_at) from tax_firm_tokens t
          where t.tax_firm_id = ${sql.identifier('tax_firms')}.${sql.identifier('id')})`,
-      // Whoever knocks with a token that no longer counts was shown nothing.
+      // Only what was shown: a refusal is no access.
       lastAccess: sql<string | null>`(
         select max(l.occurred_at) from access_log l
          where l.tenant_id = ${sql.identifier('tax_firms')}.${sql.identifier('tenant_id')}
            and l.tax_firm_id = ${sql.identifier('tax_firms')}.${sql.identifier('id')}
-           and l.status_code <> 401)`,
+           and l.status_code in (200, 304))`,
     })
     .from(taxFirms)
     .orderBy(desc(isNull(taxFirms.endedAt)), desc(taxFirms.createdAt), desc(taxFirms.id))
@@ -159,7 +159,8 @@ export interface TokenPair {
 }
 
 const refusalWords: Readonly<Record<GrantRefusal, string>> = {
-  invalid_request: 'In der Anfrage fehlt etwas: grant_type und dazu code oder refresh_token.',
+  invalid_request:
+    'In der Anfrage fehlt etwas oder steht doppelt: grant_type und dazu code oder refresh_token.',
   invalid_grant: 'Der Code oder Token ist unbekannt, abgelaufen oder verbraucht.',
   unsupported_grant_type: 'Möglich sind authorization_code und refresh_token.',
 }
@@ -328,12 +329,14 @@ async function renew(
 /** Trades a code or a refresh token for a new pair. */
 export async function grantToken(
   database: Database,
-  form: Readonly<Record<string, string | undefined>>,
+  form: URLSearchParams,
   now: Date,
 ): Promise<TokenPair | GrantRefused> {
-  const { grant_type: grant, code, refresh_token: refresh } = form
+  const names = [...form.keys()]
+  const grant = form.get('grant_type') ?? ''
 
-  if (grant === undefined || grant === '') {
+  // One that says something twice could mean either (section 5.2 of the RFC).
+  if (grant === '' || new Set(names).size < names.length) {
     return refused('invalid_request')
   }
 
@@ -341,7 +344,10 @@ export async function grantToken(
     return refused('unsupported_grant_type')
   }
 
-  const shown = grant === 'authorization_code' ? plainCode(code ?? '') : (refresh ?? '')
+  const shown =
+    grant === 'authorization_code'
+      ? plainCode(form.get('code') ?? '')
+      : (form.get('refresh_token') ?? '')
 
   if (shown === '') {
     return refused('invalid_request')
@@ -422,6 +428,41 @@ export async function askingFirm(
         firm.endedAt === null && pair.accessUntil > now && !(await outdated(tx, firm.id, pair)),
     }
   })
+}
+
+/** How many requests with a token that no longer counts are written down for a firm in an hour. */
+export const staleTokensLogged = 10
+
+/**
+ * Whether one more of them is written down. Whoever has a copy of such a
+ * token could fill the log with it otherwise, and after the end of a
+ * connection nobody could stop that.
+ */
+export async function logsStaleToken(tx: TenantTransaction, firmId: string): Promise<boolean> {
+  const room = async () => {
+    const lately = await tx
+      .select({ id: accessLog.id })
+      .from(accessLog)
+      .where(
+        and(
+          eq(accessLog.taxFirmId, firmId as never),
+          eq(accessLog.statusCode, 401),
+          gt(accessLog.occurredAt, sql`now() - interval '1 hour'`),
+        ),
+      )
+      .limit(staleTokensLogged)
+
+    return lately.length < staleTokensLogged
+  }
+
+  // Looked at first without holding the firm, whose own hub needs it, and then one after the other.
+  if (!(await room())) {
+    return false
+  }
+
+  await heldFirm(tx, firmId)
+
+  return room()
 }
 
 /** The lines of the access log of one firm, the newest first, from `before` on. */

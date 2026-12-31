@@ -18,6 +18,7 @@ import {
   resetToMigrated,
   shipRoles,
 } from '../database/test-database.js'
+import { staleTokensLogged } from '../tax-firm/connections.js'
 import { ApiModule } from './api.module.js'
 import { TaxFirmApiController } from './tax-firm-api.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -352,6 +353,25 @@ describe('a token', () => {
     expect(held.body).toMatchObject({ code: 'too_many_attempts' })
   })
 
+  it('is not given for a request that says something twice, and the code stays good', async () => {
+    const { code } = await invited()
+
+    for (const form of [
+      `grant_type=authorization_code&grant_type=authorization_code&code=${code}`,
+      `grant_type=authorization_code&code=0000-0000&code=${code}`,
+    ]) {
+      const { body } = await http()
+        .post('/api/kanzlei/v1/token')
+        .type('form')
+        .send(form)
+        .expect(400)
+
+      expect(body).toMatchObject({ error: 'invalid_request' })
+    }
+
+    await redeem(code).expect(200)
+  })
+
   it('is counted for a whole network of an address of version 6', async () => {
     for (let index = 1; index <= 11; index += 1) {
       const { status } = await redeem('0000-0000').set(
@@ -601,6 +621,55 @@ describe('what a firm asks', () => {
       '401 t hub-000003',
     ])
     expect((await firms())[0]?.lastAccessAt).toBe(seen?.lastAccessAt)
+  })
+
+  it('has ten lines an hour at the most of tokens that no longer count', async () => {
+    const { pair } = await connected()
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    await log(next.access_token).expect(200)
+
+    const lines = async () =>
+      Number(
+        (
+          await admin.query<{ count: string }>(
+            'select count(*) from access_log where status_code = 401',
+          )
+        ).rows[0]?.count,
+      )
+    const copies = async (count: number) => {
+      const answers = await Promise.all(Array.from({ length: count }, () => log(pair.access_token)))
+
+      expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 401))
+    }
+
+    await copies(15)
+    expect(await lines()).toBe(staleTokensLogged)
+
+    // The hub itself has every line, and an hour later there is room again.
+    await log(next.access_token, { 'X-Request-Id': 'hub-000001' }).expect(200)
+    expect(
+      (await admin.query("select 1 from access_log where request_id = 'hub-000001'")).rows,
+    ).toHaveLength(1)
+    await admin.query("update access_log set occurred_at = occurred_at - interval '61 minutes'")
+    await copies(1)
+    expect(await lines()).toBe(staleTokensLogged + 1)
+  })
+
+  it('tells a token that no longer counts nothing about the contract either', async () => {
+    const { pair } = await connected()
+
+    await admin.query('update tax_firm_tokens set access_until = now()')
+
+    for (const token of [pair.access_token, 'x']) {
+      await log(token, { 'X-OpenGewerk-Api-Version': '0.7.0' }).expect(401)
+    }
+
+    // And a hub of another version was shown nothing.
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    await log(next.access_token, { 'X-OpenGewerk-Api-Version': '0.7.0' }).expect(409)
+    expect(await firms()).toMatchObject([{ lastAccessAt: null }])
   })
 
   it('is not sent again where nothing changed', async () => {

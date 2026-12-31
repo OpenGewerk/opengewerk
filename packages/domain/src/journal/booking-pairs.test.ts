@@ -27,6 +27,16 @@ describe('a booking as pairs', () => {
     ])
   })
 
+  it('has the tax key of whichever side names one', () => {
+    expect(
+      bookingPairs([
+        line('1200', 'debit', 10_000),
+        line('1000', 'debit', 1_900),
+        line('8400', 'credit', 11_900, '3'),
+      ]).map((pair) => pair.taxKey),
+    ).toEqual(['3', '3'])
+  })
+
   it('moves on every account what the lines of the booking move', () => {
     const amounts = fc.array(fc.integer({ min: 1, max: 1_000_000 }), { minLength: 1, maxLength: 5 })
 

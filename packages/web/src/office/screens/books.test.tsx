@@ -550,6 +550,14 @@ describe('the log of what was shown', () => {
           path: '/documents/d-1/payments',
           resourceType: 'documents',
         }),
+        entry({
+          id: 'l-5',
+          who: 'Kanzlei Sommer',
+          path: '/api/kanzlei/v1/periods',
+          resourceType: 'periods',
+          resourceId: null,
+          statusCode: 401,
+        }),
       ],
       more: false,
     })
@@ -564,6 +572,12 @@ describe('the log of what was shown', () => {
     const refused = within(screen.getByRole('row', { name: /Journal/ }))
 
     expect(refused.getByText('abgelehnt')).toBeTruthy()
+    // Somebody with a token of a firm that no longer counts, which may be a copy (#351).
+    expect(
+      within(screen.getByRole('row', { name: /Monate und Voranmeldung/ })).getByText(
+        'alter Zugangsschlüssel',
+      ),
+    ).toBeTruthy()
     expect(
       within(screen.getByRole('row', { name: /Rückfragen/ })).getByText('geschrieben'),
     ).toBeTruthy()

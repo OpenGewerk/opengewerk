@@ -150,7 +150,7 @@ export class TaxFirmApiController {
       throw error
     }
 
-    const form = Object.fromEntries(new URLSearchParams(body?.toString('utf8') ?? ''))
+    const form = new URLSearchParams(body?.toString('utf8') ?? '')
 
     return this.inTurn(address, async () => {
       // Looked up again: others from this address may have been refused meanwhile.

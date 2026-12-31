@@ -6,7 +6,7 @@ import { Database, isUuid, type TenantTransaction } from '@opengewerk/platform-s
 import type { Request, Response } from 'express'
 
 import { accessLog } from '../database/schema/index.js'
-import { type AskingFirm, askingFirm } from './connections.js'
+import { type AskingFirm, askingFirm, logsStaleToken } from './connections.js'
 
 /**
  * The way in for the hub of a tax firm (#351, #352): which version it was
@@ -163,14 +163,14 @@ export class TaxFirmDoor {
     route: ContractRoute<Result>,
     firm: AskingFirm | null,
   ): Promise<Answer> {
+    if (firm === null) {
+      return refusal(401, 'unauthenticated', 'Der Token fehlt oder gilt nicht mehr.')
+    }
+
     const other = TaxFirmDoor.otherContract(request)
 
     if (other !== null) {
       return other
-    }
-
-    if (firm === null) {
-      return refusal(401, 'unauthenticated', 'Der Token fehlt oder gilt nicht mehr.')
     }
 
     if (route.scope !== null && !(firm.scopes as readonly string[]).includes(route.scope)) {
@@ -219,8 +219,12 @@ export class TaxFirmDoor {
     firm: AskingFirm,
     answered: Answer,
   ): Promise<unknown> {
-    return this.database.forTenant({ tenantId: firm.tenantId, reason: 'tax-firm' }, (tx) =>
-      tx.insert(accessLog).values({
+    return this.database.forTenant({ tenantId: firm.tenantId, reason: 'tax-firm' }, async (tx) => {
+      if (answered.status === 401 && !(await logsStaleToken(tx, firm.id))) {
+        return
+      }
+
+      await tx.insert(accessLog).values({
         tenantId: firm.tenantId,
         taxFirmId: firm.id as never,
         userReference: sent(request, 'X-OpenGewerk-User', /^[A-Za-z0-9._:-]{1,128}$/),
@@ -233,8 +237,8 @@ export class TaxFirmDoor {
         missingScope: answered.missingScope ?? null,
         resourceType: route.resource,
         resourceId: Object.values(request.params).map(String).find(isUuid) ?? null,
-      }),
-    )
+      })
+    })
   }
 }
 

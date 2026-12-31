@@ -13,7 +13,7 @@ export const taxFirmContract = '0.8.0'
  * until then.
  */
 export function servesContract(asked: string, served = taxFirmContract): boolean {
-  const [major, minor] = asked.split('.')
+  const [, major, minor] = /^(\d+)\.(\d+)\.\d+$/.exec(asked) ?? []
   const [ownMajor, ownMinor] = served.split('.')
 
   return major === ownMajor && (ownMajor !== '0' || minor === ownMinor)
