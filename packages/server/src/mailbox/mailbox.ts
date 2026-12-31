@@ -388,7 +388,7 @@ export class InvoiceMailboxes {
     const read =
       source === null
         ? null
-        : await readMail(source).catch((error: unknown) => {
+        : await readMail(source, tenantId).catch((error: unknown) => {
             if (!(error instanceof UnreadableMail)) {
               throw error
             }
@@ -576,7 +576,7 @@ export class InvoiceMailboxes {
           scanned = true
 
           try {
-            return await acceptInvoice(bytes, scanToo, budget)
+            return await acceptInvoice(bytes, tenantId, scanToo, budget)
           } catch (error) {
             // A PDF without an invoice inside is one to enter by hand.
             if (error instanceof UnreadableInvoice && file.kind === 'pdf') {
@@ -759,6 +759,9 @@ function mayBeTheMail(error: unknown): boolean {
     return typeof said === 'object' && 'code' in said && said.code === fileNotChecked
   }
 
+  // A reader the kernel took away is among them: a mail may fill the container
+  // each time, and would hold up the mailbox for good. One that could not be
+  // started has the error of the system as its cause, and is not.
   return (
     error instanceof MailNotHandedOver ||
     !(

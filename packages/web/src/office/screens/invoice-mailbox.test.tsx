@@ -110,6 +110,10 @@ beforeEach(() => {
       return Promise.resolve(new Response(JSON.stringify({ message: refused }), { status: 422 }))
     }
 
+    if (method === 'DELETE' && path.startsWith('/mailbox-files/')) {
+      files = files.filter((each) => path !== `/mailbox-files/${each.id}`)
+    }
+
     if (method === 'PUT' || method === 'DELETE') {
       return Promise.resolve(new Response(null, { status: 204 }))
     }
@@ -319,6 +323,10 @@ describe('what came by mail', () => {
     )
     await waitFor(() => {
       expect(sent()).toEqual([['DELETE', '/mailbox-files/f-1', null]])
+    })
+    // Gone from the list as well, without anybody asking for it anew.
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Rechnung 4711.pdf öffnen' })).toBeNull()
     })
   })
 

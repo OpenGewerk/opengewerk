@@ -259,7 +259,7 @@ export function infectedFileMessage(facts: {
 export function infectedFilePush(): PushText {
   return {
     title: 'Datei abgewiesen',
-    body: 'Der Virenscanner hat eine hochgeladene Datei mit Schadsoftware abgewiesen.',
+    body: 'Der Virenscanner hat eine Datei mit Schadsoftware abgewiesen.',
   }
 }
 

@@ -680,6 +680,28 @@ describe('a pass over the mailbox', () => {
     expect((await waiting()).files).toMatchObject([{ problem: null }])
   })
 
+  it('passes over no mail while the machine starts no reader for it', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+    const said = vi.spyOn(console, 'error').mockReturnValue(undefined)
+    const { execPath } = process
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([xml()]) }]
+    process.execPath = join(storageRoot, 'nowhere')
+
+    try {
+      for (let tries = 0; tries <= triesPerMail; tries += 1) {
+        expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+      }
+    } finally {
+      process.execPath = execPath
+      said.mockRestore()
+    }
+
+    expect((await waiting()).files).toEqual([])
+    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 0 })
+  })
+
   it('goes on behind an invoice whose papers keep the scanner for minutes, after three tries', async () => {
     const mailboxes = app.get(InvoiceMailboxes)
     const papers = ['eins', 'zwei', 'drei'].map((text) => Buffer.from(text).toString('base64'))
@@ -1033,6 +1055,7 @@ describe('a pass over the mailbox', () => {
     expect(
       new Set(admitted.mock.calls.map(([who]) => `${who.tenantId} ${who.userId ?? ''}`)),
     ).toEqual(new Set([`${north} invoice-mailbox:${north}`]))
+    expect(admitted).toHaveBeenCalledTimes(mostFilesPerMail)
     admitted.mockRestore()
   })
 

@@ -195,7 +195,10 @@ export class IncomingInvoicesController {
       throw new NotFoundException('Diese E-Rechnung gibt es nicht.')
     }
 
-    const { invoice } = await readOrRefuse(await this.files.original(found.received.fileSha256))
+    const { invoice } = await readOrRefuse(
+      await this.files.original(found.received.fileSha256),
+      identity.tenantId,
+    )
     const { shown, ...values } = suggestionOf(
       invoice,
       // A file may name any day; one no rule reaches back to is refused when it is entered.

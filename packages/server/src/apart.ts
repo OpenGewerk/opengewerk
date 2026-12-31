@@ -1,4 +1,5 @@
 import { type ChildProcess, fork } from 'node:child_process'
+import { totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -8,8 +9,8 @@ import { fileURLToPath } from 'node:url'
  * enough: where the memory of one runs out in the wrong place, Node ends the
  * whole process, and every business with it.
  *
- * Nothing of the environment goes along: whoever finds a way into a parser
- * finds no login of the database there and no key.
+ * Nothing of the environment goes along, neither the login of the database nor
+ * a key. That is no wall: it is the same user on the same machine.
  *
  * The other side of the line is `answering` (`apart-child.ts`).
  */
@@ -20,10 +21,23 @@ export class ReaderTooSlow extends Error {}
 /** The reader fell over, as it does without memory. */
 export class ReaderFellOver extends Error {}
 
-export interface ApartLimits {
-  readonly ms: number
-  readonly heapMb: number
-}
+/** The reader met something it has no sentence for. */
+export class ReaderFailed extends Error {}
+
+/**
+ * There is no reader, or it was taken away: the machine has no room for one.
+ * It says nothing about the file. What the system said is the cause.
+ */
+export class ReaderUnavailable extends Error {}
+
+/**
+ * The heap of a reader. The largest honest mail and an invoice with as many
+ * elements as may be read take less; with all that lies beside the heap, a
+ * reader stays under half a gigabyte (measured on 31.12.2026).
+ */
+const heapMb = 256
+
+const mostOfReader = 512 * 1024 * 1024
 
 /** What a reader says: its answer, or what it did not expect itself. */
 export type Said<Answer> = { readonly answer: Answer } | { readonly failed: string }
@@ -33,23 +47,33 @@ export type Said<Answer> = { readonly answer: Answer } | { readonly failed: stri
  * built file runs, from the sources as from the build, and the tests of the
  * server build first.
  */
-export function askApart<Answer>(
+export async function askApart<Answer>(
   file: string,
   question: object,
-  { ms, heapMb }: ApartLimits,
+  ms: number,
 ): Promise<Answer> {
-  const child = fork(fileURLToPath(new URL(`../dist/${file}`, import.meta.url)), {
-    execArgv: [`--max-old-space-size=${String(heapMb)}`],
-    // Windows opens no socket and no library without it.
-    env: process.env['SystemRoot'] === undefined ? {} : { SystemRoot: process.env['SystemRoot'] },
-    serialization: 'advanced',
-    // A process without memory writes pages about it; what counts comes back as its end.
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-  })
+  let child: ChildProcess
+
+  try {
+    child = fork(fileURLToPath(new URL(`../dist/${file}`, import.meta.url)), {
+      execArgv: [`--max-old-space-size=${String(heapMb)}`],
+      // Windows opens no socket and no library without it.
+      env: process.env['SystemRoot'] === undefined ? {} : { SystemRoot: process.env['SystemRoot'] },
+      serialization: 'advanced',
+      // A process without memory writes pages about it; what counts comes back as its end.
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    })
+  } catch (error) {
+    throw new ReaderUnavailable('No reader could be started.', { cause: error })
+  }
+
   const answer = answerOf<Answer>(child, ms)
 
-  // One that is gone already says so by its end.
-  child.send(question, () => undefined)
+  // One that did not start has no line to it, and says so as its error. One
+  // that is gone already says so by its end.
+  if ((child as Partial<ChildProcess>).send !== undefined) {
+    child.send(question, () => undefined)
+  }
 
   return answer
 }
@@ -82,7 +106,7 @@ export function answerOf<Answer>(child: ChildProcess, ms: number): Promise<Answe
         const heard = said as Said<Answer>
 
         if ('failed' in heard) {
-          reject(new Error(`The reader failed: ${heard.failed}`))
+          reject(new ReaderFailed(`The reader failed: ${heard.failed}`))
         } else {
           resolve(heard.answer)
         }
@@ -93,16 +117,24 @@ export function answerOf<Answer>(child: ChildProcess, ms: number): Promise<Answe
     // It did not start at all: then there is no end to wait for.
     child.once('error', (error) => {
       decide(() => {
-        reject(error)
+        reject(new ReaderUnavailable('The reader could not be reached.', { cause: error }))
       })
 
       if (child.pid === undefined) {
         over()
       }
     })
-    child.once('exit', () => {
+    child.once('exit', (code, signal) => {
       decide(() => {
-        reject(new ReaderFellOver('The reader ended without an answer.'))
+        reject(
+          // Not from here: the kernel ends one where the container is full.
+          signal === 'SIGKILL'
+            ? new ReaderUnavailable('The reader was ended from outside.')
+            : // An error while it started; without memory, Node aborts.
+              code === 1
+              ? new Error('The reader ended without an answer.')
+              : new ReaderFellOver('The reader fell over.'),
+        )
       })
     })
     // After the last message, which may come in later than the end.
@@ -110,29 +142,76 @@ export function answerOf<Answer>(child: ChildProcess, ms: number): Promise<Answe
   })
 }
 
-/** Lets `most` pieces of work run at once; the others wait, the first of them first. */
-export function turns(most: number): <Result>(work: () => Promise<Result>) => Promise<Result> {
-  let running = 0
-  const waiting: (() => void)[] = []
+/**
+ * How many readers run at once: three, or as many as fit beside the heap of
+ * the server, which takes three quarters of the container (`docker/compose.yaml`).
+ * A container that is full does not end one of them for certain, it may
+ * stand still with all of them.
+ */
+export const readersAtOnce = (memory: number): number =>
+  Math.min(3, Math.max(1, Math.floor(memory / 4 / mostOfReader)))
 
-  return async (work) => {
-    if (running >= most) {
-      // Whoever is done hands its place on, and `running` stays as it is.
-      await new Promise<void>((resolve) => waiting.push(resolve))
-    } else {
-      running += 1
+/**
+ * Lets `most` pieces of work run at once, and no business all of them where
+ * there are several places: a hundred files built to take their time would
+ * hold up everybody else for minutes. Of those who wait, the business is next
+ * that has the fewest at work, and among these the one that had its turn the
+ * longest ago.
+ */
+export function fairTurns(
+  most: number,
+): <Result>(who: string, work: () => Promise<Result>) => Promise<Result> {
+  const mostOfOne = Math.max(1, most - 1)
+  const running = new Map<string, number>()
+  const lastTurn = new Map<string, number>()
+  let waiting: { readonly who: string; readonly start: () => void }[] = []
+  let [all, turn] = [0, 0]
+
+  const next = () => {
+    while (all < most) {
+      const [first] = waiting
+        .filter(({ who }) => (running.get(who) ?? 0) < mostOfOne)
+        .sort(
+          (one, other) =>
+            (running.get(one.who) ?? 0) - (running.get(other.who) ?? 0) ||
+            (lastTurn.get(one.who) ?? 0) - (lastTurn.get(other.who) ?? 0),
+        )
+
+      if (first === undefined) {
+        break
+      }
+
+      waiting = waiting.filter((each) => each !== first)
+      all += 1
+      turn += 1
+      running.set(first.who, (running.get(first.who) ?? 0) + 1)
+      lastTurn.set(first.who, turn)
+      first.start()
     }
+
+    if (all === 0) {
+      running.clear()
+      lastTurn.clear()
+    }
+  }
+
+  return async (who, work) => {
+    await new Promise<void>((start) => {
+      waiting.push({ who, start })
+      next()
+    })
 
     try {
       return await work()
     } finally {
-      const next = waiting.shift()
-
-      if (next === undefined) {
-        running -= 1
-      } else {
-        next()
-      }
+      all -= 1
+      running.set(who, (running.get(who) ?? 1) - 1)
+      next()
     }
   }
 }
+
+/** One queue for whatever is read apart, an invoice as well as a mail, by the business it is for. */
+export const inTurn = fairTurns(
+  readersAtOnce(Math.min(process.constrainedMemory() || totalmem(), totalmem())),
+)

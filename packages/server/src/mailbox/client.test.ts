@@ -244,6 +244,25 @@ describe('a mailbox', () => {
     session.end()
   })
 
+  it('keeps a line that is quiet for longer than a server may be', async () => {
+    const connection = await listening({
+      mails: [{ uid: 12, arrivedAt: new Date('2026-12-19T06:00:00Z'), source: 'x\r\n' }],
+    })
+    const session = await imapMailbox(here, inTheClear, {
+      openingMs: 5_000,
+      wholeMs: 400,
+      quietMs: 100,
+    })(connection)
+
+    expect(await session.source(12)).not.toBeNull()
+    // As long as the files of a mail are scanned and read.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await session.markRead(12)
+    expect([...(server?.read ?? [])]).toEqual([12])
+    expect(await session.source(12)).not.toBeNull()
+    await session.close()
+  })
+
   it('is ended in the middle of an answer that does not come', async () => {
     const connection = await listening({ drips: true })
     const session = await imapMailbox(here, inTheClear)(connection)

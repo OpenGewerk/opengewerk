@@ -172,13 +172,17 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
  * crosses the line in the clear. The name is resolved once and the connection
  * goes to the address that was checked (`destinationOf`). A server that keeps
  * saying something without ever answering is left after `limits`: the next
- * business waits behind it. `over` is for a test against a server without a
+ * business waits behind it. Only the time counts in which it is asked: over the
+ * files of a mail the line may be quiet for minutes, and is kept open meanwhile. `over` is for a test against a server without a
  * certificate.
  */
 export function imapMailbox(
   reach: MailReach,
   over: Pick<ImapFlowOptions, 'secure' | 'doSTARTTLS'> = {},
-  limits = { openingMs: 45_000, wholeMs: 300_000 },
+  limits: { readonly openingMs: number; readonly wholeMs: number; readonly quietMs?: number } = {
+    openingMs: 45_000,
+    wholeMs: 300_000,
+  },
 ): OpenMailbox {
   return async (connection) => {
     let client: ImapFlow | undefined
@@ -210,7 +214,7 @@ export function imapMailbox(
         disableCompression: true,
         connectionTimeout: 15_000,
         greetingTimeout: 15_000,
-        socketTimeout: 60_000,
+        socketTimeout: limits.quietMs ?? 60_000,
         maxLineLength: mostBytes.list,
         maxLiteralSize: largestMailBytes,
         maxResponseSize: mostBytes.mail,
@@ -243,7 +247,23 @@ export function imapMailbox(
         }
       })
 
-      leaveAfter(limits.wholeMs)
+      // Held, the library keeps a quiet line open and takes it for no dead one.
+      await client.getMailboxLock(connection.folder)
+      clearTimeout(left)
+
+      let mostWaiting = limits.wholeMs
+      const waitedFor = async <Result>(work: () => Promise<Result>): Promise<Result> => {
+        const begun = performance.now()
+
+        leaveAfter(Math.max(0, mostWaiting))
+
+        try {
+          return await work()
+        } finally {
+          clearTimeout(left)
+          mostWaiting -= performance.now() - begun
+        }
+      }
 
       return sessionOf(
         client,
@@ -254,6 +274,7 @@ export function imapMailbox(
           allowed = (client?.stats().received ?? 0) + bytes
         },
         release,
+        waitedFor,
       )
     } catch (error) {
       release()
@@ -271,6 +292,7 @@ function sessionOf(
   told: (error: unknown) => Error,
   allow: (bytes: number) => void,
   ended: () => void,
+  waitedFor: <Result>(work: () => Promise<Result>) => Promise<Result>,
 ): MailboxSession {
   const asked = async <Result>(
     work: () => Promise<Result>,
@@ -279,7 +301,7 @@ function sessionOf(
     allow(bytes)
 
     try {
-      return await work()
+      return await waitedFor(work)
     } catch (error) {
       throw told(error)
     }
@@ -353,7 +375,7 @@ function sessionOf(
         await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true })
       }),
     async close() {
-      await client.logout().catch(() => {
+      await waitedFor(() => client.logout()).catch(() => {
         client.close()
       })
       ended()

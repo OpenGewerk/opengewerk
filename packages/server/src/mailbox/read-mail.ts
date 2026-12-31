@@ -1,6 +1,6 @@
 import { plainFileName } from '../api/incoming-file.js'
 import { isPdf } from '../purchase/is-pdf.js'
-import { askApart, turns } from '../apart.js'
+import { askApart, inTurn, ReaderFailed, ReaderFellOver, ReaderTooSlow } from '../apart.js'
 
 /** A file a mail brought along. */
 export interface MailFile {
@@ -41,21 +41,29 @@ export interface ParsedMail {
   readonly sealed: boolean
 }
 
-/** How long a mail is read, and with how much room; one of the largest size takes well under a second. */
-const limits = { ms: 20_000, heapMb: 1_024 }
+/** How long a mail is read; one of the largest size takes well under a second. */
+const mostMs = 20_000
 
-/** A few at once: each may take a gigabyte, and every business may ask for its mails. */
-const inTurn = turns(3)
-
-function parsed(source: Uint8Array): Promise<ParsedMail> {
-  return inTurn(() => askApart<ParsedMail>('mailbox/read-mail-child.js', { source }, limits)).catch(
-    (error: unknown) => {
+async function parsed(source: Uint8Array, tenantId: string): Promise<ParsedMail> {
+  try {
+    return await inTurn(tenantId, () =>
+      askApart<ParsedMail>('mailbox/read-mail-child.js', { source }, mostMs),
+    )
+  } catch (error) {
+    // What the machine did to the reader is not the doing of the mail.
+    if (
+      error instanceof ReaderTooSlow ||
+      error instanceof ReaderFellOver ||
+      error instanceof ReaderFailed
+    ) {
       throw new UnreadableMail('The mail could not be read.', { cause: error })
-    },
-  )
+    }
+
+    throw error
+  }
 }
 
-const xmlTypes = new Set(['application/xml', 'text/xml', 'application/xhtml+xml'])
+const xmlTypes = new Set(['application/xml', 'text/xml'])
 
 /** A text of a mail as it is kept: one line, without control characters, and not endless. */
 const plain = (text: string | null | undefined): string | null => {
@@ -72,14 +80,12 @@ function kindOf(name: string, mimeType: string, bytes: Uint8Array): MailFile['ki
     return 'pdf'
   }
 
-  return (xmlTypes.has(mimeType) && mimeType !== 'application/xhtml+xml') || /\.xml$/i.test(name)
-    ? 'xml'
-    : null
+  return xmlTypes.has(mimeType) || /\.xml$/i.test(name) ? 'xml' : null
 }
 
 /** The sender, the subject and the files of a mail an invoice can be, also of one forwarded as a whole. */
-export async function readMail(source: Uint8Array): Promise<ReadMail> {
-  const mail = await parsed(source)
+export async function readMail(source: Uint8Array, tenantId: string): Promise<ReadMail> {
+  const mail = await parsed(source, tenantId)
   const from = mail.from
   const address = from?.address
   const name = from?.name ?? ''
@@ -92,7 +98,8 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
           ? address
           : `${name} <${address}>`,
     ),
-    address: plain(address),
+    // In quotes, the part before the @ may be a sentence as well.
+    address: /[\s"]/.test(plain(address) ?? '') ? null : plain(address),
     subject: plain(mail.subject),
     leftOut: mail.leftOut,
     tooMany: mail.tooMany,

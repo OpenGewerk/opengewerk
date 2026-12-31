@@ -1,7 +1,7 @@
 import type { InvoiceFinding, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
 
 import type { receivedInvoices } from '../database/schema/received-invoices.js'
-import { askApart, ReaderFellOver, ReaderTooSlow, turns } from '../apart.js'
+import { askApart, inTurn, ReaderFellOver, ReaderTooSlow } from '../apart.js'
 import { invoiceTags, mostText, UnreadableInvoice, type XmlBudget } from './invoice-xml.js'
 import type { FileToRead, ReadAnswer } from './read-received-child.js'
 
@@ -15,11 +15,8 @@ const reader = 'purchase/read-received-child.js'
 /** The most everything packed in a PDF may come to that is unpacked while it is read. */
 export const mostUnpackedBytes = 64_000_000
 
-/** How long one file is read, and how much memory its reader may take. */
-const limits = { ms: 10_000, heapMb: 512 }
-
-/** How many are read at once; the others wait, so that they do not take the memory together. */
-const inTurn = turns(3)
+/** How long one file is read. */
+const mostMs = 10_000
 
 /** What the files that come together may take together. */
 export interface ReadingBudget extends XmlBudget {
@@ -29,7 +26,7 @@ export interface ReadingBudget extends XmlBudget {
   ms: number
 }
 
-export const readingBudget = (ms = limits.ms): ReadingBudget => ({
+export const readingBudget = (ms = mostMs): ReadingBudget => ({
   tags: invoiceTags,
   text: mostText,
   left: mostUnpackedBytes,
@@ -75,22 +72,25 @@ export interface AcceptedFile {
 /** The invoice in a file, or `UnreadableInvoice` with the sentence why there is none. */
 export const readReceived = (
   file: Uint8Array,
+  tenantId: string,
   place: number | null = null,
   budget: ReadingBudget = readingBudget(),
-): Promise<ReadFile> => apart<ReadFile>(file, place, budget)
+): Promise<ReadFile> => apart<ReadFile>(file, tenantId, place, budget)
 
 /** The same for a file that is being taken in. */
 export const readToKeep = (
   file: Uint8Array,
+  tenantId: string,
   budget: ReadingBudget = readingBudget(),
-): Promise<AcceptedFile> => apart<AcceptedFile>(file, 'keep', budget)
+): Promise<AcceptedFile> => apart<AcceptedFile>(file, tenantId, 'keep', budget)
 
 function apart<Read extends ReadFile | AcceptedFile>(
   file: Uint8Array,
+  tenantId: string,
   wanted: FileToRead['wanted'],
   budget: ReadingBudget,
 ): Promise<Read> {
-  return inTurn(async () => {
+  return inTurn(tenantId, async () => {
     const begun = performance.now()
 
     try {
@@ -105,7 +105,7 @@ function apart<Read extends ReadFile | AcceptedFile>(
           wanted,
           budget: { tags: budget.tags, text: budget.text, left: budget.left },
         } satisfies FileToRead,
-        { ms: Math.min(limits.ms, budget.ms), heapMb: limits.heapMb },
+        Math.min(mostMs, budget.ms),
       )
 
       Object.assign(budget, answer.budget)

@@ -43,6 +43,8 @@ import { ublCreditNote, ublInvoice } from './test-received.js'
 
 const bytes = (xml: string) => new TextEncoder().encode(xml)
 const read = (xml: string) => readInvoiceXml(bytes(xml))
+/** The business the files are for. */
+const north = 'north'
 const readFile = (file: Uint8Array, budget = readingBudget()) => readInvoiceFile(file, budget)
 const sum = (cents: readonly (number | null)[]) =>
   cents.reduce<number>((all, each) => all + (each ?? 0), 0)
@@ -872,16 +874,16 @@ describe('a file', () => {
     }, 10)
     const budget = readingBudget(1_500)
 
-    await expect(readReceived(endless, null, budget)).rejects.toThrow(/dauert zu lange/)
+    await expect(readReceived(endless, north, null, budget)).rejects.toThrow(/dauert zu lange/)
     clearInterval(beat)
     // The beat that would have told is the one that did not come.
     longest = Math.max(longest, performance.now() - last)
     expect(longest).toBeLessThan(700)
     // The time of those that come together is one, too: nothing is left for the next.
     expect(budget.ms).toBeLessThanOrEqual(0)
-    await expect(readReceived(await rawPdf([packedInvoice()]), null, budget)).rejects.toThrow(
-      /dauert zu lange/,
-    )
+    await expect(
+      readReceived(await rawPdf([packedInvoice()]), north, null, budget),
+    ).rejects.toThrow(/dauert zu lange/)
   })
 
   it('gives up a PDF that fills the memory, and lives on', async () => {
@@ -898,10 +900,10 @@ describe('a file', () => {
     ])
 
     // In a thread of this process, this would have been the end of all of it.
-    await expect(readReceived(file, null, readingBudget(60_000))).rejects.toThrow(
+    await expect(readReceived(file, north, null, readingBudget(60_000))).rejects.toThrow(
       /zu viel Speicher|dauert zu lange/,
     )
-    await expect(readReceived(await rawPdf([packedInvoice()]))).resolves.toBeDefined()
+    await expect(readReceived(await rawPdf([packedInvoice()]), north)).resolves.toBeDefined()
   })
 
   it('reads a few at once, and lets the others wait for a place', async () => {
@@ -920,13 +922,13 @@ describe('a file', () => {
 
     subscribe('child_process', started)
 
-    const slow = Array.from({ length: 3 }, () =>
-      readReceived(endless, null, readingBudget(1_500)).catch(() => {
+    const slow = Array.from({ length: 3 }, (_, at) =>
+      readReceived(endless, `slow ${String(at)}`, null, readingBudget(1_500)).catch(() => {
         order.push('slow')
       }),
     )
     const others = Array.from({ length: 4 }, async () => {
-      await readReceived(file)
+      await readReceived(file, north)
       order.push('read')
     })
 
@@ -944,11 +946,11 @@ describe('a file', () => {
     let read = 0
 
     // One by one each of them may be: together they are no invoices any more.
-    await expect(readReceived(file)).resolves.toBeDefined()
+    await expect(readReceived(file, north)).resolves.toBeDefined()
     await expect(
       (async () => {
         for (; read < 20; read += 1) {
-          await readReceived(file, null, budget)
+          await readReceived(file, north, null, budget)
         }
       })(),
     ).rejects.toThrow(/ausgepackt viel größer/)
@@ -1052,7 +1054,7 @@ describe('a file', () => {
     }, 10)
     // Nearly as many elements as an invoice may have.
     const large = ublInvoice.replace('</Invoice>', `${'<a/>'.repeat(490_000)}</Invoice>`)
-    const file = await readToKeep(bytes(large))
+    const file = await readToKeep(bytes(large), north)
     const unnumbered = ublInvoice.replace('<cbc:ID>RG-88123</cbc:ID>', '')
 
     clearInterval(beat)
@@ -1060,17 +1062,17 @@ describe('a file', () => {
     expect(longest).toBeLessThan(400)
     expect(file.keep).toMatchObject({ container: 'xml', syntax: 'ubl', number: 'RG-88123' })
     expect(file.papers.map((each) => Buffer.from(each))).toEqual([Buffer.from('%PDF-1.7\n')])
-    expect((await readToKeep(bytes(unnumbered))).keep.findings).toContainEqual(
+    expect((await readToKeep(bytes(unnumbered), north)).keep.findings).toContainEqual(
       expect.objectContaining({ rule: 'BR-02' }),
     )
 
     // To look at: the invoice, and the paper at a place or none.
-    const looked = await readReceived(bytes(ublInvoice), 0)
+    const looked = await readReceived(bytes(ublInvoice), north, 0)
 
     expect(looked.invoice.number).toBe('RG-88123')
     expect(Buffer.from(looked.paper ?? [])).toEqual(Buffer.from('%PDF-1.7\n'))
-    expect((await readReceived(bytes(ublInvoice), 7)).paper).toBeNull()
-    expect((await readReceived(bytes(ublInvoice))).paper).toBeNull()
+    expect((await readReceived(bytes(ublInvoice), north, 7)).paper).toBeNull()
+    expect((await readReceived(bytes(ublInvoice), north)).paper).toBeNull()
   })
 
   it('hands on no more of an invoice than is kept, however much stands in it', async () => {
@@ -1080,7 +1082,7 @@ describe('a file', () => {
         /<cbc:DocumentCurrencyCode>[^<]*/,
         `<cbc:DocumentCurrencyCode>${'€'.repeat(100_000)}`,
       )
-    const { keep } = await readToKeep(bytes(long))
+    const { keep } = await readToKeep(bytes(long), north)
 
     expect(keep.number).toHaveLength(200)
     expect(JSON.stringify(keep).length).toBeLessThan(20_000)
@@ -1103,9 +1105,9 @@ describe('a file', () => {
     )
     const budget = readingBudget(60_000)
 
-    await expect(readToKeep(file, budget)).resolves.toBeDefined()
-    await expect(readToKeep(file, budget)).rejects.toThrow(/mehr Text/)
-    await expect(readToKeep(file)).resolves.toBeDefined()
+    await expect(readToKeep(file, north, budget)).resolves.toBeDefined()
+    await expect(readToKeep(file, north, budget)).rejects.toThrow(/mehr Text/)
+    await expect(readToKeep(file, north)).resolves.toBeDefined()
   })
 
   it('is read by nothing of the server but the reader', () => {

@@ -8,8 +8,8 @@ import type { Said } from './apart.js'
  */
 export function answering<Question, Answer>(answer: (question: Question) => Promise<Answer>): void {
   try {
-    // Where the memory of the container runs out, this one is to go and not
-    // the server. Raising it for itself is allowed to every process.
+    // Where the memory of the container runs out all the same, this one is to go
+    // before the server. Raising it for itself is allowed to every process.
     writeFileSync('/proc/self/oom_score_adj', '1000')
   } catch {
     // Not Linux: a developer's machine.

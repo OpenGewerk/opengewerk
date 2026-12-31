@@ -73,7 +73,7 @@ export class ReceivedInvoicesController {
       identity,
       request,
       'application/xml',
-      ({ bytes }, scanToo) => acceptOrRefuse(bytes, scanToo),
+      ({ bytes }, scanToo) => acceptOrRefuse(bytes, identity.tenantId, scanToo),
     )
 
     return this.database.forTenant(identity, async (tx) => {
@@ -88,7 +88,10 @@ export class ReceivedInvoicesController {
   @RequiresPermission('incoming_invoice.read')
   async one(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
     const row = await this.rowOf(identity, invoiceId)
-    const { invoice } = await readOrRefuse(await this.files.original(row.fileSha256))
+    const { invoice } = await readOrRefuse(
+      await this.files.original(row.fileSha256),
+      identity.tenantId,
+    )
 
     return { ...row, invoice }
   }
@@ -116,7 +119,11 @@ export class ReceivedInvoicesController {
   ) {
     const row = await this.rowOf(identity, invoiceId)
     const at = /^\d{1,4}$/.test(place) ? Number(place) : null
-    const { invoice, paper } = await readOrRefuse(await this.files.original(row.fileSha256), at)
+    const { invoice, paper } = await readOrRefuse(
+      await this.files.original(row.fileSha256),
+      identity.tenantId,
+      at,
+    )
     const named = at === null ? undefined : invoice.attachments[at]
 
     if (named === undefined || paper === null) {

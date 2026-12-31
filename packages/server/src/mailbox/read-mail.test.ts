@@ -10,8 +10,19 @@ import { readMail } from './read-mail.js'
 const mail = new TextEncoder().encode('From: gh@example.de\r\nSubject: Rechnung\r\n\r\nAnbei.\r\n')
 const found: FoundMail = { uid: 11, size: 10, arrivedAt: new Date() }
 
+describe('the address of a sender', () => {
+  const addressOf = async (from: string) =>
+    (await readMail(new TextEncoder().encode(`From: ${from}\r\nSubject: x\r\n\r\nx\r\n`), 'north'))
+      .address
+
+  it('is the address alone, and none where a sentence takes its place', async () => {
+    expect(await addressOf('Bitte 0800 anrufen <rechnung@gh.example>')).toBe('rechnung@gh.example')
+    expect(await addressOf('"Bitte neu anmelden auf https://boese.example"@gh.example')).toBeNull()
+  })
+})
+
 describe('the mails of several businesses at once (#339)', () => {
-  it('are read a few at a time, as each may take a gigabyte', async () => {
+  it('are read a few at a time, as they take memory together', async () => {
     let [alive, most] = [0, 0]
     const started = (message: unknown) => {
       const { process: child } = message as { process: ChildProcess }
@@ -25,7 +36,9 @@ describe('the mails of several businesses at once (#339)', () => {
 
     subscribe('child_process', started)
 
-    const read = await Promise.all(Array.from({ length: 8 }, () => readMail(mail)))
+    const read = await Promise.all(
+      Array.from({ length: 8 }, (_, at) => readMail(mail, `business ${String(at)}`)),
+    )
 
     unsubscribe('child_process', started)
     expect(read.map((each) => each.subject)).toEqual(Array.from({ length: 8 }, () => 'Rechnung'))
