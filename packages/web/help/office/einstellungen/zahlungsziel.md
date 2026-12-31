@@ -8,7 +8,7 @@ Ein Kunde kann in seinen Stammdaten unter „Zahlungsbedingungen“ ein eigenes 
 
 Auf jeder Rechnung und jeder Mahnung, zu der noch etwas zu zahlen ist, steht die Nummer, die der Kunde bei der Überweisung angeben soll. Daneben steht ein QR-Code (GiroCode). Scannt der Kunde ihn mit der App seiner Bank, sind Empfänger, IBAN, Betrag und Nummer schon eingetragen.
 
-- Den Code gibt es nur, wenn im Briefkopf eine IBAN steht.
+- Den Code gibt es nur, wenn im Briefkopf eine IBAN steht. Gehört sie zu einem Land außerhalb des Europäischen Wirtschaftsraums, etwa zur Schweiz, muss dort auch die BIC stehen.
 - Er nennt immer den vollen Betrag. Zieht der Kunde Skonto ab, ändert er den Betrag in der App; ein Hinweis unter dem Code sagt ihm das.
 - „Ausschalten“ gilt für Belege ab dem genannten Tag. Der Satz mit der Nummer bleibt stehen.
 - Was schon festgeschrieben ist, ändert sich nicht. Ein Entwurf zeigt weder Satz noch Code, weil er noch keine Nummer hat.

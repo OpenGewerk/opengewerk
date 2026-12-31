@@ -219,6 +219,12 @@ describe('what to state when the money is transferred (#1466, #1468)', () => {
     expect(await frozenTransfer(after)).toMatchObject({ code: false })
     // What went out before stays as it went out, however often it is asked for.
     expect(await frozenTransfer(before)).toEqual(stated)
+
+    // A draft from before takes the day it goes out on, and the setting of that day.
+    const late = await issuableDraft(app, office(), customerId, { documentDate: '2026-10-19' })
+
+    await issueOn('2026-10-21', late)
+    expect(await frozenTransfer(late)).toMatchObject({ code: false })
   })
 
   it('is nothing on a quote', async () => {

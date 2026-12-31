@@ -1,4 +1,4 @@
-import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream } from '@cantoo/pdf-lib'
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, rgb } from '@cantoo/pdf-lib'
 import {
   type DocumentContent,
   type IssuerContent,
@@ -48,7 +48,7 @@ interface Picture {
   readonly points: Uint8ClampedArray
 }
 
-/** A white picture with black rectangles on it, given in its points. */
+/** A white picture with rectangles on it, given in its points: a later one covers those before it. */
 function drawn(
   width: number,
   height: number,
@@ -57,18 +57,19 @@ function drawn(
     readonly y: number
     readonly wide: number
     readonly high: number
+    readonly dark?: boolean
   }[],
 ): Picture {
   const points = new Uint8ClampedArray(width * height).fill(255)
 
-  for (const { x, y, wide, high } of squares) {
+  for (const { x, y, wide, high, dark = true } of squares) {
     for (
       let row = Math.max(0, Math.round(y));
       row < Math.min(height, Math.round(y + high));
       row += 1
     ) {
       points.fill(
-        0,
+        dark ? 0 : 255,
         row * width + Math.max(0, Math.round(x)),
         row * width + Math.max(0, Math.min(width, Math.round(x + wide))),
       )
@@ -326,9 +327,9 @@ const after = (one: Matrix, other: Matrix): Matrix => [
 ]
 
 /**
- * The black rectangles of a page as a picture, twenty points a millimetre: what
- * a QR code is made of. Reads the operators that fill a shape, and nothing
- * else of a PDF.
+ * The filled rectangles of a page as a picture, twenty points a millimetre: what
+ * a QR code is made of, and what may lie over it. Reads the operators that fill
+ * a shape, and nothing else of a PDF.
  */
 function pictureOf(document: PDFDocument, index: number): Picture {
   const page = document.getPage(index)
@@ -340,7 +341,7 @@ function pictureOf(document: PDFDocument, index: number): Picture {
     .split(/\s+/)
   const scale = (20 * 25.4) / 72
   const kept: { matrix: Matrix; dark: boolean }[] = []
-  const squares: { x: number; y: number; wide: number; high: number }[] = []
+  const squares: { x: number; y: number; wide: number; high: number; dark: boolean }[] = []
   let state: { matrix: Matrix; dark: boolean } = { matrix: [1, 0, 0, 1, 0, 0], dark: true }
   let operands: number[] = []
   let shapes: [number, number][][] = []
@@ -375,13 +376,19 @@ function pictureOf(document: PDFDocument, index: number): Picture {
         [a + c, b + d],
       ])
     } else if (['f', 'f*', 'n', 'S', 's', 'B'].includes(word)) {
-      for (const shape of word.startsWith('f') && state.dark ? shapes : []) {
+      for (const shape of word.startsWith('f') ? shapes : []) {
         const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
         const across = placed.map((each) => each[4] * scale)
         const down = placed.map((each) => (page.getHeight() - each[5]) * scale)
         const [x, y] = [Math.min(...across), Math.min(...down)]
 
-        squares.push({ x, y, wide: Math.max(...across) - x, high: Math.max(...down) - y })
+        squares.push({
+          x,
+          y,
+          wide: Math.max(...across) - x,
+          high: Math.max(...down) - y,
+          dark: state.dark,
+        })
       }
 
       shapes = []
@@ -427,5 +434,15 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
         record.issuer.bic ?? undefined,
       ),
     ])
+  })
+
+  it('is not read where something lies over it', async () => {
+    const pdf = await PDFDocument.load(
+      await render(printJob(invoice(), { logo: null, durabilityLabel: null })),
+    )
+
+    expect(readCode(pictureOf(pdf, 0))).not.toBeNull()
+    pdf.getPage(0).drawRectangle({ width: 600, height: 850, color: rgb(1, 1, 1) })
+    expect(readCode(pictureOf(await PDFDocument.load(await pdf.save()), 0))).toBeNull()
   })
 })

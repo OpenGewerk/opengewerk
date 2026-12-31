@@ -51,6 +51,15 @@ export interface TransferPayee {
 /** The limits of the guideline of the European Payments Council (EPC069-12). */
 const codeLimits = { nameLength: 70, referenceLength: 140, cents: 99_999_999_999, bytes: 331 }
 
+/**
+ * The countries of the European Economic Area. An IBAN of any other one that
+ * takes part in SEPA, as Switzerland does, is only good with its BIC.
+ */
+const economicArea =
+  'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(
+    ' ',
+  )
+
 /** A value on one line and without what a bank would not take around it. */
 const onOneLine = (value: string) => value.replaceAll(/\s+/g, ' ').trim()
 
@@ -68,14 +77,15 @@ function bytesOf(value: string): number {
 /**
  * What the QR code of a document says, as the apps of the banks read it: the
  * EPC QR code, also called GiroCode. Null where there is none to print: the
- * business wants none, its letterhead has no account, or what it would say
- * goes beyond the guideline.
+ * business wants none, its letterhead has no account or lacks the BIC of one
+ * that needs it, or what it would say goes beyond the guideline.
  *
  * Eleven lines, and an empty one stays: without the BIC the fifth is empty,
  * and one line less would move every value behind it into the wrong field.
  */
 export function transferCodeOf(transfer: TransferContent, payee: TransferPayee): string | null {
   const iban = withoutSpaces(payee.iban ?? '')
+  const bic = withoutSpaces(payee.bic ?? '')
   // By characters, not by the halves of one that needs two.
   const name = [...onOneLine(payee.name)].slice(0, codeLimits.nameLength).join('').trim()
 
@@ -83,6 +93,7 @@ export function transferCodeOf(transfer: TransferContent, payee: TransferPayee):
     !transfer.code ||
     iban === '' ||
     name === '' ||
+    (bic === '' && !economicArea.includes(iban.slice(0, 2))) ||
     transfer.amountCents > codeLimits.cents ||
     transfer.reference.length > codeLimits.referenceLength
   ) {
@@ -97,7 +108,7 @@ export function transferCodeOf(transfer: TransferContent, payee: TransferPayee):
     // UTF-8, so that an "ü" in the name arrives as one.
     '1',
     'SCT',
-    withoutSpaces(payee.bic ?? ''),
+    bic,
     name,
     iban,
     `EUR${euros}.${cents}`,

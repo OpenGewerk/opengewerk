@@ -44,7 +44,8 @@ export function TransferCodeSection({
           Auf jeder Rechnung und jeder Mahnung, zu der noch etwas zu zahlen ist, steht neben dem
           Zahlungsziel ein QR-Code. Der Kunde scannt ihn mit der App seiner Bank, und Empfänger,
           IBAN, Betrag und Nummer sind schon eingetragen. Ohne IBAN im Briefkopf gibt es keinen
-          Code.
+          Code, und zu einer IBAN außerhalb des Europäischen Wirtschaftsraums, etwa aus der Schweiz,
+          gehört auch die BIC.
         </SettingsText>
 
         <SettingsState>

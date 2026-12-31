@@ -67,6 +67,19 @@ describe('the QR code for the transfer', () => {
     expect(amount(100_000_000_000)).toBeUndefined()
   })
 
+  it('needs the BIC of an account outside the European Economic Area', () => {
+    const swiss = { ...payee, iban: 'CH93 0076 2011 6238 5295 7' }
+
+    expect(transferCodeOf(transfer, swiss)).toBeNull()
+    expect(transferCodeOf(transfer, { ...swiss, bic: ' ' })).toBeNull()
+    expect(transferCodeOf(transfer, { ...swiss, bic: 'POFICHBEXXX' })?.split('\n')[4]).toBe(
+      'POFICHBEXXX',
+    )
+    expect(transferCodeOf(transfer, { ...payee, iban: 'LI21 0881 0000 2324 013A A' })).toContain(
+      'LI21088100002324013AA',
+    )
+  })
+
   it('is not there where the business wants none or has no account', () => {
     expect(transferCodeOf({ ...transfer, code: false }, payee)).toBeNull()
     expect(transferCodeOf(transfer, { ...payee, iban: null })).toBeNull()
