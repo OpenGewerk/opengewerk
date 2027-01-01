@@ -3528,8 +3528,10 @@ describe('a year of a person that is due', () => {
           [ids],
         )
       ).rows.map((row) => row.record_id)
+    // Its last record came on New Year's Day after it, so its period counts from the
+    // end of the next, and what came to be until then is as old.
     const ofTheYear = [
-      await refused('time_entries', { startedAt: `${String(oldYear)}-12-31T22:59:00.000Z` }),
+      await refused('time_entries', { startedAt: `${String(nextYear)}-12-31T22:59:00.000Z` }),
       await refused('on_call_shifts', { startsAt: `${String(oldYear)}-05-01T14:00:00.000Z` }),
       // Entered by somebody else for him.
       await refused(
@@ -3539,11 +3541,11 @@ describe('a year of a person that is due', () => {
       ),
       // To midnight in Germany.
       await refused('time_entries', {
-        startedAt: `${String(oldYear)}-12-31T18:00:00.000Z`,
-        endedAt: `${String(oldYear)}-12-31T23:00:00.000Z`,
+        startedAt: `${String(nextYear)}-12-31T18:00:00.000Z`,
+        endedAt: `${String(nextYear)}-12-31T23:00:00.000Z`,
       }),
       // The same year, written with another offset.
-      await refused('time_entries', { startedAt: `${String(nextYear)}-01-01T00:30:00+02:00` }),
+      await refused('time_entries', { startedAt: `${String(nextYear + 1)}-01-01T00:30:00+02:00` }),
       // No moments, which hold nothing up: their coming counts.
       await refused('time_entries', {
         startedAt: 'infinity',
@@ -3553,17 +3555,17 @@ describe('a year of a person that is due', () => {
     ]
     const later = [
       // New Year in Germany.
-      await refused('time_entries', { startedAt: `${String(oldYear)}-12-31T23:00:00.000Z` }),
-      await refused('on_call_shifts', { startsAt: `${String(nextYear)}-05-01T14:00:00.000Z` }),
+      await refused('time_entries', { startedAt: `${String(nextYear)}-12-31T23:00:00.000Z` }),
+      await refused('on_call_shifts', { startsAt: `${String(nextYear + 1)}-05-01T14:00:00.000Z` }),
       // Over midnight, and sent after New Year.
       await refused('time_entries', {
-        startedAt: `${String(oldYear)}-12-31T21:00:00.000Z`,
-        endedAt: `${String(nextYear)}-01-01T02:00:00.000Z`,
+        startedAt: `${String(nextYear)}-12-31T21:00:00.000Z`,
+        endedAt: `${String(nextYear + 1)}-01-01T02:00:00.000Z`,
       }),
       await refused(
         'time_entries',
-        { startedAt: `${String(oldYear)}-12-30T07:00:00.000Z` },
-        { came: `${String(nextYear)}-01-04T07:00:00.000Z` },
+        { startedAt: `${String(nextYear)}-12-30T07:00:00.000Z` },
+        { came: `${String(nextYear + 1)}-01-04T07:00:00.000Z` },
       ),
     ]
     const ofOthers = await refused(
@@ -3580,7 +3582,7 @@ describe('a year of a person that is due', () => {
        insert into time_entries (tenant_id, user_id, kind, started_at, ended_at, created_at)
          values ('${north}', 'kurt', 'work', '${String(yearBefore)}-03-04 07:00+01', '${String(yearBefore)}-03-04 15:30+01', '${String(yearBefore)}-03-04 15:30+01');
        insert into on_call_shifts (tenant_id, user_id, starts_at, ends_at, created_at)
-         values ('${north}', 'kurt', '${String(yearBefore - 1)}-03-04 16:00+01', '${String(yearBefore - 1)}-03-05 07:00+01', '${String(yearBefore - 1)}-03-05 07:00+01');
+         values ('${north}', 'kurt', '${String(yearBefore - 1)}-03-04 16:00+01', '${String(yearBefore - 1)}-03-05 07:00+01', '${String(yearBefore)}-01-05 07:00+01');
        set local session_replication_role = replica;
        update time_entries set updated_at = created_at
         where tenant_id = '${north}' and user_id = 'kurt' and chain_year = ${String(yearBefore)};
@@ -3618,11 +3620,12 @@ describe('a year of a person that is due', () => {
       ),
     )
 
-    // Of one of which only a time on call stands.
+    // Of one of which only a time on call stands. Both came the year after, from
+    // whose end the period counts.
     const ofOnCall = await refused(
       'on_call_shifts',
       { startsAt: `${String(yearBefore - 1)}-04-01T14:00:00.000Z` },
-      { came: `${String(yearBefore - 1)}-04-02T14:00:00.000Z` },
+      { came: `${String(yearBefore)}-01-05T14:00:00.000Z` },
     )
     const all = [...ofTheYear, ...later, ...ofKept, ofOnCall, ofOthers]
 

@@ -506,12 +506,14 @@ async function goneBefore(
  * nor time on call stands any more, and with the name every one of the account.
  * A correction stays as long as the entry it corrects, whose year it belongs to.
  * As for a record the server took, the latest of its beginning, its end and its
- * coming counts, in German time, and an end at midnight belongs to the day before.
+ * coming counts, in German time, and an end at midnight belongs to the day before:
+ * what is not after the year whose end the period of the deleted one counted from
+ * is as old as that.
  */
 async function emptyRefusedTimes(
   tx: TenantTransaction,
   userId: string,
-  year: number | null,
+  countedFrom: number | null,
 ): Promise<void> {
   // What a device sent may be anything: a value that is no moment counts as none.
   const moment = (...fields: readonly string[]) => {
@@ -527,9 +529,9 @@ async function emptyRefusedTimes(
   const begins = moment('startedAt', 'startsAt')
   const ends = sql`(${moment('endedAt', 'endsAt')}) - interval '1 millisecond'`
   const ofTheYear =
-    year === null
+    countedFrom === null
       ? sql`true`
-      : sql`${yearOf(sql`greatest(${begins}, ${ends}, c.created_at)`)} <= ${year}
+      : sql`${yearOf(sql`greatest(${begins}, ${ends}, c.created_at)`)} <= ${countedFrom}
             and not exists (
               select 1 from (
                 select t.chain_year as year from time_entries t where t.user_id = ${userId}
@@ -891,7 +893,7 @@ export async function takeStaffYear(
       ),
     )
     // After both, as what still stands keeps its year.
-    await emptyRefusedTimes(tx, year.userId, year.year)
+    await emptyRefusedTimes(tx, year.userId, year.countsFrom)
   }
 
   touched.push(
