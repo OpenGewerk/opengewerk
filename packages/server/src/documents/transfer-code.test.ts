@@ -363,8 +363,8 @@ const within = (one: Box, other: Box): Box => ({
 /**
  * The filled rectangles of a page as a picture, twenty points a millimetre: what
  * a QR code is made of, and what may lie over it. Reads the operators that fill
- * a shape or clip to one, and takes a picture for white: a code under one is
- * gone. What lies in a group of its own, as Chromium makes one for what is
+ * a shape or clip to one, and takes a picture, a line and a text for white: a
+ * code under one is gone. What lies in a group of its own, as Chromium makes one for what is
  * partly transparent, it does not find at all.
  */
 function pictureOf(document: PDFDocument, index: number): Picture {
@@ -387,6 +387,7 @@ function pictureOf(document: PDFDocument, index: number): Picture {
   let isClip = false
   let operands: number[] = []
   let shapes: [number, number][][] = []
+  let text = { matrix: [1, 0, 0, 1, 0, 0] as Matrix, size: 0, signs: 0 }
 
   const boxOf = (shape: readonly (readonly [number, number])[]): Box => {
     const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
@@ -416,6 +417,11 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       continue
     }
 
+    // Chromium writes its text by the glyphs of a font, four digits each.
+    for (const [, signs = ''] of word.matchAll(/<([0-9A-Fa-f]+)>/g)) {
+      text = { ...text, signs: text.signs + signs.length / 4 }
+    }
+
     const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = operands
 
     if (word === 'q') {
@@ -428,6 +434,24 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       state = { ...state, dark: a + b + c < 1.5 }
     } else if (word === 'g') {
       state = { ...state, dark: a < 0.5 }
+    } else if (word === 'BT') {
+      text = { ...text, matrix: [1, 0, 0, 1, 0, 0] }
+    } else if (word === 'Td' || word === 'TD') {
+      text = { ...text, matrix: after([1, 0, 0, 1, a, b], text.matrix) }
+    } else if (word === 'Tf') {
+      text = { ...text, size: a }
+    } else if (word === 'Tm') {
+      text = { ...text, matrix: [a, b, c, d, e, f] }
+    } else if (word === 'Tj' || word === 'TJ') {
+      // About as wide as its signs are: half as wide as high.
+      const corner = (x: number, y: number): [number, number] => {
+        const [, , , , across, up] = after([1, 0, 0, 1, x, y], text.matrix)
+
+        return [across, up]
+      }
+
+      paint(boxOf([corner(0, 0), corner((text.signs * text.size) / 2, text.size * 0.7)]), false)
+      text = { ...text, signs: 0 }
     } else if (word === 'w') {
       state = { ...state, line: a }
     } else if (word === 'm') {
@@ -511,7 +535,7 @@ const fills = ['f', 'F', 'f*', 'B', 'B*', 'b', 'b*']
 const strokes = ['S', 's', 'B', 'B*', 'b', 'b*']
 
 /** What paints or sets a color in a way that is not read here. */
-const unread = ['sh', 'k', 'sc', 'scn', 'BI']
+const unread = ['sh', 'k', 'sc', 'scn', 'BI', "'", '"']
 
 /** A picture of one point, white and with nothing to see through it. */
 const aWhitePicture =
@@ -612,6 +636,9 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
         ]
 
         page.drawLine({ start, end, thickness: 850, color: rgb(1, 1, 1) })
+      },
+      (page: PDFPage) => {
+        page.drawText('M'.repeat(40), { x: 0, y: 0, size: 850, color: rgb(1, 1, 1) })
       },
       async (page: PDFPage) => {
         page.drawImage(await page.doc.embedPng(aWhitePicture), { width: 600, height: 850 })

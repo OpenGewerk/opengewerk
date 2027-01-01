@@ -211,6 +211,10 @@ describe('what to state when the money is transferred (#1466, #1468)', () => {
     expect(await frozenTransfer(before)).toEqual(stated)
 
     await switched(0, '2026-10-20', office()).expect(403)
+    expect(
+      (await admin.query(`select 1 from tenant_parameters where key = 'invoice.transfer_code'`))
+        .rows,
+    ).toEqual([])
     await switched(0, '2026-10-20').expect(201)
 
     // Kept already, it begins on its day and not before.
