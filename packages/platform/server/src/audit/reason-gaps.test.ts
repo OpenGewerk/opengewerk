@@ -93,6 +93,37 @@ describe('the reasons the code hands to a transaction', () => {
     ).toEqual(all)
   })
 
+  it.each(['ways[path]!', 'ways[path] as string', 'ways?.[path]', 'ways.first', 'ways?.first'])(
+    'are all a table holds, as it is asked by %s',
+    (asked) => {
+      expect(
+        found({
+          'a.ts': `const ways = { first: 'first.way' as const, second: 'second.way' }\nrun({ tenantId, reason: ${asked} })`,
+        }),
+      ).toEqual(['first.way', 'second.way'])
+    },
+  )
+
+  it.each([
+    "sql`select set_config('app.reason', ${first}, true)`",
+    "sql`select set_config(\n  'app.reason',\n  ${first},\n  true)`",
+    "\"select set_config('app.reason', 'first.way', true)\"",
+  ])('are found in a statement that sets one, as %s', (statement) => {
+    expect(found({ 'a.ts': `const first = 'first.way'\nawait tx.execute(${statement})` })).toEqual([
+      'first.way',
+    ])
+  })
+
+  it.each([
+    "sql`select set_config('app.tenant_id', ${first}, true)`",
+    '"select set_config(\'app.reason\', $1, true)"',
+    "sql`select set_config('app.reason', ${rows[0]?.reason ?? ''}, true)`",
+  ])('are none in %s', (statement) => {
+    expect(found({ 'a.ts': `const first = 'first.way'\nawait tx.execute(${statement})` })).toEqual(
+      [],
+    )
+  })
+
   it('are found through a function with types of any depth', () => {
     const taking =
       'function record<T extends { data: { id: string } }>(reason: string) {\n  run({ tenantId, reason }, work)\n}\n'

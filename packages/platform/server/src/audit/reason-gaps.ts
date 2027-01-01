@@ -23,7 +23,12 @@ const quoted = /(?:^|[?:]|\|\||&&)\s*(['"`])([^'"`$]+)\1(?!\s*[=!]==?)/g
 /** A name in the same place. */
 const chosen = /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)\s*(?=$|:|\?\?|\|\||\n)/g
 /** A name in the same place that something is looked up in, its square brackets taken out. */
-const lookedUp = /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)(?:\?\.)?\$\s*(?=$|:|\?\?|\|\||\n)/g
+const lookedUp =
+  /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)(?:(?:\?\.)?\$|\??\.\w+)\s*(?=$|:|\?\?|\|\||\n)/g
+/** What only the compiler reads behind a value: that it is there, or what it is. */
+const assertion = /(?<=[\w$'"`])(?:!(?!=)|\s+as\s+(?:const|string)\b)/g
+/** The reason of a transaction set by a statement: written out, or what is put in. */
+const setByStatement = /\bset_config\(\s*'app\.reason'\s*,\s*(?:'([^'$]+)'|\$\{([^{}]*)\})/g
 const squareBrackets = /\[[^[\]]*\]/g
 /** What an entry of a table stands under. */
 const entryKey = /^\s*(?:\w+|'[^']*'|"[^"]*"|\$)\s*:/
@@ -192,18 +197,20 @@ function takersIn(
 /**
  * The reasons the code under some folders hands to a transaction as text of
  * its own, each once: beside who acts, or on the way there, as an argument or a
- * part of an object named `reason`. The right of a route is not
- * among them: it comes with the identity, and the vocabulary names every right.
+ * part of an object named `reason`, or in a statement that sets it. The right of
+ * a route is not among them: it comes with the identity, and the vocabulary names
+ * every right.
  */
 export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   // The kits of the tests act as well, and no log of a tenant shows it.
   const texts = sourceFolders
     .flatMap(codeFiles)
     .filter((path) => !/^(?:probe|test)-/.test(basename(path)))
+    .map((path) => ({ path, whole: code(readFileSync(path, 'utf8')) }))
     // A value set into a text has braces of its own.
-    .map((path) => ({
-      path,
-      text: withoutTypes(code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$')),
+    .map((file) => ({
+      ...file,
+      text: withoutTypes(file.whole.replace(/\$\{[^{}]*\}/g, '$$')),
     }))
     .map((file) => ({ ...file, constants: [...file.text.matchAll(constant)] }))
 
@@ -211,7 +218,7 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
 
   /** The texts an expression of a file comes down to. What a value is looked up by is none. */
   const textsOf = (file: File, expression: string, asked: readonly string[] = []): string[] => {
-    const said = without(squareBrackets, expression)
+    const said = without(squareBrackets, expression).replace(assertion, '')
 
     return [
       ...[...said.matchAll(quoted)].map((match) => match[2] ?? ''),
@@ -313,9 +320,17 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     }),
   )
   const otherwise = takers.flatMap((taker) => textsOf(taker.file, taker.otherwise))
+  const stated = texts.flatMap((file) =>
+    [...file.whole.matchAll(setByStatement)].flatMap(([, written, put = '']) =>
+      written === undefined ? textsOf(file, put.trim()) : [written],
+    ),
+  )
 
   return [
-    ...new Set([...beside, ...[...handedOn, ...otherwise].filter((text) => key.test(text))]),
+    ...new Set([
+      ...beside,
+      ...[...handedOn, ...otherwise, ...stated].filter((text) => key.test(text)),
+    ]),
   ].sort()
 }
 
