@@ -12,7 +12,7 @@ import {
 } from '@opengewerk/platform-web'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { useSaidOf } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import {
   notifyManager,
   type QueryClient,
@@ -278,8 +278,10 @@ function ChoicePanel({
       setTrouble(saidWhy(error, 'Der Kontenrahmen ließ sich nicht speichern.'))
 
       // A conflict tells of a change meanwhile, such as an own account kept in
-      // another tab: the screen shows it, and the choice made here stays.
-      if (error instanceof RequestRefused && error.status === 409) {
+      // another tab: the screen shows it, and the choice made here stays. Without
+      // an answer it may have come through all the same, and going back from it is
+      // a change then (#1522).
+      if (!isRefusedForGood(error) || (error instanceof RequestRefused && error.status === 409)) {
         await readAgain(queries)
       }
     },

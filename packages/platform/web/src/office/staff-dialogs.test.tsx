@@ -1045,7 +1045,8 @@ describe('the access of somebody', () => {
       )
 
       server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
-      await typed('E-Mail', max.email)(dialog)
+      // The server takes an address whichever way its letters are written.
+      await typed('E-Mail', 'Max@nord.example.de')(dialog)
       await save(person, dialog)
       await untilClosed()
 
@@ -1054,7 +1055,9 @@ describe('the access of somebody', () => {
         'DELETE /staff/u-2/account/address',
         'PATCH /staff/u-2/account',
       ])
-      expect(sent('PATCH', '/staff/u-2/account')[1]).toEqual({ email: max.email })
+      expect(sent('PATCH', '/staff/u-2/account')[1]).toEqual({
+        email: 'Max@nord.example.de',
+      })
     })
 
     it('sends a last day set back, and not once more after the answer', async () => {

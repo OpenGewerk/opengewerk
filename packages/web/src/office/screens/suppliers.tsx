@@ -461,6 +461,13 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
             onClick={() => {
               setTyped(null)
               setTrouble(null)
+
+              // Opened again, the form shows what stands there by then, and sends
+              // only what is changed in it.
+              if (unsure) {
+                setUnsure(false)
+                void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
+              }
             }}
           >
             Abbrechen

@@ -379,6 +379,46 @@ describe('a supplier', () => {
     })
   })
 
+  it('leaves the markup alone in a form opened again after a lost answer, and shows it as it stands (#1522)', async () => {
+    const standing = (basisPoints: number) => {
+      serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+        basisPoints,
+        business: 2500,
+        pending: false,
+      })
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    standing(2200)
+    await mount('/lieferanten/s-1')
+
+    const through = globalThis.fetch
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    vi.stubGlobal('fetch', through)
+
+    // A colleague sets another one before the form is given up.
+    standing(2800)
+    serverSays('PUT', /^\/suppliers\/s-1\/markup$/, { pending: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(await screen.findByText(/^28 %, ein eigener Aufschlag/)).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ändern' }))
+    await userEvent.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), 'off')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').at(-1)?.body).toEqual({
+        markupOnMetal: false,
+      })
+    })
+  })
+
   it('sends a word on the metal alone, without the markup, so that nothing is worked out anew (#462)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

@@ -13,6 +13,7 @@ import {
   sendAddressLink,
   waitingAddress,
 } from '../session/session.js'
+import { readWhereLost } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import { Reconfirmation } from './passkeys.js'
 import { Saved } from './settings.js'
@@ -84,6 +85,8 @@ export function OwnDetails() {
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Änderung kam nicht an.')
+      void readWhereLost(queries, error, accountQuery.queryKey)
+      void readWhereLost(queries, error, ['waiting-address'])
     } finally {
       setConfirming(false)
     }

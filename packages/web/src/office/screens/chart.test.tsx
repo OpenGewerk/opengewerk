@@ -664,6 +664,32 @@ describe('a choice the server took without a reading after it', () => {
   })
 })
 
+describe('a choice whose answer got lost (#1522)', () => {
+  it('may be taken back where it came through all the same', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', {}, 502)
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { chart: 'skr04' },
+        { chart: 'skr03' },
+      ])
+    })
+  })
+})
+
 describe('a choice the server refuses', () => {
   it('reads the chart again, so that the own account that holds it is seen', async () => {
     signedInAs('owner')

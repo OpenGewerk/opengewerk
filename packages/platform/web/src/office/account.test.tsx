@@ -202,6 +202,50 @@ describe('the own details on the account screen', () => {
     expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname' }])
   })
 
+  it('can go back to the name from before where a change came through without its answer (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', null, 502)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const name = (await details.findByDisplayValue('Mia Mitglied')) as HTMLInputElement
+    // Another button once the question is done.
+    const change = () => details.getByRole('button', { name: 'Ändern' })
+
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Mia Neuname')
+    await userEvent.click(change())
+
+    const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+    const answering = globalThis.fetch
+
+    // It stands there from the change on, and not from the confirmation before it.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        server.answer('GET', '/api/auth/get-session', {
+          user: {
+            id: 'u-1',
+            email: 'mia@nord.example.de',
+            name: 'Mia Neuname',
+            twoFactorEnabled: false,
+          },
+          session: { activeTenantId: 't-1', signInMethod: 'password' },
+        })
+      }
+
+      return answering(path, init)
+    })
+    await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+    await details.findByRole('alert')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Mia Mitglied')
+    await waitFor(() => {
+      expect(change()).toHaveProperty('disabled', false)
+    })
+  })
+
   /**
    * A new address waits for the link in the mail to it (opengewerk#754): the
    * card says so and until when, sends the link again or takes the address
