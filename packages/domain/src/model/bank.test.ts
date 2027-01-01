@@ -524,6 +524,24 @@ describe('money that came in', () => {
         ],
       }),
     ).toMatchObject([{ shares: [{ number: 'RE-2026-0102' }], exact: true }])
+    expect(
+      bankProposals(came(14_800, 'MA-2026-0007'), {
+        ...nothing,
+        receivables: [
+          receivable('RE-2026-0101', 10_000, { remindedBy, discount }),
+          receivable('RE-2026-0102', 5_000, { remindedBy }),
+        ],
+      }),
+    ).toMatchObject([
+      {
+        shares: [
+          { number: 'RE-2026-0101', openCents: 10_000, amountCents: 9_800, discountCents: 200 },
+          { number: 'RE-2026-0102', openCents: 5_000, amountCents: 5_000, discountCents: 0 },
+        ],
+        restCents: 0,
+        exact: true,
+      },
+    ])
     // One may be paid less its discount, and another one in full.
     expect(told(19_800, [10_000, 10_000], 0, 'MA-2026-0007', discount)).toEqual([
       [['RE-2026-0101', 'RE-2026-0102'], false, 'der Betrag passt mehrfach'],
