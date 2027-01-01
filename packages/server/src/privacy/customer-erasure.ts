@@ -8,7 +8,6 @@ import {
   type CustomerKind,
   type DocumentKind,
   type DocumentStatus,
-  erasureKindWords,
   type ErasureRequestStatus,
   type IsoDate,
   shippedRules,
@@ -610,11 +609,6 @@ export async function emptyCustomer(
 /** The most entries blacked out in one statement. */
 export const redactedAtOnce = 500
 
-/** What a deletion of a customer or a site leaves, though it names a job of them. */
-const staysWithTheBusiness = ['cash_notes', 'job_assignments', 'stock_movements', 'time_entries']
-/** What a deletion of a customer leaves and that of the site takes. */
-const staysWithTheSite = ['defects', 'form_records']
-
 /**
  * Empties the conflicts of the sync about the rows a deletion touched
  * (GHSA-6c73-4mm5-wv3m): a conflict keeps what a device wanted to write, what
@@ -625,24 +619,13 @@ const staysWithTheSite = ['defects', 'form_records']
  *
  * A record the server refused to create has no row a deletion could touch, and
  * what the device wanted to write names the customer's job all the same
- * (GHSA-9fqg-2836-72wm). So the conflicts go that name a record that went, and
- * after them those that name a record which never came to be and whose conflict
- * went: the version of a photo names the photo, and only that names the job. A
- * field that names a record ends in `Id`; a text somebody wrote names nothing.
- * A site stands on after its customer and counts with its own deletion alone.
- *
- * Only where the deletion takes a record of the kind: the working time of the
- * staff stays after the customer it was for, whether the server took it or
- * not (`emptyRefusedTimes` takes it with its year), and a defect or a protocol
- * stays until its site goes, which a job of it tells as well; one that hangs on
- * nothing but a record that never came to be goes with that. A conflict that
- * comes later asks `conflict_of_an_erasure` the same.
+ * (GHSA-9fqg-2836-72wm). So the conflicts that name a record that went are
+ * looked at, and after them those that name a record whose conflict went: the
+ * version of a photo names the photo, and only that names the job. Which of
+ * them go, `conflict_of_an_erasure` says, which a conflict that comes later is
+ * asked as well. It reads the log, so the values are blacked out before.
  */
-async function emptyConflicts(
-  tx: TenantTransaction,
-  touched: readonly Touched[],
-  reason: string,
-): Promise<void> {
+async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]): Promise<void> {
   for (const { table, ids: recordIds } of touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
       await tx
@@ -660,55 +643,25 @@ async function emptyConflicts(
     }
   }
 
-  const ofCustomer = reason === erasureKindWords.customer.reason
-  const ofSite = reason === erasureKindWords.site.reason
-  const named = touched.filter(({ table }) => table !== 'sites' || ofSite)
-  const staying = ofCustomer || ofSite ? staysWithTheBusiness : []
-  const names = (keys: readonly string[]) =>
-    sql`exists (select 1 from jsonb_each_text(c.wanted) as v
-                 where v.key like '%Id' and v.value = any(${sql.param(keys)}::text[]))`
-  // The jobs at a site stay when it goes, and tell where a defect or a protocol was.
-  const jobsThere: string[] = []
+  // The jobs at a site stay when it goes, and tell where a defect was.
+  const sites = touched.filter(({ table }) => table === 'sites').flatMap((entry) => entry.ids)
+  const jobsThere = await ids(
+    tx,
+    sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
+  )
+  let gone: readonly string[] = [...touched.flatMap((entry) => entry.ids), ...jobsThere]
 
-  if (ofSite) {
-    const sites = named.filter(({ table }) => table === 'sites').flatMap((entry) => entry.ids)
-    const { rows } = await tx.execute<{ id: string }>(
-      sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
-    )
-
-    jobsThere.push(...rows.map((row) => row.id))
-  }
-
-  let gone = named.flatMap(({ ids: recordIds }) => recordIds as readonly string[])
-  let first = true
-
+  // Emptied, a conflict names nothing any more, so this comes to an end.
   while (gone.length > 0) {
-    // One there is, or at an installation or an appliance there is, goes with that site;
-    // what hangs on nothing but a record that never came to be goes with that.
-    const atTheSite = first
-      ? ofCustomer
-        ? sql`false`
-        : sql`${names(gone)} or ${names(jobsThere)}`
-      : sql`${names(gone)}
-            and not exists (select 1 from audit_entries e
-                             where e.table_name = c.entity and e.record_id = c.record_id)
-            and not exists (
-              select 1 from jsonb_each_text(c.wanted) as at
-                join audit_entries e on e.record_id::text = at.value
-               where at.key in ('installationId', 'applianceId')
-                 and e.table_name in ('installations', 'appliances'))`
-    const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
-      update sync_conflicts c
-         set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
-       where c.entity <> all(${sql.param(staying)}::text[])
-         and case when c.entity = any(${sql.param(staysWithTheSite)}::text[])
-                  then ${atTheSite} else ${names(gone)} end
-      returning c.record_id, not exists (select 1 from audit_entries e
-                                          where e.table_name = c.entity and e.record_id = c.record_id) as never_was`)
-
-    // Emptied, a conflict names nothing any more, so this comes to an end.
-    gone = rows.filter((row) => row.never_was).map((row) => row.record_id)
-    first = false
+    gone = await ids(
+      tx,
+      sql`update sync_conflicts c
+             set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
+           where exists (select 1 from jsonb_each_text(c.wanted) as v
+                          where v.key like '%Id' and lower(v.value) = any(${sql.param(gone)}::text[]))
+             and conflict_of_an_erasure(c.tenant_id, c.entity, c.record_id, c.wanted)
+          returning c.record_id as id`,
+    )
   }
 }
 
@@ -732,8 +685,6 @@ export async function redactRecords(
   },
 ): Promise<number> {
   let count = 0
-
-  await emptyConflicts(tx, input.touched, input.reason)
 
   for (const { table, ids: recordIds } of input.touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
@@ -766,6 +717,8 @@ export async function redactRecords(
       count += sides.length
     }
   }
+
+  await emptyConflicts(tx, input.touched)
 
   return count
 }

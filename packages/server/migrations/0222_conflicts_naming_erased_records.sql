@@ -11,85 +11,129 @@
 -- photo names the job. Which field points at which table, the foreign keys say;
 -- a field has the name of its column, and a text somebody wrote names nothing.
 --
--- A site stands on after its customer went, without his notes, and may go to
--- another customer. It counts only once it is deleted itself, which the reason
--- of that deletion tells (`erasureKindWords.site`).
+-- And only a record the deletion would have taken counts, had the server taken
+-- it: what a deletion takes, `emptyCustomer` and `emptySite` say, and `named`
+-- below says the same. The working time of the staff, the cash somebody noted,
+-- the movements of a store and who was on a job stay after the customer and
+-- the site. A site stands on after its customer went, without his notes, and
+-- may go to another customer: its contacts, its ways in and its tasks go with
+-- him, everything else once the site is deleted itself. A job or a document
+-- there is goes with its customer alone; one that never came to be goes with
+-- whatever it names, as no row of it comes up later. A photo at two places
+-- belongs to the site `site_of_row` finds, and one there is goes with its
+-- customer or its job. A defect, a protocol or a task goes with the site of the
+-- job it names. A defect or a protocol that never came to be itself and names
+-- no installation and no appliance there is, only a record that never came to
+-- be, goes with that record.
 --
--- And only a record the deletion would have taken counts. The working time of
--- the staff, the cash somebody noted, the movements of a store and who was on
--- a job stay after the customer and the site, whether the server took them or
--- not. A job the server took goes with its customer alone, so the deletion of
--- a site blacks none out; one it refused goes with either. A defect or a
--- protocol stays with its site: it goes once that is deleted, which the job it
--- names tells as well. For that the owner of the tables, as whom the question
--- runs, reads the jobs. One that never came to be itself and names no
--- installation and no appliance there is, only a record that never came to be,
--- has no site that could go, and goes with that record.
+-- The deletion asks the same function as the trigger, so that a conflict goes
+-- whether it comes before or after. The owner of the tables, as whom the
+-- trigger asks, reads for it where a record belongs.
 --
 -- The index finds the conflicts about one record: every deletion and every
 -- new conflict asks for them, and the update below asks once for each.
 --
 -- **Fits the version before it**, which writes its conflicts the same way.
 CREATE INDEX "sync_conflicts_record_idx" ON "sync_conflicts" USING btree ("tenant_id","entity","record_id");--> statement-breakpoint
+CREATE POLICY "readable_by_the_owner" ON "appliances" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
+CREATE POLICY "readable_by_the_owner" ON "defects" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
+CREATE POLICY "readable_by_the_owner" ON "installations" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "jobs" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
-CREATE FUNCTION "conflict_of_an_erasure"(p_tenant uuid, p_entity text, p_record uuid, p_wanted jsonb) RETURNS boolean
+CREATE POLICY "readable_by_the_owner" ON "sites" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
+-- Whether a deletion under the concept emptied a record: with its customer, or
+-- with anything else, as a site, a year of the staff or a name.
+CREATE FUNCTION "record_erased"(p_tenant uuid, p_table text, p_record uuid, p_with_customer boolean) RETURNS boolean
 	LANGUAGE sql
 	STABLE
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
+	SELECT EXISTS (
+		SELECT 1
+		  FROM public.audit_entries e
+		  JOIN public.audit_redactions r ON r.tenant_id = e.tenant_id AND r.entry_id = e.id
+		 WHERE e.tenant_id = p_tenant AND e.table_name = p_table AND e.record_id = p_record
+		   AND r.reason LIKE 'Gelöscht nach dem Löschkonzept:%'
+		   AND (r.reason LIKE 'Gelöscht nach dem Löschkonzept: ein Kunde%') = p_with_customer)
+$$;--> statement-breakpoint
+CREATE FUNCTION "conflict_of_an_erasure"(p_tenant uuid, p_entity text, p_record uuid, p_wanted jsonb) RETURNS boolean
+	LANGUAGE sql
+	STABLE
+	COST 10000
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
 	WITH pointed AS (
-		SELECT DISTINCT t.relname::text AS table_name, v.value::uuid AS record_id
+		SELECT DISTINCT a.attname::text AS column_name, t.relname::text AS table_name, v.value::uuid AS record_id
 		  FROM jsonb_each_text(p_wanted) AS v
 		  JOIN pg_attribute a ON a.attrelid = to_regclass(format('public.%I', p_entity))
 		                     AND a.attname = lower(regexp_replace(v.key, '([A-Z])', '_\1', 'g'))
 		  JOIN pg_constraint k ON k.contype = 'f' AND k.conrelid = a.attrelid AND a.attnum = ANY (k.conkey)
 		  JOIN pg_class t ON t.oid = k.confrelid
-		 WHERE v.value ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+		 WHERE v.value ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+	), itself AS (
+		SELECT EXISTS (
+			SELECT 1 FROM public.audit_entries e
+			 WHERE e.tenant_id = p_tenant AND e.table_name = p_entity AND e.record_id = p_record) AS taken
+	), elsewhere AS (
+		-- A photo at a site that still stands, whatever else it names.
+		SELECT s.id
+		  FROM public.sites s
+		 WHERE p_entity = 'attachments' AND s.tenant_id = p_tenant
+		   AND s.id = (SELECT public.site_of_row(jsonb_object_agg(p.column_name, p.record_id)) FROM pointed p)
+		   AND NOT public.record_erased(p_tenant, 'sites', s.id, false)
 	), named AS (
-		SELECT table_name, record_id FROM pointed
+		SELECT p.table_name, p.record_id, true AS of_its_own
+		  FROM pointed p CROSS JOIN itself
+		 WHERE CASE
+			WHEN p_entity IN ('documents', 'jobs') THEN p.table_name = 'customers' OR NOT itself.taken
+			WHEN p_entity IN ('installations', 'site_state_duties') THEN p.table_name = 'sites'
+			WHEN p_entity = 'defects' THEN p.table_name IN ('installations', 'jobs')
+			WHEN p_entity = 'attachments' THEN p.table_name IN ('customers', 'jobs')
+				OR NOT itself.taken AND NOT EXISTS (SELECT 1 FROM elsewhere)
+			ELSE true
+		 END
 		UNION
-		SELECT 'sites', j.site_id
+		SELECT 'sites', j.site_id, false
 		  FROM pointed p
 		  JOIN public.jobs j ON j.tenant_id = p_tenant AND j.id = p.record_id
-		 WHERE p.table_name = 'jobs' AND j.site_id IS NOT NULL AND p_entity IN ('defects', 'form_records')
+		 WHERE p.table_name = 'jobs' AND j.site_id IS NOT NULL
+		   AND p_entity IN ('defects', 'form_records', 'tasks')
 	)
-	SELECT EXISTS (
-		SELECT 1
-		  FROM public.audit_entries e
-		  JOIN public.audit_redactions r ON r.tenant_id = e.tenant_id AND r.entry_id = e.id
-		 WHERE e.tenant_id = p_tenant AND e.table_name = p_entity AND e.record_id = p_record
-		   AND r.reason LIKE 'Gelöscht nach dem Löschkonzept:%'
-	) OR EXISTS (
-		SELECT 1
-		  FROM named n
-		  JOIN public.audit_entries e
-		    ON e.tenant_id = p_tenant AND e.table_name = n.table_name AND e.record_id = n.record_id
-		  JOIN public.audit_redactions r ON r.tenant_id = e.tenant_id AND r.entry_id = e.id
-		 WHERE r.reason LIKE 'Gelöscht nach dem Löschkonzept:%'
-		   AND (r.reason NOT LIKE 'Gelöscht nach dem Löschkonzept: ein Kunde%'
-		        OR n.table_name <> 'sites'
+	SELECT public.record_erased(p_tenant, p_entity, p_record, true)
+	    OR public.record_erased(p_tenant, p_entity, p_record, false)
+	    OR EXISTS (
+		SELECT 1 FROM named n
+		 WHERE public.record_erased(p_tenant, n.table_name, n.record_id, false)
+		    OR n.table_name <> 'sites'
 		       AND p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries',
-		                            'defects', 'form_records'))
+		                            'defects', 'form_records')
+		       AND public.record_erased(p_tenant, n.table_name, n.record_id, true)
+		    OR n.table_name = 'sites' AND n.of_its_own AND p_entity IN ('contacts', 'site_accesses', 'tasks')
+		       AND EXISTS (
+				SELECT 1 FROM public.sites s
+				 WHERE s.tenant_id = p_tenant AND s.id = n.record_id
+				   AND public.record_erased(p_tenant, 'customers', s.customer_id, true))
 	) OR p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries') AND EXISTS (
 		SELECT 1
 		  FROM named n
 		  JOIN public.sync_conflicts c
 		    ON c.tenant_id = p_tenant AND c.entity = n.table_name AND c.record_id = n.record_id
-		 WHERE NOT (p_entity IN ('defects', 'form_records') AND (EXISTS (
-				SELECT 1 FROM public.audit_entries e
-				 WHERE e.tenant_id = p_tenant AND e.table_name = p_entity AND e.record_id = p_record
-			) OR EXISTS (
-				SELECT 1 FROM named at
-				  JOIN public.audit_entries e
-				    ON e.tenant_id = p_tenant AND e.table_name = at.table_name AND e.record_id = at.record_id
-				 WHERE at.table_name IN ('installations', 'appliances'))))
-		   AND c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
+		 WHERE c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
 		   AND NOT EXISTS (
 				SELECT 1 FROM public.audit_entries e
 				 WHERE e.tenant_id = p_tenant AND e.table_name = n.table_name AND e.record_id = n.record_id)
+		   AND NOT (p_entity IN ('defects', 'form_records') AND (
+				(SELECT itself.taken FROM itself)
+				OR EXISTS (
+					SELECT 1 FROM pointed p
+					  JOIN public.audit_entries e
+					    ON e.tenant_id = p_tenant AND e.table_name = p.table_name AND e.record_id = p.record_id
+					 WHERE p.table_name IN ('installations', 'appliances'))))
 	)
 $$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "record_erased"(uuid, text, uuid, boolean) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "record_erased"(uuid, text, uuid, boolean) TO "opengewerk_app";--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "conflict_of_an_erasure"(uuid, text, uuid, jsonb) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "conflict_of_an_erasure"(uuid, text, uuid, jsonb) TO "opengewerk_app";--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "conflict_of_erased_record_kept_empty"() RETURNS trigger
 	LANGUAGE plpgsql
 	SECURITY DEFINER
@@ -111,7 +155,7 @@ END;
 $$;--> statement-breakpoint
 -- Those of the deletions before, round by round: a photo first, its version
 -- after it. An installation migrates as the owner of the tables, under FORCE,
--- where the update would meet no row; the log and the jobs it may read.
+-- where the update would meet no row; everything it asks it may read.
 ALTER TABLE "sync_conflicts" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 DO $$
 BEGIN

@@ -2175,17 +2175,30 @@ describe('deleting a customer (#845)', () => {
   it('empties the conflicts about records that never came to be and name what it empties, before and after it', async () => {
     const { family, customer, site, job } = await vossberg()
     const neighbour = newId<'customer'>()
+    const handedOn = newId<'site'>()
 
     await admin.query(
       `begin;
        set local app.user_id = 'bruno';
        insert into customers (id, tenant_id, kind, name)
          values ('${neighbour}', '${north}', 'private', 'Ingrid Nachbar');
+       insert into sites (id, tenant_id, customer_id, designation)
+         values ('${handedOn}', '${north}', '${customer}', 'Gartenhaus');
        commit;`,
     )
 
     const refusedOnes = async () => {
       const photo = await refused('attachments', { jobId: job, name: `Keller ${family}` })
+      const [moved, followed] = [newId(), newId()]
+
+      await admin.query(
+        `begin;
+         set local app.user_id = 'bruno';
+         insert into jobs (id, tenant_id, customer_id, kind, status, designation)
+           values ('${moved}', '${north}', '${neighbour}', 'project', 'active', 'Garage'),
+                  ('${followed}', '${north}', '${neighbour}', 'project', 'active', 'Garage');
+         commit;`,
+      )
 
       return {
         gone: [
@@ -2198,8 +2211,15 @@ describe('deleting a customer (#845)', () => {
             'attachment_versions',
           ],
           [await refused('contacts', { customerId: customer, familyName: family }), 'contacts'],
+          // At his site, which stands on without them.
+          [await refused('contacts', { siteId: site, familyName: family }), 'contacts'],
+          [await refused('site_accesses', { siteId: site, hint: family }), 'site_accesses'],
+          [await refused('tasks', { siteId: site, title: family }), 'tasks'],
+          [await refused('jobs', { customerId: customer, name: family }, moved), 'jobs'],
         ],
         stay: [
+          // One there is goes with its own customer.
+          [await refused('jobs', { predecessorJobId: job, name: 'Nachbar' }, followed), 'jobs'],
           // The site stands on, and may go to another customer.
           [await refused('attachments', { siteId: site, name: 'Dach' }), 'attachments'],
           [await refused('contacts', { customerId: neighbour, familyName: 'Nachbar' }), 'contacts'],
@@ -2221,6 +2241,20 @@ describe('deleting a customer (#845)', () => {
     await erase(customer).expect(201)
 
     const after = await refusedOnes()
+
+    // The site went to somebody else meanwhile, and so do its contacts.
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${neighbour}' where id = '${handedOn}';
+       commit;`,
+    )
+
+    const ofNeighbour = await refused('contacts', { siteId: handedOn, familyName: 'Nachbar' })
+
+    expect(await keptOf(ofNeighbour, 'contacts')).toEqual([
+      { fields: ['name'], kept: expect.stringContaining('Nachbar') as string },
+    ])
 
     for (const [recordId, entity] of [...before.gone, ...after.gone]) {
       expect(await keptOf(recordId, entity), entity).toEqual([{ fields: [], kept: '{}{}{}' }])

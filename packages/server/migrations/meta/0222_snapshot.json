@@ -5626,6 +5626,15 @@
           ],
           "using": "\"appliances\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
           "withCheck": "\"appliances\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+        },
+        "readable_by_the_owner": {
+          "name": "readable_by_the_owner",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "current_user"
+          ],
+          "using": "true"
         }
       },
       "checkConstraints": {
@@ -11786,6 +11795,15 @@
           ],
           "using": "\"installations\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
           "withCheck": "\"installations\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+        },
+        "readable_by_the_owner": {
+          "name": "readable_by_the_owner",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "current_user"
+          ],
+          "using": "true"
         }
       },
       "checkConstraints": {
@@ -13477,6 +13495,15 @@
           ],
           "using": "\"defects\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
           "withCheck": "\"defects\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+        },
+        "readable_by_the_owner": {
+          "name": "readable_by_the_owner",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "current_user"
+          ],
+          "using": "true"
         }
       },
       "checkConstraints": {
@@ -29042,6 +29069,15 @@
           ],
           "using": "\"sites\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
           "withCheck": "\"sites\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+        },
+        "readable_by_the_owner": {
+          "name": "readable_by_the_owner",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "current_user"
+          ],
+          "using": "true"
         }
       },
       "checkConstraints": {

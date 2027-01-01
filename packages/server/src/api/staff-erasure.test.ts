@@ -3515,7 +3515,8 @@ describe('a year of a person that is due', () => {
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                      wanted, seen, found, device_id, user_id, recorded_at, created_at)
-           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{}', '{}', 'telefon-kurt', $5, now(), $6)`,
+           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{"note":"Vorher"}', '{"note":"Am Server"}',
+                   'telefon-kurt', $5, now(), $6)`,
         [north, entity, recordId, JSON.stringify({ ...wanted, note: 'Keller' }), userId, came],
       )
 
@@ -3524,7 +3525,10 @@ describe('a year of a person that is due', () => {
     const emptied = async (ids: string[]) =>
       (
         await admin.query<{ record_id: string }>(
-          `select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'`,
+          // Whole, or not at all: a value that stands on one side alone is found in neither list.
+          `select record_id from sync_conflicts
+            where record_id = any($1)
+              and (wanted, seen, found, fields) = ('{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::text[])`,
           [ids],
         )
       ).rows.map((row) => row.record_id)
@@ -3617,6 +3621,15 @@ describe('a year of a person that is due', () => {
         'time_entries',
         { startedAt: `${String(oldYear)}-01-02T07:00:00.000Z`, correctsEntryId: entry?.id },
         { came: `${String(oldYear)}-01-02T14:00:00.000Z` },
+      ),
+      // The key as another device may write it.
+      await refused(
+        'time_entries',
+        {
+          startedAt: `${String(oldYear)}-01-03T07:00:00.000Z`,
+          correctsEntryId: entry?.id.toUpperCase(),
+        },
+        { came: `${String(oldYear)}-01-03T14:00:00.000Z` },
       ),
     )
 

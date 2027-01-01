@@ -57,6 +57,25 @@ describe('the reasons the code hands to a transaction', () => {
     },
   )
 
+  it.each([
+    "const reason = setUp ? 'first' : 'second'",
+    "const reason: string = mode === 'manual' ? 'first' : 'second'",
+    "const reason =\n  mode === 'manual' && setUp\n    ? 'first'\n    : 'second'",
+    "const last = 'second'\nconst reason = setUp ? 'first' : last",
+    "const reason = why ?? 'second'\nconst why = mode ? 'first' : reason",
+  ])('are both of a constant that is chosen by a condition: %s', (written) => {
+    expect(found({ 'a.ts': `${written}\nrun({ tenantId, reason })` })).toEqual(['first', 'second'])
+  })
+
+  it('are not what a constant calls or holds', () => {
+    expect(
+      found({
+        'a.ts':
+          "const why = wordOf('first')\nconst last = row['second']\nrun({ tenantId, reason: why ?? last })",
+      }),
+    ).toEqual([])
+  })
+
   it('leave out a text a value is set into', () => {
     expect(found({ 'a.ts': 'run({ tenantId, reason: `of ${name}` })' })).toEqual([])
   })

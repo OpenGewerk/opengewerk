@@ -26,5 +26,10 @@ BEGIN
 END;
 $$;--> statement-breakpoint
 DROP FUNCTION IF EXISTS "conflict_of_an_erasure"(uuid, text, uuid, jsonb);--> statement-breakpoint
+DROP FUNCTION IF EXISTS "record_erased"(uuid, text, uuid, boolean);--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "appliances";--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "defects";--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "installations";--> statement-breakpoint
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "jobs";--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "sites";--> statement-breakpoint
 DROP INDEX IF EXISTS "sync_conflicts_record_idx";

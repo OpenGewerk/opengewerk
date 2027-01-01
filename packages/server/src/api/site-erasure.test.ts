@@ -615,6 +615,113 @@ describe('deleting a site (#848)', () => {
     ).toEqual([{ title: 'Stecker', sha256: sha }])
   })
 
+  // A conflict goes where the deletion would have taken the record, had the
+  // server taken it: what stands after the site keeps its own (GHSA-9fqg-2836-72wm).
+  it('leaves the conflicts of what stands after it, though they name what goes, before and after it', async () => {
+    const { customer, site } = await hollberg()
+    const other = await bare(null)
+    const keyOf = async (text: string) =>
+      (await admin.query<{ id: string }>(text, [site])).rows[0]?.id ?? ''
+    const job = await keyOf('select id from jobs where site_id = $1')
+    const cabinet = await keyOf('select id from installations where site_id = $1')
+    const appliance = await keyOf('select id from appliances where site_id = $1')
+    const defect = await keyOf(
+      'select d.id from defects d join installations i on i.id = d.installation_id where i.site_id = $1',
+    )
+    const [theirJob, theirDocument, theirPhoto, elsewhere, jobHere, jobThere] = [
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+    ]
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${elsewhere}', '${north}', '${other.site}', 'meter_cabinet', 'Zählerschrank');
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation)
+         values ('${theirJob}', '${north}', '${other.customer}', '${other.site}', 'project', 'active', 'Halle'),
+                ('${jobThere}', '${north}', '${other.customer}', '${other.site}', 'project', 'active', 'Tor');
+       insert into documents (id, tenant_id, customer_id, kind, status, document_date)
+         values ('${theirDocument}', '${north}', '${other.customer}', 'quote', 'draft', '${today}');
+       insert into attachments (id, tenant_id, site_id, title)
+         values ('${theirPhoto}', '${north}', '${other.site}', 'Dach');
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation, created_at)
+         values ('${jobHere}', '${north}', '${other.customer}', '${site}', 'project', 'completed', 'Halle', '1993-01-10');
+       commit;`,
+    )
+
+    const conflict = async (entity: string, wanted: object, recordId = uuid()) => {
+      const { rows } = await admin.query<{ id: string }>(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, gen_random_uuid(), $2, $3, 'changed_elsewhere', '{title}', $4, '{"title":"Vorher"}',
+                   '{"title":"Am Server"}', 'telefon-tom', 'tom', now())
+         returning id`,
+        [north, entity, recordId, JSON.stringify({ ...wanted, title: 'Haustür' })],
+      )
+
+      return [rows[0]?.id ?? '', entity] as const
+    }
+    const conflicts = async () => ({
+      gone: [
+        await conflict('attachments', { applianceId: appliance }),
+        // The key as another device may write it.
+        await conflict('attachments', { installationId: cabinet.toUpperCase() }),
+        await conflict('attachments', { jobId: job, defectId: defect }),
+        await conflict('tasks', { jobId: jobHere }),
+        // Nothing of them comes up with their customer later.
+        await conflict('jobs', { customerId: other.customer, siteId: site }),
+      ],
+      stay: [
+        // What there is, and goes with its customer or its own site.
+        await conflict('jobs', { siteId: site }, theirJob),
+        await conflict('jobs', { installationId: cabinet }, theirJob),
+        await conflict('documents', { siteId: site }, theirDocument),
+        await conflict('attachments', { applianceId: appliance }, theirPhoto),
+        // A photo belongs to one site, as its file does (#817).
+        await conflict('attachments', { siteId: other.site, applianceId: appliance }),
+        await conflict('attachments', { installationId: elsewhere, applianceId: appliance }),
+        await conflict('attachments', { jobId: jobThere, defectId: defect }),
+        await conflict('installations', { siteId: other.site, pvSystemId: cabinet }),
+      ],
+    })
+    const before = await conflicts()
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    for (const { gone, stay } of [before, await conflicts()]) {
+      for (const [list, whole] of [
+        [gone, false],
+        [stay, true],
+      ] as const) {
+        for (const [index, [id, entity]] of list.entries()) {
+          const { rows } = await admin.query(
+            `select fields, wanted ->> 'title' as wanted, seen, found from sync_conflicts where id = $1`,
+            [id],
+          )
+
+          expect(rows, `${entity} ${String(index)}`).toEqual([
+            whole
+              ? {
+                  fields: ['title'],
+                  wanted: 'Haustür',
+                  seen: { title: 'Vorher' },
+                  found: { title: 'Am Server' },
+                }
+              : { fields: [], wanted: null, seen: {}, found: {} },
+          ])
+        }
+      }
+    }
+  })
+
   // The server refused the photo, so there is no row the deletion could touch;
   // what the device wanted to write names the site (GHSA-9fqg-2836-72wm).
   it('empties the conflicts about records that never came to be at it, before and after it', async () => {

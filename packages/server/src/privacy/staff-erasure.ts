@@ -542,7 +542,7 @@ async function emptyRefusedTimes(
               where kept.year = ${yearOf(begins)})
             and not exists (select 1 from time_entries t
                              where t.user_id = ${userId}
-                               and t.id::text = c.wanted ->> 'correctsEntryId')`
+                               and t.id::text = lower(c.wanted ->> 'correctsEntryId'))`
 
   await tx.execute(sql`
     update sync_conflicts c

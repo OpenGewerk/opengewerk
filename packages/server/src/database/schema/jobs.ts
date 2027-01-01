@@ -86,7 +86,7 @@ export const jobs = pgTable(
   },
   (table) => [
     tenantIsolation(table.tenantId),
-    // `conflict_of_an_erasure` asks as the owner which site a job belongs to.
+    // `conflict_of_an_erasure` asks as the owner where a record belongs.
     readableByTheOwner(),
     unique('jobs_tenant_id_key').on(table.tenantId, table.id),
     foreignKey({
