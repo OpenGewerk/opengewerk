@@ -4797,6 +4797,44 @@ describe('the uploads from before 0208', () => {
     )
 
     expect(rows).toEqual([{ fresh: true, forced: true }])
+
+    // Under FORCE the owner reads the conflicts only through a policy: one that
+    // is open keeps the photo it names, and a file nothing names goes (#1520).
+    const wanted = 'cd'.repeat(32)
+    const unnamed = 'ef'.repeat(32)
+
+    await admin.query(
+      `insert into files (tenant_id, sha256, size_bytes, media_type, created_at)
+       select $1, hash, 3, 'image/png', now() - interval '90 days' from unnest($2::text[]) as hash`,
+      [tenant.id, [wanted, unnamed]],
+    )
+    await admin.query(
+      `insert into sync_conflicts
+         (tenant_id, operation_id, entity, record_id, reason, fields, wanted, seen, found, device_id, recorded_at)
+       values ($1, gen_random_uuid(), 'attachment_versions', gen_random_uuid(), 'record_missing',
+               array['attachmentId'], jsonb_build_object('sha256', $2::text), '{}', '{}', 'tablet-a', now())`,
+      [tenant.id, wanted],
+    )
+
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query("select set_config('app.tenant_id', $1, true)", [tenant.id])
+      await client.query('select take_unfiled_files($1, $2)', [
+        tenant.id,
+        [sha256, wanted, unnamed],
+      ])
+      await client.query('commit')
+    } finally {
+      client.release()
+    }
+
+    const { rows: left } = await admin.query<{ sha256: string }>(
+      'select sha256 from files order by sha256',
+    )
+
+    expect(left.map((row) => row.sha256)).toEqual([sha256, wanted])
   })
 })
 

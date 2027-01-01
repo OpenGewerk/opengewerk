@@ -240,6 +240,26 @@ describe('a file nobody filed (#1388)', () => {
     expect(await kept()).toEqual([file])
   })
 
+  it('stays as long as a conflict of the sync that names it is open, its preview as well (#1520)', async () => {
+    const photo = await stored('foto', 40, { anna: 40 })
+    const preview = await stored('vorschau', 40, { anna: 40 })
+    const decided = await stored('entschieden', 40, { anna: 40 })
+    const elsewhere = await stored('anderer betrieb', 40, { anna: 40 })
+
+    await conflictAbout({ sha256: photo, previewSha256: preview })
+    await conflictAbout({ sha256: decided, previewSha256: null }, { resolved: true })
+    await conflictAbout({ sha256: elsewhere }, { of: await newTenant('Elektro West GmbH') })
+
+    expect(await takeUnfiledFiles(database)).toBe(2)
+    expect((await kept()).toSorted()).toEqual([photo, preview].toSorted())
+
+    await admin.query('update sync_conflicts set resolved_at = now() where tenant_id = $1', [
+      tenant,
+    ])
+    expect(await takeUnfiledFiles(database)).toBe(2)
+    expect(await kept()).toEqual([])
+  })
+
   it('stays when a key names it, by its hash or by its id, and is not even looked at', async () => {
     const statement = await stored('auszug', unfiledFileDays + 1)
     const logo = await stored('logo', unfiledFileDays + 1)
@@ -454,6 +474,21 @@ describe('the columns that name a file', () => {
     expect(rows).toEqual([])
   })
 })
+
+/** A version of a file a device wanted to write, and the server handed back. */
+async function conflictAbout(
+  wanted: Readonly<Record<string, string | null>>,
+  { of = tenant, resolved = false }: { readonly of?: TenantId; readonly resolved?: boolean } = {},
+): Promise<void> {
+  await admin.query(
+    `insert into sync_conflicts
+       (tenant_id, operation_id, entity, record_id, reason, fields, wanted, seen, found, device_id,
+        recorded_at, resolved_at)
+     values ($1, $2, 'attachment_versions', $3, 'record_missing', array['attachmentId'], $4, '{}', '{}',
+             'tablet-a', now(), $5)`,
+    [of, newId(), newId(), JSON.stringify(wanted), resolved ? new Date() : null],
+  )
+}
 
 /** A bank statement that came from the file, the shortest record that names one by its hash. */
 async function naming(sha256: string, of: TenantId = tenant): Promise<void> {
