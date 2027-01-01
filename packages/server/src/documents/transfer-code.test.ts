@@ -445,10 +445,10 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       )
     } else if (word === 'W' || word === 'W*') {
       isClip = true
-    } else if (['f', 'f*', 'n', 'S', 's', 'B'].includes(word)) {
+    } else if ([...fills, 'n', 'S', 's'].includes(word)) {
       const boxes = shapes.map(boxOf)
 
-      for (const box of word.startsWith('f') ? boxes : []) {
+      for (const box of fills.includes(word) ? boxes : []) {
         paint(box, state.dark)
       }
 
@@ -473,6 +473,9 @@ function pictureOf(document: PDFDocument, index: number): Picture {
 
   return drawn(Math.round(page.getWidth() * scale), Math.round(page.getHeight() * scale), squares)
 }
+
+/** What fills a shape in a PDF, alone or with a line around it. */
+const fills = ['f', 'F', 'f*', 'B', 'B*', 'b', 'b*']
 
 /** A picture of one point, white and with nothing to see through it. */
 const aWhitePicture =
@@ -544,6 +547,12 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
     for (const cover of [
       (page: PDFPage) => {
         page.drawRectangle({ width: 600, height: 850, color: rgb(1, 1, 1) })
+      },
+      (page: PDFPage) => {
+        // Filled and drawn around in one.
+        const white = rgb(1, 1, 1)
+
+        page.drawRectangle({ width: 600, height: 850, color: white, borderColor: white })
       },
       async (page: PDFPage) => {
         page.drawImage(await page.doc.embedPng(aWhitePicture), { width: 600, height: 850 })
