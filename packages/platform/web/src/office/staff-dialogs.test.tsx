@@ -1037,6 +1037,23 @@ describe('the access of somebody', () => {
       expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }])
     })
 
+    it('leaves an account that is not corrected from here, so that a role goes out (409)', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Nicht von hier.' }, 409)
+      server.answer('PATCH', '/staff/u-2', {})
+      await typed('Name', max.name)(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Nicht von hier.')).toBeTruthy()
+      expect(sent('PATCH', '/staff/u-2')).toEqual([])
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(2)
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: ['lead'] }])
+    })
+
     it('takes back an address set back, which may wait for its link by now', async () => {
       const { person, dialog } = await afterLosing(
         '/staff/u-2/account',

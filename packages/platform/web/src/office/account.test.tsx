@@ -202,48 +202,86 @@ describe('the own details on the account screen', () => {
     expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname' }])
   })
 
-  it('can go back to the name from before where a change came through without its answer (opengewerk#1522)', async () => {
+  /** Asks for one change that gets no answer, with no connection for anything behind it either. */
+  async function losing(field: string, value: string) {
     server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
-    server.answer('PATCH', '/auth/account', null, 502)
     await account()
 
     const details = card('Eigene Angaben')
-    const name = (await details.findByDisplayValue('Mia Mitglied')) as HTMLInputElement
-    // Another button once the question is done.
-    const change = () => details.getByRole('button', { name: 'Ändern' })
+    const confirm = async () => {
+      await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
 
-    await userEvent.clear(name)
-    await userEvent.type(name, 'Mia Neuname')
-    await userEvent.click(change())
+      const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+      await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+      await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+    }
+    const type = async (said: string) => {
+      await userEvent.clear(details.getByLabelText(field))
+      await userEvent.type(details.getByLabelText(field), said)
+    }
+    const reached = globalThis.fetch
+    let gone = false
+
+    await details.findByDisplayValue('Mia Mitglied')
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      gone ||= init?.method === 'PATCH'
+
+      return gone ? Promise.reject(new TypeError('Failed to fetch')) : reached(path, init)
+    })
+    await type(value)
+    await confirm()
+    await details.findByRole('alert')
+    vi.stubGlobal('fetch', reached)
+    server.answer('PATCH', '/auth/account', {
+      name: 'Mia Mitglied',
+      email: 'mia@nord.example.de',
+      pending: null,
+    })
+
+    return { details, type, confirm }
+  }
+
+  it('send a name set back where the answer got lost (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('Name', 'Mia Neuname')
+
+    await type('Mia Mitglied')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Mitglied' }])
+    // Answered, it is known again.
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+  })
+
+  it('take back an address set back, which may wait for its link by now (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('DELETE', '/auth/account/address', {})
+    await type('Mia@nord.example.de')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent('DELETE', '/auth/account/address')).toHaveLength(1)
+    expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'Mia@nord.example.de' }])
+  })
+
+  it('send nothing set back where the server refused it (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const name = await details.findByDisplayValue('Mia Mitglied')
+
+    await userEvent.type(name, 'x')
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
 
     const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
 
-    const answering = globalThis.fetch
-
-    // It stands there from the change on, and not from the confirmation before it.
-    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
-      if (init?.method === 'PATCH') {
-        server.answer('GET', '/api/auth/get-session', {
-          user: {
-            id: 'u-1',
-            email: 'mia@nord.example.de',
-            name: 'Mia Neuname',
-            twoFactorEnabled: false,
-          },
-          session: { activeTenantId: 't-1', signInMethod: 'password' },
-        })
-      }
-
-      return answering(path, init)
-    })
     await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
     await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
-    await details.findByRole('alert')
-    await userEvent.clear(name)
-    await userEvent.type(name, 'Mia Mitglied')
-    await waitFor(() => {
-      expect(change()).toHaveProperty('disabled', false)
-    })
+    await details.findByText('So nicht.')
+    await userEvent.type(details.getByLabelText('Name'), '{Backspace}')
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
   })
 
   /**

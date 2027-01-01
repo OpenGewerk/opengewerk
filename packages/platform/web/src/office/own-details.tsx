@@ -14,7 +14,7 @@ import {
   waitingAddress,
 } from '../session/session.js'
 import { readWhereLost } from '../session/read-anew.js'
-import { RequestRefused } from '../sync/transport.js'
+import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import { Reconfirmation } from './passkeys.js'
 import { Saved } from './settings.js'
 
@@ -43,15 +43,20 @@ export function OwnDetails() {
   const [confirming, setConfirming] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  // What was asked for without an answer (opengewerk#1522): it may have come through,
+  // and goes out again, also where it was set back to what the account said before.
+  // The account read again does not tell: without a connection it is the one kept here.
+  const [unsure, setUnsure] = useState<readonly ('name' | 'email')[]>([])
 
   // What stands in the fields: what was typed, or else what the account says.
   const shownName = name ?? account.data?.name ?? ''
   const shownEmail = email ?? account.data?.email ?? ''
+  const anotherEmail = shownEmail.trim().toLowerCase() !== account.data?.email.toLowerCase()
   const change = {
-    ...(account.data && shownName.trim() !== account.data.name ? { name: shownName } : {}),
-    ...(account.data && shownEmail.trim().toLowerCase() !== account.data.email.toLowerCase()
-      ? { email: shownEmail }
+    ...(account.data && (shownName.trim() !== account.data.name || unsure.includes('name'))
+      ? { name: shownName }
       : {}),
+    ...(account.data && (anotherEmail || unsure.includes('email')) ? { email: shownEmail } : {}),
   }
   const changed = Object.keys(change).length > 0
   const problem =
@@ -73,18 +78,36 @@ export function OwnDetails() {
 
   async function send() {
     try {
+      // Set back to the one in force: the one that may wait for its link must not
+      // take effect any more, and a change that changes nothing leaves it.
+      if (unsure.includes('email') && !anotherEmail) {
+        await discardWaitingAddress()
+      }
+
       const answer = await changeOwnAccount(change)
       // A server from before opengewerk#754 answers without it, and changed it all.
       const waits = (answer.pending ?? null) !== null
 
       setName(null)
       setEmail(null)
+      setUnsure([])
       setSaved(!waits)
       setSent(waits)
       void queries.invalidateQueries({ queryKey: accountQuery.queryKey })
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Änderung kam nicht an.')
+
+      if (!isRefusedForGood(error)) {
+        setUnsure((before) => [
+          ...new Set([
+            ...before,
+            ...(change.name === undefined ? [] : ['name' as const]),
+            ...(change.email === undefined ? [] : ['email' as const]),
+          ]),
+        ])
+      }
+
       void readWhereLost(queries, error, accountQuery.queryKey)
       void readWhereLost(queries, error, ['waiting-address'])
     } finally {

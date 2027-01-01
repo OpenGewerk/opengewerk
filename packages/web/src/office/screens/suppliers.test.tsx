@@ -419,6 +419,45 @@ describe('a supplier', () => {
     })
   })
 
+  it('is not given up while it is being saved, as its answer may still get lost (#1522)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+      basisPoints: 2200,
+      business: 2500,
+      pending: false,
+    })
+    await mount('/lieferanten/s-1')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '5')
+
+    const giveUp = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+
+    expect(giveUp().disabled).toBe(false)
+
+    let fail: (() => void) | undefined
+
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((_, reject) => {
+          fail = () => {
+            reject(new TypeError('Failed to fetch'))
+          }
+        }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(fail).toBeDefined()
+    })
+    expect(giveUp().disabled).toBe(true)
+    fail?.()
+    await waitFor(() => {
+      expect(giveUp().disabled).toBe(false)
+    })
+  })
+
   it('sends a word on the metal alone, without the markup, so that nothing is worked out anew (#462)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

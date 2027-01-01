@@ -458,6 +458,8 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
             {save.isPending ? 'Einen Moment' : 'Speichern'}
           </Button>
           <Button
+            // An answer that gets lost after it would leave its doubt to the next form.
+            disabled={save.isPending}
             onClick={() => {
               setTyped(null)
               setTrouble(null)

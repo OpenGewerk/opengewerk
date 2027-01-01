@@ -34,7 +34,7 @@ import {
 } from '../session/session.js'
 import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
-import { isRefusedForGood } from '../sync/transport.js'
+import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
 import {
@@ -1045,9 +1045,19 @@ function EditAccess<Value>({
       onClose()
     } catch (error) {
       const unknown = isRefusedForGood(error) ? [] : asked
+      // An account nobody corrects from here, whatever was asked for before: asking for
+      // it again would keep the role from being saved as well.
+      const notFromHere =
+        error instanceof RequestRefused &&
+        error.status === 409 &&
+        (asked.includes('name') || asked.includes('email'))
 
       lost(error, draft)
-      setUnsure((before) => [...new Set([...before, ...unknown])])
+      setUnsure((before) =>
+        notFromHere
+          ? before.filter((field) => field !== 'name' && field !== 'email')
+          : [...new Set([...before, ...unknown])],
+      )
 
       if (unknown.length > 0) {
         // It may have come through, and the list behind the dialog then says so.
