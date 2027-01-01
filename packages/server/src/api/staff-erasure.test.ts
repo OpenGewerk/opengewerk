@@ -3566,18 +3566,36 @@ describe('a year of a person that is due', () => {
        set local app.user_id = 'kurt';
        insert into time_entries (tenant_id, user_id, kind, started_at, ended_at, created_at)
          values ('${north}', 'kurt', 'work', '${String(yearBefore)}-03-04 07:00+01', '${String(yearBefore)}-03-04 15:30+01', '${String(yearBefore)}-03-04 15:30+01');
+       insert into on_call_shifts (tenant_id, user_id, starts_at, ends_at, created_at)
+         values ('${north}', 'kurt', '${String(yearBefore - 1)}-03-04 16:00+01', '${String(yearBefore - 1)}-03-05 07:00+01', '${String(yearBefore - 1)}-03-05 07:00+01');
        set local session_replication_role = replica;
        update time_entries set updated_at = created_at
         where tenant_id = '${north}' and user_id = 'kurt' and chain_year = ${String(yearBefore)};
+       update on_call_shifts set updated_at = created_at
+        where tenant_id = '${north}' and user_id = 'kurt' and ends_at < '${String(yearBefore)}-01-01';
        commit;`,
     )
 
-    const ofKept = await refused(
-      'time_entries',
-      { startedAt: `${String(yearBefore)}-03-05T06:00:00.000Z` },
-      { came: `${String(yearBefore)}-03-05T14:00:00.000Z` },
+    const ofKept = [
+      await refused(
+        'time_entries',
+        { startedAt: `${String(yearBefore)}-03-05T06:00:00.000Z` },
+        { came: `${String(yearBefore)}-03-05T14:00:00.000Z` },
+      ),
+      // Its first half hour in Germany, still the year before in UTC.
+      await refused(
+        'time_entries',
+        { startedAt: `${String(yearBefore - 1)}-12-31T23:30:00.000Z` },
+        { came: `${String(yearBefore)}-01-01T14:00:00.000Z` },
+      ),
+    ]
+    // Of one of which only a time on call stands.
+    const ofOnCall = await refused(
+      'on_call_shifts',
+      { startsAt: `${String(yearBefore - 1)}-04-01T14:00:00.000Z` },
+      { came: `${String(yearBefore - 1)}-04-02T14:00:00.000Z` },
     )
-    const all = [...ofTheYear, ...later, ofKept, ofOthers]
+    const all = [...ofTheYear, ...later, ...ofKept, ofOnCall, ofOthers]
 
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
@@ -3585,11 +3603,17 @@ describe('a year of a person that is due', () => {
 
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, yearBefore)]).expect(201)
-    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ofKept].sort())
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...ofKept].sort())
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, yearBefore - 1)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...ofKept, ofOnCall].sort())
 
     await pass()
     await erase('person', [dennis.person]).expect(201)
-    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ofKept, ...later].sort())
+    expect((await emptied(all)).sort()).toEqual(
+      [...ofTheYear, ...ofKept, ofOnCall, ...later].sort(),
+    )
   })
 })
 

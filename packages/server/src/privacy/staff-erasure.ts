@@ -502,11 +502,11 @@ async function goneBefore(
  * Empties the conflicts of the sync about records of time and times on call
  * the server refused to create (GHSA-9fqg-2836-72wm): no row of them goes with
  * its year, and the conflict would keep the hours and the note for good. With
- * a year go those of it and of the years before of which no working time stands
- * any more, and with the name every one of the account. As for a record the
- * server took, the latest of its beginning, its end and its coming counts. The
- * year ends in Germany, an hour before it does in UTC, and a moment travels as
- * text in UTC.
+ * a year go those of it and of the years before of which neither working time
+ * nor time on call stands any more, and with the name every one of the account.
+ * As for a record the server took, the latest of its beginning, its end and its
+ * coming counts. The year ends in Germany, an hour before it does in UTC, and a
+ * moment travels as text in UTC.
  */
 async function emptyRefusedTimes(
   tx: TenantTransaction,
@@ -520,8 +520,15 @@ async function emptyRefusedTimes(
     year === null
       ? sql`true`
       : sql`${latest} < ${`${String(year)}-12-31T23`}
-            and not exists (select 1 from time_entries t
-                             where t.user_id = ${userId} and t.chain_year::text = left(${begins}, 4))`
+            and not exists (
+              select 1 from (
+                select t.chain_year as year from time_entries t where t.user_id = ${userId}
+                union
+                select extract(year from (s.starts_at at time zone 'Europe/Berlin'))::int
+                  from on_call_shifts s where s.user_id = ${userId}
+              ) as kept
+              where ${begins} >= (kept.year - 1)::text || '-12-31T23'
+                and ${begins} < kept.year::text || '-12-31T23')`
 
   await tx.execute(sql`
     update sync_conflicts c
@@ -863,7 +870,6 @@ export async function takeStaffYear(
       gone.push(...round.ids)
     }
 
-    await emptyRefusedTimes(tx, year.userId, year.year)
     touched.push({ table: 'time_entries', ids: gone })
     touched.push(
       await taken(
@@ -872,6 +878,8 @@ export async function takeStaffYear(
         sql`delete from on_call_shifts where id = any(${uuids(held.onCall)}) returning id`,
       ),
     )
+    // After both, as what still stands keeps its year.
+    await emptyRefusedTimes(tx, year.userId, year.year)
   }
 
   touched.push(
