@@ -743,6 +743,9 @@ const foundationReasonWords: Readonly<Record<string, string>> = {
   mail: 'Von selbst, E-Mail-Versand',
   notification: 'Von selbst, Benachrichtigungen',
   push: 'Von selbst, Push-Versand',
+  unfiled: 'Von selbst, nicht abgelegte Datei gelöscht',
+  // What somebody does about themselves, which asks for no right.
+  membership: 'In eigener Sache',
   // The sync reads and writes under two rights; either way it is the sync.
   'sync.read': 'Abgleich',
   'sync.write': 'Abgleich',

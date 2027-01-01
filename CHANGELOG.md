@@ -90,6 +90,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Konflikt zählte dabei nicht. Hatte sich am selben Gerät inzwischen jemand anderes angemeldet, wäre das Foto damit
   verloren gewesen. Für alles, was jemand vor dem Update auf 0.12.0 hochgeladen hat, laufen die 30 Tage noch. Beim
   Löschen auf Verlangen ändert sich nichts. Migration 0221.
+- Im Änderungsprotokoll steht bei jeder Änderung auf Deutsch, auf welchem Weg sie kam (#1519). Sechs Wege standen dort als
+  Schlüssel aus dem Code, etwa `dunning.automatic` oder `membership`: automatische Mahnungen, genehmigter Bildungsurlaub
+  nach Ablauf der Frist, Funde des Virenscanners, nachgebuchte Zahlungen, gelöschte nicht abgelegte Dateien und was
+  jemand in eigener Sache einträgt. Ältere Einträge zeigen das Wort ebenfalls. Warum: Das Protokoll liest, wer den
+  Betrieb leitet.
 - Für Anwendungen auf dem Fundament: Der tägliche Lauf über nicht abgelegte Dateien kann vor der Suche alle Zeilen öffnen,
   die eigene Regeln verdecken, etwa Bereiche (#1521). Warum: Ohne Person sah er dort kein Dokument, hielt jede ältere
   Datei für nicht abgelegt und prüfte sie einzeln. Gelöscht wurde dabei nichts Falsches.
