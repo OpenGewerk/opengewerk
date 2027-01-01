@@ -166,8 +166,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Konflikt, der erst nach dem Löschen ankommt, bekommt keine Werte, und das Update leert die aus früheren Löschungen.
   Warum: Was jemand zu einem gelöschten Kunden geschrieben hatte, stand dort weiter und war auf dem Gerät noch zu lesen.
   Abgewiesene Arbeitszeiten, Bargeldnotizen und Lagerbuchungen bleiben dabei stehen, ein Mangel oder Protokoll an einer
-  Anlage oder einem Gerät bis zum Löschen des Objekts, so wie die angenommenen auch. Die abgewiesenen Arbeitszeiten und Bereitschaften gehen jetzt mit
-  ihrem Jahr. Migration 0222.
+  Anlage oder einem Gerät bis zum Löschen des Objekts, so wie die angenommenen auch. Die abgewiesenen Arbeitszeiten und
+  Bereitschaften gehen jetzt mit ihrem Jahr. Migration 0222.
 - Eine präparierte E-Rechnung hält die Instanz nicht mehr an (#339). Jede E-Rechnung, ob PDF oder XML, wird jetzt in
   einem eigenen Prozess gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher; aus einer XML-Datei liest
   OpenGewerk höchstens 40 Millionen Zeichen aus. Warum: Eine eigens dafür gebaute Datei von wenigen Kilobyte

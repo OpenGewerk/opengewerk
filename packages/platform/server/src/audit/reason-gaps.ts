@@ -10,7 +10,8 @@ const acting = /\{[^{}]*\breason\b[^{}]*\}/g
 const given = /\breason:([^,}]*)/
 /** A text written out, in whichever quotes; one a value is set into says nothing. */
 const constant = /\bconst (\w+)(?:: \w+)? = (['"`])([^'"`$]+)\2/g
-const quoted = /([[(]?)(['"`])([^'"`$]+)\2/g
+/** With what makes it no reason: the name of a field that is read, or of a column, or a value compared with. */
+const quoted = /([[(]|[=!]==?\s*)?(['"`])([^'"`$]+)\2(\s*[=!]==?)?/g
 
 /**
  * The reasons the code under some folders hands to a transaction as text of
@@ -62,8 +63,7 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
 
       const value = given.exec(actor)?.[1]?.trim() ?? 'reason'
       const written = [...value.matchAll(quoted)]
-        // Not the name of a field that is read, or of a column.
-        .filter((match) => match[1] === '')
+        .filter((match) => match[1] === undefined && match[4] === undefined)
         .map((match) => match[3] ?? '')
 
       return written.length > 0 || !/^\w+$/.test(value) ? written : named(file, value)

@@ -37,11 +37,14 @@ describe('the reasons the code hands to a transaction', () => {
     ])
   })
 
-  it('are both of two, and not the name of a field that is read', () => {
-    expect(
-      found({ 'a.ts': "run({ tenantId, reason: row['kind'] === last ? 'first' : 'second' })" }),
-    ).toEqual(['first', 'second'])
-  })
+  it.each(["row['kind'] === last", "mode === 'manual'", "'manual' !== mode"])(
+    'are both of two, and nothing of what %s asks',
+    (asked) => {
+      expect(found({ 'a.ts': `run({ tenantId, reason: ${asked} ? 'first' : 'second' })` })).toEqual(
+        ['first', 'second'],
+      )
+    },
+  )
 
   it('leave out a text a value is set into', () => {
     expect(found({ 'a.ts': 'run({ tenantId, reason: `of ${name}` })' })).toEqual([])
