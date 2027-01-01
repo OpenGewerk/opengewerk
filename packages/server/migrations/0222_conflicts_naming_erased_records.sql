@@ -18,11 +18,12 @@
 -- And only a record the deletion would have taken counts. The working time of
 -- the staff, the cash somebody noted, the movements of a store and who was on
 -- a job stay after the customer and the site, whether the server took them or
--- not. A defect or a protocol stays with its site: it goes once that is
--- deleted, which the job it names tells as well. For that the owner of the
--- tables, as whom the question runs, reads the jobs. One that never came to be
--- itself and names no installation and no appliance there is, only a record
--- that never came to be, has no site that could go, and goes with that record.
+-- not; a job goes with its customer alone, and never with a site. A defect or a
+-- protocol stays with its site: it goes once that is deleted, which the job it
+-- names tells as well. For that the owner of the tables, as whom the question
+-- runs, reads the jobs. One that never came to be itself and names no
+-- installation and no appliance there is, only a record that never came to be,
+-- has no site that could go, and goes with that record.
 --
 -- The index finds the conflicts about one record: every deletion and every
 -- new conflict asks for them, and the update below asks once for each.

@@ -8,6 +8,9 @@ import { code, codeFiles } from '../source-code.js'
 /** `{ tenantId, ..., reason: ... }` or `{ ...identity, reason }`: who a transaction acts for, and why. */
 const acting = /\{[^{}]*\breason\b[^{}]*\}/g
 const given = /\breason:([^,}]*)/
+/** A text written out, in whichever quotes; one a value is set into says nothing. */
+const constant = /\b(export )?const (\w+)(?:: \w+)? = (['"`])([^'"`$]+)\3/g
+const quoted = /([[(]?)(['"`])([^'"`$]+)\2/g
 
 /**
  * The reasons the code under some folders hands to a transaction as text of
@@ -21,27 +24,33 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     .flatMap(codeFiles)
     .filter((path) => !/^(?:probe|test)-/.test(basename(path)))
     // A value set into a text has braces of its own.
-    .map((path) => code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, ''))
-  const constants = new Map<string, string[]>()
+    .map((path) => code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$'))
+    .map((text) => ({ text, constants: [...text.matchAll(constant)] }))
+  const named = (constants: readonly RegExpMatchArray[], name: string) =>
+    constants.filter((match) => match[2] === name).map((match) => match[4] ?? '')
+  const exported = texts.flatMap(({ constants }) => constants.filter((match) => match[1]))
 
-  for (const text of texts) {
-    for (const [, name = '', value = ''] of text.matchAll(/\bconst (\w+)(?:: \w+)? = '([^']+)'/g)) {
-      constants.set(name, [...(constants.get(name) ?? []), value])
-    }
-  }
-
-  const reasons = texts.flatMap((text) =>
+  const reasons = texts.flatMap(({ text, constants }) =>
     [...text.matchAll(acting)].flatMap(([actor]) => {
       // A conflict of the sync has a reason too, and acts for nobody.
       if (!/\btenantId\b|\.\.\./.test(actor) || /\b(?:kind|fields):/.test(actor)) {
         return []
       }
 
-      const value = given.exec(actor)?.[1] ?? 'reason'
-      // Not the name of a field that is read, or of a column.
-      const quoted = [...value.matchAll(/(?<![[(])'([^']+)'/g)].map((match) => match[1] ?? '')
+      const value = given.exec(actor)?.[1]?.trim() ?? 'reason'
+      const written = [...value.matchAll(quoted)]
+        // Not the name of a field that is read, or of a column.
+        .filter((match) => match[1] === '')
+        .map((match) => match[3] ?? '')
 
-      return quoted.length > 0 ? quoted : (constants.get(value.trim()) ?? [])
+      if (written.length > 0 || !/^\w+$/.test(value)) {
+        return written
+      }
+
+      // Of its own file, or of the one it is imported from.
+      return new RegExp(`\\bimport\\s*\\{[^}]*\\b${value}\\b[^}]*\\}`).test(text)
+        ? named(exported, value)
+        : named(constants, value)
     }),
   )
 

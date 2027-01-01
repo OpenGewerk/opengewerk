@@ -25,7 +25,7 @@ const literal = [
   String.raw`'(?:\\.|[^'\\\n])*'`,
   String.raw`"(?:\\.|[^"\\\n])*"`,
   '`(?:\\\\[\\s\\S]|[^`\\\\])*`',
-  String.raw`(?<=(?:^|[=(,:;!&|?{}[\]>]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/`,
+  String.raw`(?<=(?:^|[=(,:;!&|?{}[>]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/`,
 ].join('|')
 const comment = String.raw`\/\*[\s\S]*?\*\/|\/\/.*`
 const literalOrComment = new RegExp(`(${literal})|${comment}`, 'g')

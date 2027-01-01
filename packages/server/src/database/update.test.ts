@@ -4971,7 +4971,7 @@ describe('the conflicts about records that never came to be, from before 0222', 
     )
 
     // The version first, as its key may come before that of its photo.
-    for (const [entity, record, wanted] of [
+    const conflicts = [
       ['attachment_versions', version, { attachmentId: photo, fileName: 'vossberg.jpg' }],
       ['attachments', photo, { jobId: job, title: 'Vossberg' }],
       ['job_notes', note, { jobId: job, text: 'Vossberg' }],
@@ -4981,7 +4981,9 @@ describe('the conflicts about records that never came to be, from before 0222', 
       ['time_entries', time, { jobId: job, note: 'Keller' }],
       ['form_records', protocol, { jobId: job }],
       ['form_records', protocolOfGone, { jobId: jobOfGone }],
-    ] as const) {
+    ] as const
+
+    for (const [entity, record, wanted] of conflicts) {
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                      wanted, seen, found, device_id, recorded_at)
@@ -4992,24 +4994,23 @@ describe('the conflicts about records that never came to be, from before 0222', 
 
     await runMigrations(ownerDatabaseUrl())
 
-    const { rows } = await admin.query<{ record_id: string; fields: string[]; empty: boolean }>(
-      `select record_id, fields, wanted = '{}' and seen = '{}' and found = '{}' as empty
-         from sync_conflicts`,
+    const { rows } = await admin.query<{ record_id: string }>(
+      'select record_id, fields, wanted, seen, found from sync_conflicts',
     )
+    const inOrder = <Row extends { readonly record_id: string }>(list: readonly Row[]) =>
+      list.toSorted((one, two) => one.record_id.localeCompare(two.record_id))
+    const stay: readonly string[] = [atSite, other, time, protocol]
 
-    expect(rows.toSorted((one, two) => one.record_id.localeCompare(two.record_id))).toEqual(
-      [
-        ...[atSite, other, time, protocol].map((record) => ({
+    expect(inOrder(rows)).toEqual(
+      inOrder(
+        conflicts.map(([, record, wanted]) => ({
           record_id: record,
-          fields: ['name'],
-          empty: false,
+          fields: stay.includes(record) ? ['name'] : [],
+          wanted: stay.includes(record) ? wanted : {},
+          seen: {},
+          found: {},
         })),
-        ...[version, photo, note, protocolOfGone].map((record) => ({
-          record_id: record,
-          fields: [],
-          empty: true,
-        })),
-      ].toSorted((one, two) => one.record_id.localeCompare(two.record_id)),
+      ),
     )
   })
 })

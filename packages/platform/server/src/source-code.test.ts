@@ -24,6 +24,7 @@ describe('the code of a source without its comments', () => {
     'const a = b.replace(/\\/\\*.*\\//g, c)',
     "const a = b.split(/[/'*]/)",
     'const a = b / c / d',
+    'const a = b[0] / c',
   ])('leaves the text, the template and the expression: %s', (text) => {
     expect(code(`${text} // gone`)).toBe(`${text} `)
   })
