@@ -21,7 +21,7 @@ import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { date, moment, today } from '../format.js'
 import { useRight } from '../session/queries.js'
-import { RequestRefused } from '../sync/transport.js'
+import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import {
   changeDeadline,
   type DeadlineFilter,
@@ -782,19 +782,29 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   // What changed and nothing else (opengewerk-haustechnik#31). Sent whole, a
   // new lead put back the person somebody else had chosen while the card was
   // open, and a new person hands the task of the day on.
+  //
+  // And what a save without an answer asked for (opengewerk#1522): it may have
+  // come through, and set back it would look as if nothing had changed.
+  const [unsure, setUnsure] = useState<readonly string[]>([])
   const change = {
-    ...(leadDays !== deadline.ownLeadDays ? { leadDays } : {}),
-    ...(responsibleUserId !== deadline.ownResponsibleUserId ? { responsibleUserId } : {}),
+    ...(leadDays !== deadline.ownLeadDays || unsure.includes('leadDays') ? { leadDays } : {}),
+    ...(responsibleUserId !== deadline.ownResponsibleUserId || unsure.includes('responsibleUserId')
+      ? { responsibleUserId }
+      : {}),
   }
   const changed = Object.keys(change).length > 0
 
   const save = useMutation({
-    mutationFn: () => changeDeadline(deadline.id, change),
+    mutationFn: (sent: typeof change) => changeDeadline(deadline.id, sent),
     onSuccess: () => {
       refresh()
       onClose()
     },
-    onError: (error) => {
+    onError: (error, sent) => {
+      if (!isRefusedForGood(error)) {
+        setUnsure((before) => [...new Set([...before, ...Object.keys(sent)])])
+      }
+
       setTrouble(saidWhy(error, 'Die Frist ließ sich nicht speichern.'))
     },
   })
@@ -893,7 +903,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
           icon={Check}
           disabled={!changed || problem !== null || save.isPending}
           onClick={() => {
-            save.mutate()
+            save.mutate(change)
           }}
         >
           Speichern

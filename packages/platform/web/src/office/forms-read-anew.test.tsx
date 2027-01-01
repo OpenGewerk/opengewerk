@@ -365,6 +365,63 @@ describe('what somebody else saved meanwhile', () => {
     expect(box('Vorlauf').value).toBe('1')
   })
 
+  it.each([
+    [
+      'the settings of a deadline',
+      '/settings/deadlines/parcel.pickup',
+      [withSetting({ leadDays: 3 })],
+      '1',
+    ],
+    [
+      'the legal texts of the instance',
+      '/instance/legal-texts',
+      {
+        imprint: { text: 'Am Probehang 4', changedAt: null, changedBy: null },
+        privacy: { text: null, changedAt: null, changedBy: null },
+      },
+      '',
+    ],
+  ])(
+    'lets %s be set back where a save came through without its answer (opengewerk#1522)',
+    async (name, path, stands, before) => {
+      const form = formOf(name)
+
+      says('PUT', path, { message: 'Gerade nicht.' }, 503)
+
+      const person = await opened(form)
+
+      says('GET', form.path, stands)
+      await person.click(button())
+      expect(await screen.findByRole('alert')).toBeTruthy()
+      await waitFor(() => {
+        // What stands is what is typed, as it came through.
+        expect(held(field(form))).toBe(false)
+        expect(held(button())).toBe(true)
+      })
+      await person.clear(field(form))
+
+      if (before !== '') {
+        await person.type(field(form), before)
+      }
+
+      expect(held(button())).toBe(false)
+    },
+  )
+
+  it('reads nothing anew where the save was refused', async () => {
+    const form = formOf('the settings of a deadline')
+
+    says('PUT', '/settings/deadlines/parcel.pickup', { message: 'So nicht.' }, 422)
+
+    const person = await opened(form)
+    const reads = () => calls.filter(({ method, path }) => method === 'GET' && path === form.path)
+    const before = reads().length
+
+    await person.click(button())
+    expect(await screen.findByText('So nicht.')).toBeTruthy()
+    expect(reads()).toHaveLength(before)
+  })
+
   it('goes into the settings of a deadline, and is not taken back by saving another of them', async () => {
     const form = formOf('the settings of a deadline')
     const person = await opened(form)

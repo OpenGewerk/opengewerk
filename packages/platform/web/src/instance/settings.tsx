@@ -18,7 +18,7 @@ import { NoteBox } from '../office/kit.js'
 import { Saved, SettingsText } from '../office/settings.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceBackup, instanceSettings, saveInstanceSettings } from '../session/instance.js'
-import { readAnew } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
 import { InstanceMailServer } from './mail-server.js'
@@ -107,6 +107,9 @@ function useSave() {
       await new Promise<void>((resolve) => {
         notifyManager.schedule(resolve)
       })
+    },
+    onError: (error) => {
+      void readWhereLost(queries, error, ['instance-settings'])
     },
   })
 }

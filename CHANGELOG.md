@@ -129,6 +129,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Für Anwendungen auf dem Fundament: Der tägliche Lauf über nicht abgelegte Dateien kann vor der Suche alle Zeilen öffnen,
   die eigene Regeln verdecken, etwa Bereiche (#1521). Warum: Ohne Person sah er dort kein Dokument, hielt jede ältere
   Datei für nicht abgelegt und prüfte sie einzeln. Gelöscht wurde dabei nichts Falsches.
+- Bricht beim Speichern die Verbindung ab, lässt sich ein Wert jetzt auch wieder zurückstellen (#1522). Warum: Die
+  Änderung kann trotzdem angekommen sein. Wer danach den alten Wert eintrug und noch einmal speicherte, hatte für
+  OpenGewerk nichts geändert. Das Formular ging zu, und auf dem Server blieb der Wert, den niemand mehr wollte. Das
+  betraf Kunden, Objekte, Lieferanten, Ansprechpartner und einzelne Fristen. In einigen Einstellungen blieb in dem Fall
+  „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen und in den Einstellungen der Instanz.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

@@ -731,6 +731,35 @@ describe('the list of deadlines', () => {
     })
   })
 
+  it.each([
+    ['sends a lead set back again where the answer to it got lost', 503, [7, 2]],
+    ['has nothing to send for a lead set back after a refusal', 422, [7]],
+  ])('%s (opengewerk#1522)', async (_, status, leads) => {
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, status)
+    list()
+
+    const user = userEvent.setup()
+    const lead = () => screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen')
+    const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.clear(lead())
+    await user.type(lead(), '7')
+    await user.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    server.answer('PATCH', '/deadlines/d-1', aDeadline({ ownLeadDays: 2 }))
+    await user.clear(lead())
+    await user.type(lead(), '2')
+    expect(save().disabled).toBe(leads.length === 1)
+    await user.click(save())
+    await waitFor(() => {
+      expect(
+        server.heard.filter((call) => call.method === 'PATCH').map((call) => call.body),
+      ).toEqual(leads.map((leadDays) => ({ leadDays })))
+    })
+  })
+
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
     server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 4 })]))

@@ -340,6 +340,45 @@ describe('a supplier', () => {
     })
   })
 
+  it('sends a markup set back again where the answer to it got lost (#1522)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+      basisPoints: 2200,
+      business: 2500,
+      pending: false,
+    })
+    await mount('/lieferanten/s-1')
+
+    const through = globalThis.fetch
+    const markup = () => screen.getByLabelText('Eigener Aufschlag')
+    const puts = () => calls.filter((call) => call.method === 'PUT').map((call) => call.body)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(markup())
+    await userEvent.type(markup(), '30')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Der Aufschlag ließ sich nicht speichern.')).toBeTruthy()
+
+    vi.stubGlobal('fetch', through)
+    serverSays('PUT', /^\/suppliers\/s-1\/markup$/, { basisPoints: 2200, pending: true })
+    await userEvent.clear(markup())
+    await userEvent.type(markup(), '22')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(puts()).toEqual([{ basisPoints: 2200, markupOnMetal: null }])
+    })
+
+    // Answered, it is known again, and a word on the metal goes alone.
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), 'off')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(puts().at(-1)).toEqual({ markupOnMetal: false })
+    })
+  })
+
   it('sends a word on the metal alone, without the markup, so that nothing is worked out anew (#462)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

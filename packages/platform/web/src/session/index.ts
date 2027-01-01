@@ -134,7 +134,7 @@ export {
 } from './queries.js'
 export { useAskedAbout } from './asked-about.js'
 export { useFollowingDraft } from './following-draft.js'
-export { readAnew } from './read-anew.js'
+export { readAnew, readWhereLost } from './read-anew.js'
 export { type SaidOf, useSaidOf, useStill } from './said-of.js'
 export { initialsOf, rolesInWords, useWho } from './who.js'
 export type { Who } from './who.js'

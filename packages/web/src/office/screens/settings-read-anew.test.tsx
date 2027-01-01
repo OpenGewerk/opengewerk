@@ -1520,6 +1520,43 @@ describe('the holidays', () => {
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
   })
 
+  it('can go back to the state from before where a save came through without its answer (#1522)', async () => {
+    says('GET', path, holidays('DE-HE', []))
+    says('GET', `${path}&state=DE-BY`, { ...holidays('DE-HE', []), shown: 'DE-BY' })
+    says('GET', `${path}&state=DE-HE`, holidays('DE-HE', []))
+    says('PUT', '/holidays', { message: 'Gerade nicht.' }, 503)
+    // What was read counts as new for a while, as it does in the application.
+    queries.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } })
+
+    const person = open(HolidaysScreen)
+    const save = () => screen.getByRole('button', { name: 'Speichern' })
+    const asked = (of: string) => calls.filter((call) => call.path === `${path}&state=${of}`)
+
+    await screen.findByRole('button', { name: 'Speichern' })
+
+    // Looked at before, both are read already.
+    for (const of of ['DE-BY', 'DE-HE']) {
+      await person.selectOptions(state(), of)
+      await waitFor(() => {
+        expect(asked(of)).toHaveLength(1)
+      })
+    }
+
+    await person.selectOptions(state(), 'DE-BY')
+    await waitFor(() => {
+      expect(held(save())).toBe(false)
+    })
+    says('GET', path, holidays('DE-BY', []))
+    says('GET', `${path}&state=DE-BY`, holidays('DE-BY', []))
+    says('GET', `${path}&state=DE-HE`, { ...holidays('DE-BY', []), shown: 'DE-HE' })
+    await person.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await person.selectOptions(state(), 'DE-HE')
+    await waitFor(() => {
+      expect(held(save())).toBe(false)
+    })
+  })
+
   /** Whatever is read without a state looked at fails once something is saved. */
   const failsOnceSaved = () => {
     holding = (asked) => {

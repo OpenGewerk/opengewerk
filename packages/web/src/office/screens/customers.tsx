@@ -1427,34 +1427,26 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
         return
       }
 
-      const values: Record<string, unknown> = { ...written }
-
-      if (editing) {
-        for (const field of Object.keys(values)) {
-          if (field !== 'objectionNoticeAddress' && values[field] === opened[field]) {
-            delete values[field]
-          }
-        }
-      }
-
       // A confirmation nobody changed in the form stays out of the write, so
       // that it cannot take back or give again one another device changed
       // meanwhile (#1026, the review): sent only where somebody used the box,
       // and then only where it ends up other than the form opened with. A new
       // address needs nothing sent, as a confirmation for the old one
       // confirms nothing for it.
-      if (
-        editing &&
-        (!noticeTouched ||
-          objectionNoticeConfirmedFor(values['objectionNoticeAddress'], openedFor) ||
-          (values['objectionNoticeAddress'] === null && openedFor === null))
-      ) {
-        delete values['objectionNoticeAddress']
-      }
-
+      const noticeChanged =
+        noticeTouched &&
+        written.objectionNoticeAddress !== openedFor &&
+        !objectionNoticeConfirmedFor(written.objectionNoticeAddress, openedFor)
+      // The client leaves out what is as the form opened with it, but for what
+      // a save without an answer asked for (#1522).
       const result: EditResult = editing
-        ? await client.update('customers', customerId, values)
-        : await client.create('customers', values)
+        ? await client.update(
+            'customers',
+            customerId,
+            noticeChanged ? written : { ...written, objectionNoticeAddress: openedFor },
+            { ...opened, objectionNoticeAddress: openedFor },
+          )
+        : await client.create('customers', written)
 
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))

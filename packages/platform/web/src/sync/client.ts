@@ -82,6 +82,19 @@ function changedSince(opened: Draft, values: Draft): Draft {
 }
 
 /**
+ * What this device does not know of a field that went straight to a route
+ * (opengewerk#1522): whether the change came through, where its answer got
+ * lost, or, where it was answered, what stands there until a pull brings it.
+ */
+interface Unknown {
+  readonly answered: boolean
+  /** What the form handed for the field when it was opened, or what the device held. */
+  readonly opened: SyncValue
+  /** What the device held. As long as it still does, that says nothing of the server. */
+  readonly held: SyncValue
+}
+
+/**
  * A change as made over what somebody saw, where the device has come to hold
  * something else since. Without a version, for the one it holds is not the one
  * the change was made over, and with it the server would compare nothing.
@@ -1096,8 +1109,87 @@ export class SyncClient {
     const changed = opened === undefined ? values : changedSince(opened, values)
 
     return this.needsConnection(entity)
-      ? this.writeDirectly(entity, id, changed)
+      ? this.writeDirectly(
+          entity,
+          id,
+          { ...this.setBack(entity, id, values, opened), ...changed },
+          opened,
+        )
       : this.edit(entity, id, 'update', changed, seen)
+  }
+
+  /** What went straight to a route and is not known to stand there, by record and field. */
+  private readonly unknown = new Map<string, Map<string, Unknown>>()
+
+  /**
+   * The values of a form for the fields an earlier save asked for without an
+   * answer (opengewerk#1522). That save may have come through all the same: a
+   * field set back to what the form opened with looks unchanged, and left out,
+   * the server would keep what nobody wants any more. Not for a form that
+   * opened with something else since: that one shows what was read after it.
+   */
+  private setBack(entity: string, id: string, values: Draft, opened: Draft = {}): Draft {
+    const unknown = this.unknown.get(recordKey(entity, id))
+
+    return Object.fromEntries(
+      Object.entries(values).filter(([field]) => {
+        const asked = unknown?.get(field)
+
+        return (
+          asked !== undefined &&
+          !asked.answered &&
+          field in opened &&
+          Object.is(asked.opened, asHeld(opened[field]))
+        )
+      }),
+    )
+  }
+
+  /**
+   * Whether what the device holds of a field says what stands at the server.
+   * Not after a save without an answer, and not after one that was answered
+   * until a pull brings it. The second counts only for a form that says what it
+   * opened with: one that hands back every field would take its own save back.
+   */
+  private saysWhatStands(
+    entity: string,
+    id: string,
+    field: string,
+    held: RecordState,
+    opened: Draft | undefined,
+  ): boolean {
+    const asked = this.unknown.get(recordKey(entity, id))?.get(field)
+
+    return (
+      asked === undefined ||
+      !Object.is(asked.held, held[field] ?? null) ||
+      (asked.answered && opened === undefined)
+    )
+  }
+
+  /** Keeps what is not known of the fields of a save, once it was answered or its answer got lost. */
+  private sentDirectly(
+    entity: string,
+    id: string,
+    sent: Draft,
+    opened: Draft | undefined,
+    held: RecordState | null,
+    answered: boolean,
+  ): void {
+    const key = recordKey(entity, id)
+    const unknown = this.unknown.get(key) ?? new Map<string, Unknown>()
+
+    for (const field of Object.keys(sent)) {
+      const heldOf = held?.[field] ?? null
+
+      unknown.set(field, {
+        answered,
+        opened: opened !== undefined && field in opened ? asHeld(opened[field]) : heldOf,
+        held: heldOf,
+      })
+    }
+
+    this.unknown.set(key, unknown)
   }
 
   /**
@@ -1154,11 +1246,14 @@ export class SyncClient {
    * writes what it is sent without a version to compare: a phone number
    * somebody else changed while the form was open went back to the old one
    * when an address was saved. A change that changes nothing sends nothing.
+   * A field that differs from nothing known is sent all the same
+   * (`saysWhatStands`).
    */
   private async writeDirectly(
     entity: string,
     id: string,
     values: Draft | null,
+    opened?: Draft,
   ): Promise<EditResult> {
     try {
       // Asked of the store first: the route takes the cookie of whoever is
@@ -1177,7 +1272,9 @@ export class SyncClient {
           Object.entries(values).filter(
             ([field, value]) =>
               !this.rules.isSetByServer(entity, field) &&
-              (held === null || !sameAsHeld(held[field], value)),
+              (held === null ||
+                !sameAsHeld(held[field], value) ||
+                !this.saysWhatStands(entity, id, field, held, opened)),
           ),
         )
 
@@ -1185,7 +1282,18 @@ export class SyncClient {
           return { outcome: 'queued', id }
         }
 
-        await this.writer.patch(entity, id, sendable, this.store.owner)
+        try {
+          await this.writer.patch(entity, id, sendable, this.store.owner)
+        } catch (error) {
+          // A refusal leaves all as it was, also what an earlier save left open.
+          if (!isRefusedForGood(error)) {
+            this.sentDirectly(entity, id, sendable, opened, held, false)
+          }
+
+          throw error
+        }
+
+        this.sentDirectly(entity, id, sendable, opened, held, true)
       }
 
       await this.synchronise()

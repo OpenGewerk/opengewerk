@@ -9,7 +9,7 @@ import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { useRight } from '../session/queries.js'
-import { readAnew } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf } from '../session/said-of.js'
 import { request, RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
@@ -344,6 +344,7 @@ function NumberRangeForm<Key extends string>({
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })
+      void readWhereLost(queries, error, rangesKey)
     },
   })
 

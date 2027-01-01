@@ -286,6 +286,32 @@ describe('the measures of the instance', () => {
     expect([disks.checked, place.value]).toEqual([false, 'Deutschland'])
   })
 
+  it('can be set back where a save came through without its answer (opengewerk#1522)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    server.answer('PUT', '/instance/measures', { message: 'Gerade nicht.' }, 503)
+    await area()
+
+    const user = userEvent.setup()
+    const box = await screen.findByRole('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+
+    await user.click(box)
+    server.answer('GET', '/instance/measures', {
+      ...kept,
+      measures: { ...kept.measures, encryptionDisks: true },
+    })
+    await user.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    // What stands is what is typed, as it came through. The button has the focus, and keeps it.
+    await waitFor(() => {
+      expect(save().getAttribute('aria-disabled')).toBe('true')
+    })
+    await user.click(box)
+    expect(save().disabled).toBe(false)
+    expect(save().getAttribute('aria-disabled')).not.toBe('true')
+  })
+
   it('take a tick back without a change, and send a box left empty as nothing', async () => {
     server.answer('GET', '/instance/measures', kept)
     server.answer('PUT', '/instance/measures', {

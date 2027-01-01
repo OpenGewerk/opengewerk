@@ -721,6 +721,43 @@ describe('the reminders of a customer (#316)', () => {
     })
   })
 
+  /**
+   * The answer to a save got lost, and it may have come through (#1522): what
+   * is set back goes out again, the confirmation as well as a field.
+   */
+  it('send a phone number and a confirmation set back after a lost answer', async () => {
+    server.put('customers', {
+      ...customer('c-6', 'Familie Lorenz', 'private', 'Hamburg'),
+      email: 'lorenz@example.com',
+      phone: '040 1',
+      reminderGround: 'existing_customer',
+      reminderGroundOn: '2024-03-12',
+      objectionNoticeAddress: 'lorenz@example.com',
+    })
+    const sent = recording()
+    const through = server.patch
+
+    await mount('/kunden/c-6/bearbeiten')
+    const user = userEvent.setup()
+    const phone = await screen.findByLabelText('Telefon')
+    const box = () => screen.getByLabelText(/Widerspruchsrecht hingewiesen/)
+    const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await user.type(phone, '2')
+    await user.click(box())
+    server.patch = () => Promise.reject(new TypeError('Failed to fetch'))
+    await save()
+    expect(await screen.findByRole('alert')).toBeTruthy()
+
+    server.patch = through
+    await user.type(phone, '{Backspace}')
+    await user.click(box())
+    await save()
+    await waitFor(() => {
+      expect(sent).toEqual([{ phone: '040 1', objectionNoticeAddress: 'lorenz@example.com' }])
+    })
+  })
+
   it('send a ground with its day, today until somebody says otherwise', async () => {
     await mount('/kunden/neu')
     const user = userEvent.setup()

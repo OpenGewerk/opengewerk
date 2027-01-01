@@ -46,6 +46,7 @@ import {
   useRecords,
   useSync,
   useSyncStatus,
+  isRefusedForGood,
 } from '@opengewerk/platform-web/sync'
 import type { EditResult } from '@opengewerk/platform-web/sync'
 import {
@@ -310,6 +311,8 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   // The word on the markup on the metal surcharge (#462): '' for the business's.
   const [metalWord, setMetalWord] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
+  // Whether a markup was sent and its answer got lost (#1522): it may stand there by now.
+  const [unsure, setUnsure] = useState(false)
 
   const save = useMutation({
     mutationFn: (said: {
@@ -319,10 +322,12 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
     onSuccess: () => {
       setTyped(null)
       setTrouble(null)
+      setUnsure(false)
       void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
       void queries.invalidateQueries({ queryKey: ['articles'] })
     },
-    onError: (error) => {
+    onError: (error, said) => {
+      setUnsure((before) => before || ('basisPoints' in said && !isRefusedForGood(error)))
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
     },
   })
@@ -401,7 +406,7 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
             // An unchanged markup is not sent, so that no selling price is
             // worked out anew for a word on the metal alone.
             save.mutate(
-              read.basisPoints === basisPoints
+              read.basisPoints === basisPoints && !unsure
                 ? { markupOnMetal }
                 : { basisPoints: read.basisPoints, markupOnMetal },
             )

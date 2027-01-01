@@ -215,6 +215,34 @@ describe('a sequence around the reading after a save (#1365)', () => {
     ] as const
   }
 
+  it('can go back to the pattern from before where a save came through without its answer (#1522)', async () => {
+    signedInAs('owner')
+    serverSays('PUT', '/settings/number-ranges/invoice', { message: 'Gerade nicht.' }, 503)
+    serverSays('PATCH', '/settings/number-ranges/invoice', { message: 'Gerade nicht.' }, 503)
+    render(inQueries(<NumberRangesScreen />))
+
+    const user = userEvent.setup()
+    const pattern = () =>
+      within(row('Rechnungen')).getByRole<HTMLInputElement>('textbox', { name: /Muster/ })
+    const save = () =>
+      within(row('Rechnungen')).getByRole<HTMLButtonElement>('button', { name: /speichern/ })
+
+    await screen.findByRole('row', { name: 'Rechnungen' })
+    await user.type(pattern(), 'x')
+    serverSays('GET', '/settings/number-ranges', [
+      jobs,
+      quotes,
+      { ...invoices, pattern: `${invoices.pattern}x` },
+    ])
+    await user.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await user.type(pattern(), '{Backspace}')
+    await waitFor(() => {
+      expect(pattern().value).toBe(invoices.pattern)
+      expect(save().disabled).toBe(false)
+    })
+  })
+
   it('keeps the pattern typed where the new state could not be read, held until it is', async () => {
     signedInAs('owner')
     render(inQueries(<NumberRangesScreen />))
