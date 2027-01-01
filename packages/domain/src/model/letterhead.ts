@@ -299,6 +299,11 @@ const ibanLengths: Readonly<Record<string, number>> = {
   VA: 22,
 }
 
+/** Whether an account is in a country that pays by SEPA, by what its IBAN begins with. */
+export function isSepaAccount(iban: string): boolean {
+  return Object.hasOwn(ibanLengths, iban.slice(0, 2).toUpperCase())
+}
+
 /**
  * Whether an IBAN adds up, by the length of its country and the check digits
  * every IBAN carries (ISO 13616, modulo 97). It does not say the account exists, only that nothing was

@@ -1,4 +1,5 @@
 import type { DocumentKind } from './document.js'
+import { ibanIsValid, isSepaAccount } from './letterhead.js'
 import { carriesDueDate } from './payment-term.js'
 
 /**
@@ -51,19 +52,14 @@ export interface TransferPayee {
 /** The limits of the guideline of the European Payments Council (EPC069-12). */
 const codeLimits = { nameLength: 70, referenceLength: 140, cents: 99_999_999_999, bytes: 331 }
 
-/** What the IBANs of the European Economic Area begin with. They need no BIC. */
+/**
+ * What the IBANs of the European Economic Area begin with. They need no BIC;
+ * one of another country that takes part in SEPA, as Switzerland does, does.
+ */
 const economicArea =
   'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(
     ' ',
   )
-
-/**
- * What the IBANs of the others begin with that take part in SEPA (EPC409-09),
- * as Switzerland does: good only with the BIC. Guernsey, Jersey and the Isle of
- * Man have the ones of the United Kingdom. To any other country no such
- * transfer goes, and a code for one would be refused by the app of the bank.
- */
-const restOfSepa = 'AD AL CH GB GI MC MD ME MK RS SM VA'.split(' ')
 
 /** A value on one line and without what a bank would not take around it. */
 const onOneLine = (value: string) => value.replaceAll(/\s+/g, ' ').trim()
@@ -97,15 +93,16 @@ export function transferCodeOf(transfer: TransferContent, payee: TransferPayee):
   // One that is none would spoil the code, which most accounts need none for.
   const stated = withoutSpaces(payee.bic ?? '')
   const bic = isBic(stated) ? stated : ''
-  const country = iban.slice(0, 2)
   // By characters, not by the halves of one that needs two.
   const name = [...onOneLine(payee.name)].slice(0, codeLimits.nameLength).join('').trim()
 
   if (
     !transfer.code ||
-    iban === '' ||
     name === '' ||
-    !(economicArea.includes(country) || (bic !== '' && restOfSepa.includes(country))) ||
+    !ibanIsValid(iban) ||
+    // To another country no such transfer goes, and the app of a bank would refuse the code.
+    !isSepaAccount(iban) ||
+    (bic === '' && !economicArea.includes(iban.slice(0, 2))) ||
     transfer.amountCents > codeLimits.cents ||
     transfer.reference.length > codeLimits.referenceLength
   ) {

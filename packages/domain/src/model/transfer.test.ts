@@ -107,6 +107,9 @@ describe('the QR code for the transfer', () => {
     expect(transferCodeOf({ ...transfer, code: false }, payee)).toBeNull()
     expect(transferCodeOf(transfer, { ...payee, iban: null })).toBeNull()
     expect(transferCodeOf(transfer, { ...payee, iban: '  ' })).toBeNull()
+    // One that is none, from a letterhead kept before it was checked.
+    expect(transferCodeOf(transfer, { ...payee, iban: 'DE' })).toBeNull()
+    expect(transferCodeOf(transfer, { ...payee, iban: 'DE00 3704 0044 0532 0130 00' })).toBeNull()
     expect(transferCodeOf(transfer, { ...payee, name: ' ' })).toBeNull()
   })
 
