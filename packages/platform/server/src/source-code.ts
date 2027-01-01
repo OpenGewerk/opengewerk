@@ -22,8 +22,8 @@ export function codeFiles(directory: string): string[] {
  * where a value can begin.
  */
 const literal = [
-  String.raw`'(?:\\.|[^'\\\n])*'`,
-  String.raw`"(?:\\.|[^"\\\n])*"`,
+  String.raw`'(?:\\[\s\S]|[^'\\\n])*'`,
+  String.raw`"(?:\\[\s\S]|[^"\\\n])*"`,
   '`(?:\\\\[\\s\\S]|[^`\\\\])*`',
   String.raw`(?<=(?:^|[=(,:;!&|?{}[>]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/`,
 ].join('|')

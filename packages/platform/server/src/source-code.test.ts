@@ -20,6 +20,9 @@ describe('the code of a source without its comments', () => {
     "const a = 'https://example.org'",
     'const a = "src/**/*.ts"',
     "const a = 'it\\'s // one'",
+    // Over the end of a line.
+    "const a = 'one\\\n// two'",
+    'const a = "one\\\n// two"',
     'const a = `one /* ${b}\n// two */`',
     'const a = b.replace(/\\/\\*.*\\//g, c)',
     "const a = b.split(/[/'*]/)",
