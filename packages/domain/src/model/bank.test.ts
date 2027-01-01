@@ -529,6 +529,21 @@ describe('money that came in', () => {
       [['RE-2026-0101', 'RE-2026-0102'], false, 'der Betrag passt mehrfach'],
     ])
     expect(told(14_800, [10_000, 5_000], 0, 'MA-2026-0007', discount)[0]?.[1]).toBe(false)
+    expect(
+      told(
+        59_400,
+        Array.from({ length: 6 }, () => 10_000),
+        0,
+        'MA-2026-0007',
+        discount,
+      ),
+    ).toEqual([
+      [
+        [1, 2, 3, 4, 5, 6].map((at) => `RE-2026-010${String(at)}`),
+        false,
+        'der Betrag passt mehrfach',
+      ],
+    ])
     // All of so many less the discounts may be some of them as well.
     expect(
       bankProposals(came(11_100, 'MA-2026-0007'), {
@@ -839,6 +854,19 @@ describe('money that came in', () => {
         receivable('RE-2026-0043', 68_500, { remindedBy }),
         receivable('MA-2026-0008', 500, { reminder: true }),
       ),
+    ).toBe(true)
+    // But not both prices of one invoice together.
+    expect(
+      bankProposals(came(19_800, 'MA-2026-0007'), {
+        ...nothing,
+        recorded: [recorded('41', { ...booked[0], amountCents: 19_800 })],
+        receivables: [
+          receivable('RE-2026-0043', 10_000, {
+            remindedBy,
+            discount: { ...discount, amountCents: 200 },
+          }),
+        ],
+      })[0]?.exact,
     ).toBe(true)
     // Of more than are put together in every way nobody knows.
     expect(

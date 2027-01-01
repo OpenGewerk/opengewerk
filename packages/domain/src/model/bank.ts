@@ -724,8 +724,10 @@ function spreadOverNamed(
         ? [[]]
         : left < 0
           ? []
-          : waysTo(left, others.slice(0, mostPutTogether)).filter(
-              (way) => new Set(way.map(({ item }) => item)).size === way.length,
+          : waysTo(
+              left,
+              others.slice(0, mostPutTogether),
+              (taken, { item }) => !taken.some((each) => each.item === item),
             )
 
     return beside.map((some) => [...those, ...some])
@@ -946,13 +948,15 @@ const mostWays = 100
 /** And so many are shown. */
 const mostWaysShown = 5
 
-/** What some of the amounts are together, in every way there is. */
-function sumsOf(amounts: readonly number[]): ReadonlySet<number> {
+/** What some of them are together, in every way there is: each has one of its amounts, or is left out. */
+function sumsOf(those: readonly (readonly number[])[]): ReadonlySet<number> {
   const sums = new Set<number>()
 
-  for (const amount of amounts.slice(0, mostPutTogether)) {
+  for (const amounts of those.slice(0, mostPutTogether)) {
     for (const sum of [0, ...sums]) {
-      sums.add(sum + amount)
+      for (const amount of amounts) {
+        sums.add(sum + amount)
+      }
     }
   }
 
@@ -963,6 +967,8 @@ function sumsOf(amounts: readonly number[]): ReadonlySet<number> {
 function waysTo<Each extends { readonly amountCents: number }>(
   amountCents: number,
   bookings: readonly Each[],
+  /** Whether one may go with those that are taken. */
+  goesWith: (taken: readonly Each[], each: Each) => boolean = () => true,
 ): readonly (readonly Each[])[] {
   const ways: (readonly Each[])[] = []
   const take = (from: number, sum: number, taken: readonly Each[]) => {
@@ -973,7 +979,7 @@ function waysTo<Each extends { readonly amountCents: number }>(
     }
 
     for (const [index, each] of bookings.entries()) {
-      if (index >= from && ways.length < mostWays) {
+      if (index >= from && ways.length < mostWays && goesWith(taken, each)) {
         take(index + 1, sum + each.amountCents, [...taken, each])
       }
     }
@@ -1188,13 +1194,13 @@ function recordedFor(
     const left = open.filter((item) =>
       item.reminder ? its.includes(item.number) : item.remindedBy.some((one) => its.includes(one)),
     )
-    const prices = pricesOf(left).map(({ amountCents }) => amountCents)
+    const prices = left.map((item) => pricesOf([item]).map(({ amountCents }) => amountCents))
     const sums = sumsOf(prices)
 
     return (
       // Of more than are put together in every way nobody knows.
-      (prices.length > 0 && Math.max(prices.length, parts.length) > mostPutTogether) ||
-      [...sumsOf(parts.map((part) => part.amountCents))].some((sum) => sums.has(sum))
+      (left.length > 0 && Math.max(left.length, parts.length) > mostPutTogether) ||
+      [...sumsOf(parts.map((part) => [part.amountCents]))].some((sum) => sums.has(sum))
     )
   }
   /**
