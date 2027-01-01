@@ -839,6 +839,31 @@ describe('money that came in', () => {
     expect(
       told(10_550, 'MA-2026-0007', [invoice, paid('p-9', 550, ['RE-2026-0042']), ...many(11_000)]),
     ).toEqual([[['p-1', 'p-9'], true]])
+    // Two of them are as good, however many larger ones stand between them.
+    for (const purpose of ['MA-2026-0007', 'RE-2026-0041 MA-2026-0007']) {
+      expect(
+        told(10_550, purpose, [
+          invoice,
+          paid('p-9', 550, ['RE-2026-0042']),
+          ...many(20_000),
+          paid('p-10', 550, ['RE-2026-0043']),
+        ]).toSorted(),
+      ).toEqual([
+        [['p-1', 'p-10'], false],
+        [['p-1', 'p-9'], false],
+      ])
+    }
+    // Of more ways than are shown none is certain, also the only one of the day.
+    expect(
+      told(1_000, 'MA-2026-0007', [
+        { ...paid('p-40', 999, ['RE-2026-0140']), on: day('2026-11-20') },
+        { ...paid('p-41', 1, ['RE-2026-0141']), on: day('2026-11-20') },
+        ...Array.from({ length: 4 }, (_, at) => ({
+          ...paid(`p-${String(at + 50)}`, 500, [`RE-2026-01${String(at + 50)}`]),
+          on: day('2026-11-19'),
+        })),
+      ]).map(([, exact]) => exact),
+    ).toEqual([false, false, false, false, false])
     // Also where the invoice and the fee are one payment, and the other one is open.
     for (const openCents of [550, 560]) {
       expect(

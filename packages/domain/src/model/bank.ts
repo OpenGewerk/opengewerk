@@ -938,7 +938,7 @@ const onItsDay = (each: RecordedOnBank, bookedOn: IsoDate) => nearby(each.on, bo
 /** What may be a transaction that is booked already: one booking, or several together. */
 type Booked = RecordedOnBank & {
   readonly parts: readonly RecordedOnBank[]
-  /** Whether there were more than are put together in every way: nobody knows what else is as much. */
+  /** Whether there are more ways than are looked at, or than are shown: another one may be as good. */
   readonly isOneOfMore?: boolean
 }
 
@@ -1056,8 +1056,6 @@ function recordedTogether(
     const all = some.toSorted((left, right) => awayFrom(left) - awayFrom(right))
     const itself = all.filter(isNamedItself)
     const named = itself.length > 0 ? itself : all.filter(isNamed)
-    // With the ones the bank names first, before there are more ways than are looked at.
-    const tried = [...new Set([...named, ...all.filter(isNamed), ...all])].slice(0, mostPutTogether)
     // Beside an invoice the fee its reminder is named for, and only of a reminder whatever it asks for.
     const told = [...(itself.length > 0 ? [all.filter(isByNumber)] : []), named].find(isAll)
     // As much as its fee may be a payment of another invoice the reminder asks for.
@@ -1072,8 +1070,9 @@ function recordedTogether(
         !isNamedItself(each) &&
         Math.abs(each.amountCents) <= Math.abs(told ? left : amountCents),
     )
-    const isOneOfMore =
-      others.length > 0 && others.length + (told ? 0 : itself.length) > mostPutTogether
+    // With the ones the bank names first, before there are more ways than are looked at.
+    const tried = [...new Set([...itself, ...others, ...all])].slice(0, mostPutTogether)
+    const isCut = others.length > 0 && others.length + (told ? 0 : itself.length) > mostPutTogether
     const ways = told
       ? [
           told,
@@ -1096,6 +1095,8 @@ function recordedTogether(
         least.push(way)
       }
     }
+
+    const isOneOfMore = isCut || (others.length > 0 && least.length > mostWaysShown)
 
     return least
       .flatMap((way) => {

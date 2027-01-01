@@ -347,6 +347,8 @@ interface Box {
 interface State {
   readonly matrix: Matrix
   readonly dark: boolean
+  /** How wide a line is drawn. */
+  readonly line: number
   readonly seen: Box
 }
 
@@ -379,6 +381,7 @@ function pictureOf(document: PDFDocument, index: number): Picture {
   let state: State = {
     matrix: [1, 0, 0, 1, 0, 0],
     dark: true,
+    line: 1,
     seen: { left: 0, top: 0, right: Infinity, bottom: Infinity },
   }
   let isClip = false
@@ -425,10 +428,15 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       state = { ...state, dark: a + b + c < 1.5 }
     } else if (word === 'g') {
       state = { ...state, dark: a < 0.5 }
+    } else if (word === 'w') {
+      state = { ...state, line: a }
     } else if (word === 'm') {
       shapes.push([[a, b]])
     } else if (word === 'l') {
       shapes.at(-1)?.push([a, b])
+    } else if (['c', 'v', 'y'].includes(word)) {
+      // A curve stays between its points.
+      shapes.at(-1)?.push([a, b], [c, d], ...(word === 'c' ? [[e, f] as [number, number]] : []))
     } else if (word === 're') {
       shapes.push([
         [a, b],
@@ -445,11 +453,27 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       )
     } else if (word === 'W' || word === 'W*') {
       isClip = true
-    } else if ([...fills, 'n', 'S', 's'].includes(word)) {
+    } else if ([...fills, ...strokes, 'n'].includes(word)) {
       const boxes = shapes.map(boxOf)
 
       for (const box of fills.includes(word) ? boxes : []) {
         paint(box, state.dark)
+      }
+
+      // A line covers what is under it, and may be as wide as the page. All that it goes
+      // around counts as covered: rather a code too few is read than one that is not there.
+      for (const shape of strokes.includes(word) ? shapes : []) {
+        const wide = state.line / 2
+
+        paint(
+          boxOf(
+            shape.flatMap(([x, y]) => [
+              [x - wide, y - wide] as const,
+              [x + wide, y + wide] as const,
+            ]),
+          ),
+          false,
+        )
       }
 
       // Chromium clips to one rectangle. Between several this would see what is not there.
@@ -470,6 +494,8 @@ function pictureOf(document: PDFDocument, index: number): Picture {
       }
 
       shapes = []
+    } else if (unread.includes(word)) {
+      throw new Error(`paints with ${word}, which is not read here`)
     }
 
     operands = []
@@ -480,6 +506,12 @@ function pictureOf(document: PDFDocument, index: number): Picture {
 
 /** What fills a shape in a PDF, alone or with a line around it. */
 const fills = ['f', 'F', 'f*', 'B', 'B*', 'b', 'b*']
+
+/** What draws a line along a shape, alone or with the shape filled. */
+const strokes = ['S', 's', 'B', 'B*', 'b', 'b*']
+
+/** What paints or sets a color in a way that is not read here. */
+const unread = ['sh', 'k', 'sc', 'scn', 'BI']
 
 /** A picture of one point, white and with nothing to see through it. */
 const aWhitePicture =
@@ -571,6 +603,15 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
           borderColor: white,
           borderWidth: 1,
         })
+      },
+      (page: PDFPage) => {
+        // A line as wide as the page is high.
+        const [start, end] = [
+          { x: 0, y: 425 },
+          { x: 600, y: 425 },
+        ]
+
+        page.drawLine({ start, end, thickness: 850, color: rgb(1, 1, 1) })
       },
       async (page: PDFPage) => {
         page.drawImage(await page.doc.embedPng(aWhitePicture), { width: 600, height: 850 })
