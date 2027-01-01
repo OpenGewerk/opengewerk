@@ -520,6 +520,16 @@ describe('the staff screen', () => {
     expect(server.heard.filter((call) => call.path === '/staff')).toHaveLength(2)
     expect(screen.getByText('Max Mitglied')).toBeTruthy()
     expect(screen.queryByText('Auch das nicht.')).toBeNull()
+
+    // It says that the list is from before, once for the whole page, and reads all of it again.
+    expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+    server.answer('GET', '/staff', [])
+    server.answer('GET', '/staff/invitations', [])
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+    })
+    expect(screen.queryByText('Max Mitglied')).toBeNull()
   })
 
   describe.each([

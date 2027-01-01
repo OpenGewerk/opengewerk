@@ -36,7 +36,7 @@ import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
 import { readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
-import { missing } from './from-before.js'
+import { FromBefore, missing, together } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
 import {
@@ -434,11 +434,12 @@ export function StaffDialogsScreen<Value = undefined>({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
+      <FromBefore asked={together(people, known, invitations)} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : people.data === undefined || missing(people) ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
-      ) : known.isError ? (
+      ) : missing(known) ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
       ) : (
         <TablePanel
@@ -1250,6 +1251,7 @@ function AccessDevices({
     <div role="group" aria-label="Geräte" className="flex flex-col gap-2">
       {headed ? <FieldLabel>Geräte</FieldLabel> : null}
       <Trouble>{trouble}</Trouble>
+      <FromBefore asked={together(list)} />
       {list.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : list.data === undefined || missing(list) ? (

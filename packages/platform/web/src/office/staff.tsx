@@ -31,7 +31,7 @@ import {
 import type { StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
 import { isRefusedForGood } from '../sync/transport.js'
-import { missing } from './from-before.js'
+import { FromBefore, missing, together } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import {
   asksSecondFactor,
@@ -350,11 +350,12 @@ export function StaffScreen({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
+      <FromBefore asked={together(people, known, invitations)} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : people.data === undefined || missing(people) ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
-      ) : known.isError ? (
+      ) : missing(known) ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
       ) : (
         <TablePanel
@@ -836,6 +837,7 @@ function Devices({
 
   return (
     <>
+      <FromBefore asked={together(list)} />
       {list.isPending ? (
         <Panel title={`Geräte von ${name}`} action={close}>
           <SettingsText muted>Wird geladen.</SettingsText>

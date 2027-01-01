@@ -34,7 +34,7 @@ import {
   markDeadlineDone,
   reopenDeadline,
 } from './deadline-requests.js'
-import { missing } from './from-before.js'
+import { FromBefore, missing, together } from './from-before.js'
 import { Chip, Empty, FilterSelect, NoteBox, PageHead, Screen } from './kit.js'
 import { useTableExport } from './table-export.js'
 
@@ -382,6 +382,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 },
               })}
 
+          <FromBefore asked={together(pages)} />
           {pages.isPending ? (
             <p className="text-[13px] text-ink-muted">Wird geladen.</p>
           ) : missing(pages) ? (
@@ -797,18 +798,26 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
 
   const save = useMutation({
     mutationFn: (sent: typeof change) => changeDeadline(deadline.id, sent),
+    onMutate: () => {
+      onRefused(null)
+    },
     onSuccess: () => {
       refresh()
       onClose()
     },
     onError: (error, sent) => {
+      const said = saidWhy(error, 'Die Frist ließ sich nicht speichern.')
+
+      setTrouble(said)
+
       if (!isRefusedForGood(error)) {
         setUnsure((before) => [...new Set([...before, ...Object.keys(sent)])])
         // It may have come through, and the list behind the card then says so.
+        // With another person it can leave a list of the one from before, and
+        // the card with it: the list says then what went wrong.
+        onRefused({ deadline, said })
         reread()
       }
-
-      setTrouble(saidWhy(error, 'Die Frist ließ sich nicht speichern.'))
     },
   })
   const done = useMutation({
