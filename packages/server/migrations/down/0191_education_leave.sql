@@ -1,5 +1,5 @@
 -- Takes back 0191 (#1294). The value education_leave of absence_kind stays,
--- PostgreSQL cannot take one back; the version before neither writes nor
+-- where the next update finds it; the version before neither writes nor
 -- offers it, but it would read an absence of the kind it does not know, so
 -- the rollback stops while there is one, taken out or not. Which they are,
 -- this shows:

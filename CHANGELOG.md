@@ -94,7 +94,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   war nur, wer von Hand auf eine ältere Fassung zurückging; Daten gingen dabei nicht verloren. Nimmt
   eine Rücknahme einen Wert aus seinem Typ, löscht sie jetzt auch die Einstellungen, Nummernkreise und Nachrichten, die
   ihn tragen; bisher blieben einige davon liegen. Bei acht neueren Migrationen bleibt der Wert weiter stehen, bis eine
-  ältere Rücknahme den Typ neu anlegt. Ein Test spielt jede Migration ein, nimmt sie zurück und spielt sie wieder ein.
+  ältere Rücknahme den Typ neu anlegt oder ganz entfernt. Ein Test spielt jede Migration ein, nimmt sie zurück und spielt
+  sie wieder ein.
 - Ein hochgeladenes Foto, über das beim Abgleich noch ein Konflikt offen ist, bleibt auf dem Server, bis ihn jemand
   entschieden hat (#1520). Warum: Seit 0.12.0 geht eine Datei, die niemand abgelegt hat, nach 30 Tagen, und ein offener
   Konflikt zählte dabei nicht. Hatte sich am selben Gerät inzwischen jemand anderes angemeldet, wäre das Foto damit

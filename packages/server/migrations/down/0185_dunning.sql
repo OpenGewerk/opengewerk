@@ -10,7 +10,7 @@
 --   select document_id from document_snapshots where (content ->> 'version')::int >= 19;
 --
 -- The values `dunning_notice` of document_kind and `dunning` of
--- number_range_key stay, PostgreSQL cannot take one back; no row uses them.
+-- number_range_key stay, where the next update finds them; no row uses them.
 DO $$
 BEGIN
 	ALTER TABLE "documents" NO FORCE ROW LEVEL SECURITY;

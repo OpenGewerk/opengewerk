@@ -10,9 +10,9 @@
 -- policy, in one statement with the change. The trigger of 0146 writes the
 -- facts of a signed test without the two again; a protocol signed with them
 -- keeps them, and the version before reads a protocol by the facts it knows.
--- The unit stays in `rule_unit`, since a value cannot be taken out of an enum
--- and an unused one does no harm (as in the rollback of 0114). Run as the
--- superuser, like every rollback.
+-- The unit stays in `rule_unit`, where an unused one does no harm, until the
+-- rollback of 0114 makes the type anew (#1525). Run as the superuser, like
+-- every rollback.
 DO $$
 BEGIN
 	ALTER TABLE "appliances" NO FORCE ROW LEVEL SECURITY;

@@ -4,8 +4,8 @@
 --
 --   select id, number from documents where kind = 'dunning_cancellation';
 --
--- The value `dunning_cancellation` of document_kind stays, PostgreSQL cannot
--- take one back; no row uses it.
+-- The value `dunning_cancellation` of document_kind stays, where the next
+-- update finds it; no row uses it.
 DO $$
 BEGIN
 	ALTER TABLE "documents" NO FORCE ROW LEVEL SECURITY;
