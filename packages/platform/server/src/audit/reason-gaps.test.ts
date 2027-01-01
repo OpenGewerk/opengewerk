@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
+import { foundationAuditReasons } from '@opengewerk/platform-domain'
 import { probeAuditVocabulary } from '@opengewerk/platform-domain/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -106,6 +108,47 @@ describe('the reasons the code hands to a transaction', () => {
 
   it('leave out a text a value is set into', () => {
     expect(found({ 'a.ts': 'run({ tenantId, reason: `of ${name}` })' })).toEqual([])
+  })
+
+  it.each([
+    "database.forInstance(work, undefined, 'first.way')",
+    "database.forInstance((tx) => remove(tx, [id], { a, b }), user ?? '', 'first.way')",
+    "const why = asked ? 'first.way' : 'second.way'\nawait database.forInstance(work, '', why)",
+    "note(tx, { reason: 'first.way', actor })",
+    "const ways = { reset: { reason: 'first.way', write: (tx) => insert(tx) } }",
+  ])('are found on the way to a transaction: %s', (written) => {
+    const taker =
+      "class Database {\n  async forInstance<Result>(\n    work: (tx: Map<string, Id>, at: Date) => Result,\n    userId?: Pick<Person, 'kept' | 'id'>,\n    reason = 'plain',\n  ): Promise<Result> {}\n}"
+
+    expect(found({ 'a.ts': written, 'b.ts': taker })).toEqual([
+      'first.way',
+      'plain',
+      ...(written.includes('second') ? ['second.way'] : []),
+    ])
+  })
+
+  it.each([
+    "hold(tx, 'Reklamation an der Wallbox', 'first.way')",
+    "hold(tx, 'record_missing')",
+    "const refused = { reason: 'vanished', available: false }",
+    "const refused = { outcome: 'refused', reason: 'first.way' }",
+    "holdBack(tx, 'first.way')",
+    "function close(tx: Transaction, { ended }: Pick<Gone<Session>, 'ended' | 'at'>, reason: string): void {}",
+  ])('are none in %s', (written) => {
+    const taker = 'function hold(tx: Transaction, reason: string): void {}'
+
+    expect(found({ 'a.ts': written, 'b.ts': taker })).toEqual([])
+  })
+
+  it('are in the source of the foundation for every word it has', () => {
+    const own = auditReasonsIn([fileURLToPath(new URL('..', import.meta.url))])
+
+    // Written by a migration, and the rights of the sync.
+    expect(foundationAuditReasons.filter((reason) => !own.includes(reason))).toEqual([
+      'migration',
+      'sync.read',
+      'sync.write',
+    ])
   })
 
   it('come from the constant of the file, and not from one of the same name elsewhere', () => {

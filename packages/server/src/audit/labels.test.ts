@@ -37,7 +37,7 @@ describe('the words of the change log', () => {
     expect(await auditVocabularyGaps(admin, auditVocabulary)).toEqual([])
   })
 
-  it('name every reason written beside who a transaction acts for, those of the foundation as well (#1519)', () => {
+  it('name every reason a transaction is given, those of the foundation as well (#1519)', () => {
     const sources = ['..', '../../../platform/server/src'].map((folder) =>
       fileURLToPath(new URL(folder, import.meta.url)),
     )
@@ -56,6 +56,10 @@ describe('the words of the change log', () => {
         'account.address',
         // Beside a part that is there on a condition.
         'session.expire',
+        // Handed on as an argument, and in an object that says nobody.
+        'instance.signing',
+        'password.reset',
+        'session.revoke',
       ]),
     )
     // A subscribed calendar is read and nothing is written.

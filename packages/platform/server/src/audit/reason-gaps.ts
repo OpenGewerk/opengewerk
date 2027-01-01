@@ -54,11 +54,92 @@ function actorsIn(text: string): string[] {
   })
 }
 
+/** A parameter that takes a reason, with what it is where nobody says one. */
+const parameter = /\breason\??(?::\s*string\b|\s*=(?![=>]))/g
+const itself = /^\s*reason\??(?::\s*string\b|\s*=(?![=>]))/
+/** How a reason is written, unlike a sentence or the reason of a conflict. */
+const key = /^[a-z][a-z0-9-]*(?:\.[a-z0-9_-]+)*$/
+const opening = '([{'
+const closing = ')]}'
+
+/** What stands between a bracket and its end, divided at the commas of its own. */
+function partsFrom(text: string, start: number): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let quote = ''
+  let from = start
+
+  for (let at = start; at < text.length; at += 1) {
+    const sign = text[at] ?? ''
+
+    if (quote !== '') {
+      if (sign === '\\') {
+        at += 1
+      } else if (sign === quote) {
+        quote = ''
+      }
+    } else if (`'"\``.includes(sign)) {
+      quote = sign
+    } else if (opening.includes(sign)) {
+      depth += 1
+    } else if (closing.includes(sign) && depth > 0) {
+      depth -= 1
+    } else if (closing.includes(sign)) {
+      return [...parts, text.slice(from, at)]
+    } else if (sign === ',' && depth === 0) {
+      parts.push(text.slice(from, at))
+      from = at + 1
+    }
+  }
+
+  return []
+}
+
+/** The functions of a file that take a reason, as which argument, and what it is for want of one. */
+function takersIn(
+  text: string,
+): { readonly name: string; readonly at: number; readonly otherwise: string }[] {
+  return [...text.matchAll(parameter)].flatMap(({ 0: written, index }) => {
+    let start = index
+
+    for (let depth = 0; start > 0 && depth <= 0;) {
+      start -= 1
+
+      const sign = text[start] ?? ''
+
+      depth += opening.includes(sign) ? 1 : closing.includes(sign) ? -1 : 0
+    }
+
+    const name =
+      text[start] === '('
+        ? /(\w+)\s*(?:<[^()]*>)?\s*(?:[:=]\s*(?:async\s*)?(?:<[^()]*>)?)?$/.exec(
+            text.slice(Math.max(0, start - 200), start),
+          )?.[1]
+        : undefined
+
+    if (name === undefined) {
+      return []
+    }
+
+    // A comma between the types of a parameter divides no arguments.
+    const before = without(/<[^<>()]*>/g, text.slice(start + 1, index))
+    const [whole = ''] = partsFrom(text, index)
+
+    return [
+      {
+        name,
+        at: partsFrom(`${before})`, 0).length - 1,
+        otherwise: whole.slice(written.length).replace(/^\s*=/, '').trim(),
+      },
+    ]
+  })
+}
+
 /**
  * The reasons the code under some folders hands to a transaction as text of
- * its own, each once. The right of a route is not among them: it comes with
- * the identity, and the vocabulary names every right. Nor is one a function is
- * handed as an argument of its own: it is not seen beside who acts.
+ * its own, each once: beside who acts, or on the way there, as an argument or a
+ * part of an object named `reason`. The right of a route is not
+ * among them: it comes with the identity, and the vocabulary names every right.
  */
 export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   // The kits of the tests act as well, and no log of a tenant shows it.
@@ -114,22 +195,46 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     return (there.length > 0 ? there : everywhere).map((match) => match.value)
   }
 
-  const reasons = texts.flatMap((file) =>
+  const beside = texts.flatMap((file) =>
     actorsIn(file.text).flatMap((actor) => {
       // A conflict of the sync has a reason too, and so has a scan that failed:
       // they act for nobody.
-      if (!/\btenantId\b|\.\.\./.test(actor) || /\b(?:kind|fields|state):/.test(actor)) {
+      if (/\b(?:kind|fields|state|outcome):/.test(actor)) {
         return []
       }
 
       // What a value is looked up by is no reason.
       const reason = given.exec(without(/\[[^[\]]*\]/g, actor))?.[1]
+      const found = textsOf(file, reason?.trim() ?? 'reason')
 
-      return textsOf(file, reason?.trim() ?? 'reason')
+      // Where nothing says who acts, it may be the reason of anything.
+      return /\btenantId\b|\.\.\./.test(actor)
+        ? found
+        : found.filter((text) => key.test(text) && text.includes('.'))
     }),
   )
 
-  return [...new Set(reasons)].sort()
+  const takers = texts.flatMap((file) => takersIn(file.text).map((taker) => ({ ...taker, file })))
+  const calls = new RegExp(`\\b(${takers.map(({ name }) => name).join('|') || '$^'})\\s*\\(`, 'g')
+  const handedOn = texts.flatMap((file) =>
+    [...file.text.matchAll(calls)].flatMap((match) => {
+      const parts = partsFrom(file.text, match.index + match[0].length)
+
+      // Where the function itself is written, its types are no reasons.
+      if (parts.some((each) => itself.test(each))) {
+        return []
+      }
+
+      const places = takers.filter(({ name }) => name === match[1]).map(({ at }) => at)
+
+      return [...new Set(places)].flatMap((at) => textsOf(file, (parts[at] ?? '').trim()))
+    }),
+  )
+  const otherwise = takers.flatMap((taker) => textsOf(taker.file, taker.otherwise))
+
+  return [
+    ...new Set([...beside, ...[...handedOn, ...otherwise].filter((text) => key.test(text))]),
+  ].sort()
 }
 
 /**

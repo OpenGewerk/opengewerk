@@ -737,6 +737,7 @@ const foundationReasonWords: Readonly<Record<string, string>> = {
   'instance.settings': 'Einstellungen der Instanz ändern',
   'instance.legal': 'Rechtstexte ändern',
   'instance.measures': 'Maßnahmen ändern',
+  'instance.signing': 'Schlüssel zum Signieren erzeugt',
   'audit.redact': 'Wert im Änderungsprotokoll geschwärzt',
   environment: 'Übernommen aus der .env',
   deadline: 'Von selbst, Fristen',

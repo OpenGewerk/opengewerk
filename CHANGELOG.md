@@ -92,11 +92,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Entscheidet den Konflikt niemand, etwa weil das Telefon verloren ging, hält er das Foto höchstens ein halbes Jahr.
   Gehört es zu einem Kunden, der gelöscht wird, hält der Konflikt es nicht zurück. Das Löschkonzept des Betriebs nennt
   die 30 Tage jetzt auch, dort fehlten sie. Migration 0221.
-- Im Änderungsprotokoll steht bei jeder Änderung auf Deutsch, auf welchem Weg sie kam (#1519). Sechs Wege standen dort als
-  Schlüssel aus dem Code, etwa `dunning.automatic` oder `membership`: automatische Mahnungen, genehmigter Bildungsurlaub
-  nach Ablauf der Frist, Funde des Virenscanners, nachgebuchte Zahlungen, gelöschte nicht abgelegte Dateien und was
-  jemand in eigener Sache einträgt. Ältere Einträge zeigen das Wort ebenfalls. Warum: Das Protokoll liest, wer den
-  Betrieb leitet.
+- Im Änderungsprotokoll steht bei jeder Änderung auf Deutsch, auf welchem Weg sie kam (#1519). Sieben Wege standen
+  dort als Schlüssel aus dem Code, etwa `dunning.automatic` oder `membership`: automatische Mahnungen, genehmigter
+  Bildungsurlaub nach Ablauf der Frist, Funde des Virenscanners, nachgebuchte Zahlungen, gelöschte nicht abgelegte
+  Dateien, was jemand in eigener Sache einträgt und im Protokoll der Instanz ein neuer Schlüssel zum Signieren der
+  PDFs. Ältere Einträge zeigen das Wort ebenfalls. Warum: Das Protokoll liest, wer den Betrieb leitet.
 - Für Anwendungen auf dem Fundament: Der tägliche Lauf über nicht abgelegte Dateien kann vor der Suche alle Zeilen öffnen,
   die eigene Regeln verdecken, etwa Bereiche (#1521). Warum: Ohne Person sah er dort kein Dokument, hielt jede ältere
   Datei für nicht abgelegt und prüfte sie einzeln. Gelöscht wurde dabei nichts Falsches.
