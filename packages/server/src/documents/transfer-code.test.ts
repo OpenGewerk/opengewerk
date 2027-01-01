@@ -552,7 +552,13 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
         // Filled and drawn around in one.
         const white = rgb(1, 1, 1)
 
-        page.drawRectangle({ width: 600, height: 850, color: white, borderColor: white })
+        page.drawRectangle({
+          width: 600,
+          height: 850,
+          color: white,
+          borderColor: white,
+          borderWidth: 1,
+        })
       },
       async (page: PDFPage) => {
         page.drawImage(await page.doc.embedPng(aWhitePicture), { width: 600, height: 850 })
