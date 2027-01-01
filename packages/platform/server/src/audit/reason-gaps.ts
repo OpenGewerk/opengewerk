@@ -55,7 +55,8 @@ function actorsIn(text: string): string[] {
 }
 
 /** The types a call names before its arguments, up to two within each other. */
-const types = /(?<=\w)<(?:=>|[^<>;]|<(?:=>|[^<>;]|<(?:=>|[^<>;])*>)*>)*>(?=\()/g
+const types =
+  /(?<=\w)<(?:=>|\{[^{}]*\}|[^<>;{}]|<(?:=>|\{[^{}]*\}|[^<>;{}]|<(?:=>|\{[^{}]*\}|[^<>;{}])*>)*>)*>(?=\()/g
 /** A parameter that takes a reason, with what it is where nobody says one. */
 const parameter = /\breason\??(?::\s*string\b|\s*=(?![=>]))/g
 const itself = /^\s*reason\??(?::\s*string\b|\s*=(?![=>]))/
