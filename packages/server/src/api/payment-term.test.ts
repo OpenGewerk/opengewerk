@@ -213,6 +213,12 @@ describe('what to state when the money is transferred (#1466, #1468)', () => {
     await switched(0, '2026-10-20', office()).expect(403)
     await switched(0, '2026-10-20').expect(201)
 
+    // Kept already, it begins on its day and not before.
+    const same = await issuableDraft(app, office(), customerId, { documentDate: '2026-10-19' })
+
+    await issueOn('2026-10-19', same)
+    expect(await frozenTransfer(same)).toMatchObject({ code: true })
+
     const after = await issuableDraft(app, office(), customerId, { documentDate: '2026-10-20' })
 
     await issueOn('2026-10-20', after)

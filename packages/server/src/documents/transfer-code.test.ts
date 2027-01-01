@@ -452,8 +452,12 @@ function pictureOf(document: PDFDocument, index: number): Picture {
         paint(box, state.dark)
       }
 
-      // Clips to the rectangle around all of the shapes: Chromium clips to rectangles.
+      // Chromium clips to one rectangle. Between several this would see what is not there.
       if (isClip) {
+        if (boxes.length > 1) {
+          throw new Error('clips to more than one shape, which is not read here')
+        }
+
         const around: Box = {
           left: Math.min(...boxes.map((box) => box.left)),
           top: Math.min(...boxes.map((box) => box.top)),
@@ -517,25 +521,33 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
     ])
   })
 
-  it('is not read where the page is clipped to nothing', async () => {
-    const pdf = await PDFDocument.load(
-      await render(printJob(invoice(), { logo: null, durabilityLabel: null })),
-    )
-    const { node } = pdf.getPage(0)
-    const contents = node.Contents()
-    const clip = pdf.context.register(pdf.context.flateStream('0 0 0 0 re W n '))
+  it('is not read where the page is clipped to nothing, nor guessed between two clips', async () => {
+    const made = await render(printJob(invoice(), { logo: null, durabilityLabel: null }))
+    const clippedTo = async (clip: string) => {
+      const pdf = await PDFDocument.load(made)
+      const { node } = pdf.getPage(0)
+      const contents = node.Contents()
 
-    expect(contents).toBeDefined()
-    node.set(
-      PDFName.of('Contents'),
-      pdf.context.obj([
-        clip,
-        ...(contents instanceof PDFArray
-          ? contents.asArray()
-          : [node.get(PDFName.of('Contents')) as PDFObject]),
-      ]),
-    )
-    expect(readCode(pictureOf(pdf, 0))).toBeNull()
+      expect(contents).toBeDefined()
+      node.set(
+        PDFName.of('Contents'),
+        pdf.context.obj([
+          pdf.context.register(pdf.context.flateStream(`${clip} W n `)),
+          ...(contents instanceof PDFArray
+            ? contents.asArray()
+            : [node.get(PDFName.of('Contents')) as PDFObject]),
+        ]),
+      )
+
+      return pdf
+    }
+
+    expect(readCode(pictureOf(await clippedTo('0 0 600 850 re'), 0))).not.toBeNull()
+    expect(readCode(pictureOf(await clippedTo('0 0 0 0 re'), 0))).toBeNull()
+
+    const margins = await clippedTo('0 0 10 850 re 590 0 10 850 re')
+
+    expect(() => pictureOf(margins, 0)).toThrow('more than one shape')
   })
 
   it('is not read where something lies over it, or where it is not to be seen', async () => {
