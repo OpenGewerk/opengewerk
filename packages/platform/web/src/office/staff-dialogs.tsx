@@ -435,7 +435,7 @@ export function StaffDialogsScreen<Value = undefined>({
 
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : people.isError ? (
+      ) : people.isLoadingError ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : known.isError ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
@@ -484,7 +484,7 @@ export function StaffDialogsScreen<Value = undefined>({
 
       {children}
 
-      {invitations.isPending ? null : invitations.isError ? (
+      {invitations.isPending ? null : invitations.isLoadingError ? (
         <SettingsText muted>{saidWhy(invitations.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : invitations.data.length === 0 ? (
         <Panel title="Offene Einladungen">
@@ -1251,7 +1251,7 @@ function AccessDevices({
       <Trouble>{trouble}</Trouble>
       {list.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : list.isError ? (
+      ) : list.isLoadingError ? (
         <SettingsText muted>{saidWhy(list.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : list.data.length === 0 ? (
         <SettingsText muted>{sentences.noDevices}</SettingsText>

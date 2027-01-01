@@ -455,6 +455,88 @@ describe('a site whose tags were refused (CodeRabbit on #1108)', () => {
   })
 })
 
+describe('the tags after the answer to a change of them got lost (#1522)', () => {
+  const site = {
+    id: 's-1',
+    customerId: 'c-hv',
+    designation: 'Rheinstraße 12',
+    street: 'Rheinstraße',
+    houseNumber: '12',
+    postalCode: '68159',
+    city: 'Mannheim',
+    country: 'DE',
+    version: 1,
+    deletedAt: null,
+  }
+
+  it.each([
+    ['a customer', '/kunden/c-hv/bearbeiten', 502, 2],
+    ['a site', '/objekte/s-1', 502, 2],
+    ['a customer, but not where they were refused', '/kunden/c-hv/bearbeiten', 422, 1],
+    ['a site, but not where they were refused', '/objekte/s-1', 422, 1],
+  ])('go out again where they are set back at %s', async (_, at, status, times) => {
+    business()
+    server.put('sites', site)
+    link('site_tags', 'st-1', 's-1', 't-rahmen')
+    link('site_tags', 'st-2', 's-1', 't-wallbox')
+    await mount(at)
+
+    const user = userEvent.setup()
+    const put = () => calls.filter((call) => call.method === 'PUT').map((call) => call.body)
+
+    if (at.startsWith('/objekte')) {
+      await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    }
+
+    await user.click(await screen.findByRole('button', { name: 'Wallbox entfernen' }))
+    tagAnswer = { status, body: { message: 'Gerade nicht.' } }
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    tagAnswer = { status: 200, body: { tagIds: [] } }
+    await user.type(screen.getByRole('combobox', { name: 'Tag hinzufügen' }), 'Wall')
+    await user.keyboard('{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
+    })
+    expect(put()).toEqual(
+      [['t-rahmen'], ['t-rahmen', 't-wallbox']]
+        .slice(0, times)
+        .map((tagIds) => ({ tagIds, newTags: [] })),
+    )
+  })
+
+  it('leave no doubt to a form of the site that is opened anew', async () => {
+    business()
+    server.put('sites', site)
+    link('site_tags', 'st-1', 's-1', 't-rahmen')
+    link('site_tags', 'st-2', 's-1', 't-wallbox')
+    await mount('/objekte/s-1')
+
+    const user = userEvent.setup()
+    const wallboxAgain = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Wallbox entfernen' }))
+      await user.type(screen.getByRole('combobox', { name: 'Tag hinzufügen' }), 'Wall')
+      await user.keyboard('{Enter}')
+    }
+
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await user.click(await screen.findByRole('button', { name: 'Wallbox entfernen' }))
+    tagAnswer = { status: 502, body: {} }
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    tagAnswer = { status: 200, body: { tagIds: [] } }
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await wallboxAgain()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+  })
+})
+
 describe('what a form and a device can know about tags', () => {
   it('offers Bestandskunde and Neukunde only on a device that holds every job', async () => {
     // The roles still say office, as they may for a while after a change;

@@ -46,6 +46,7 @@ import {
 import type { ListColumn, ListFilter } from '@opengewerk/platform-web/office'
 import {
   RecordForm,
+  isRefusedForGood,
   RequestRefused,
   asBoolean,
   asTextOrNull,
@@ -1366,6 +1367,9 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
   // Null until somebody changes the tags: until then the form shows what the
   // record has, also once rows arrive after it opened, and sends nothing.
   const [chosen, setChosen] = useState<ChosenTags | null>(null)
+  // Sent, and nobody answered: set back they look unchanged beside what the device
+  // holds, while the server may have them (#1522).
+  const [tagsUnsure, setTagsUnsure] = useState(false)
   // For the client to know this form again after a save without an answer (#1522).
   const [form] = useState(() => ({}))
   const [working, setWorking] = useState(false)
@@ -1505,11 +1509,16 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
         setNoticeUsesWritten(usesAtStart)
       }
 
-      if (editing && chosen !== null && tagsChanged(held, chosen)) {
+      if (editing && chosen !== null && (tagsUnsure || tagsChanged(held, chosen))) {
         try {
           await setTags({ customerId }, chosen)
+          setTagsUnsure(false)
           await client.synchronise()
         } catch (error) {
+          if (!isRefusedForGood(error)) {
+            setTagsUnsure(true)
+          }
+
           // The fields are saved by now; the form says so rather than let a
           // "Abbrechen" look as if it took them back.
           setTrouble(

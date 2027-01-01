@@ -784,6 +784,24 @@ describe('the list of deadlines', () => {
     })
   })
 
+  it('keeps the list where neither a change nor the reading after it is answered (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+    server.answer('GET', firstPage, { message: 'Auch das nicht.' }, 503)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.heard.filter((call) => call.path === firstPage)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeTruthy()
+    expect(screen.queryByText('Auch das nicht.')).toBeNull()
+  })
+
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
     server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 4 })]))

@@ -988,13 +988,29 @@ describe('the access of somebody', () => {
   })
 
   /**
-   * The answer to a save got lost, and it may have come through
-   * (opengewerk#1522): what is set back goes out again.
-   */
-  /**
    * A request nobody answered may have come through (opengewerk#1522): what stands
    * on the screen is read anew then, and left alone where the server refused.
    */
+  it('keeps the list where neither a change nor the reading after it is answered', async () => {
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
+    server.answer('GET', '/staff', { message: 'Auch das nicht.' }, 503)
+    server.answer('GET', '/staff/invitations', { message: 'Auch das nicht.' }, 503)
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Max Mitglied sperren' }))
+    await person.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+    )
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.heard.filter((call) => call.path === '/staff')).toHaveLength(2)
+    expect(screen.getByText('Max Mitglied')).toBeTruthy()
+    expect(screen.queryByText('Auch das nicht.')).toBeNull()
+  })
+
   describe.each([
     ['reads anew where the answer got lost', 502, 1],
     ['reads nothing where the server refused', 422, 0],
@@ -1109,6 +1125,10 @@ describe('the access of somebody', () => {
     })
   })
 
+  /**
+   * The answer to a save got lost, and it may have come through
+   * (opengewerk#1522): what is set back goes out again.
+   */
   describe('after the answer to a save got lost (opengewerk#1522)', () => {
     /** Max in the dialog after a change of his account or his role that ended in `status`. */
     async function afterLosing(

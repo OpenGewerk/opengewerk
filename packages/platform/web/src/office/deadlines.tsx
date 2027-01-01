@@ -383,7 +383,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
           {pages.isPending ? (
             <p className="text-[13px] text-ink-muted">Wird geladen.</p>
-          ) : pages.isError ? (
+          ) : pages.isLoadingError ? (
             <p className="text-[13px] text-ink-muted">
               {saidWhy(pages.error, 'Die Fristen kamen nicht an.')}
             </p>
