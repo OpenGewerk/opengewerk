@@ -20,4 +20,14 @@ ALTER TABLE "secrets" ADD CONSTRAINT "secrets_one_per_purpose" UNIQUE("tenant_id
 ALTER TYPE "public"."secret_purpose" RENAME TO "secret_purpose_before";--> statement-breakpoint
 CREATE TYPE "public"."secret_purpose" AS ENUM('smtp_password');--> statement-breakpoint
 ALTER TABLE "secrets" ALTER COLUMN "purpose" TYPE "public"."secret_purpose" USING "purpose"::text::"public"."secret_purpose";--> statement-breakpoint
-DROP TYPE "public"."secret_purpose_before";
+DROP TYPE "public"."secret_purpose_before";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."secret_purpose" OWNER TO %I', owner);
+END
+$$;

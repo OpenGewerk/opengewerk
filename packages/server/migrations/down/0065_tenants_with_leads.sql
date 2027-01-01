@@ -46,4 +46,15 @@ $$;
 REVOKE EXECUTE ON FUNCTION "instance_tenants"() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "instance_tenants"() TO "opengewerk_app";
 
+-- The superuser who runs this made the function, and it would stay theirs,
+-- running with every right they have: it goes to the owner of the tables, whom
+-- 0051 had made it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER FUNCTION "public"."instance_tenants"() OWNER TO %I', owner);
+END
+$$;
+
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "tenant_roles";

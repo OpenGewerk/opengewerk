@@ -63,4 +63,14 @@ CREATE TYPE "public"."document_status" AS ENUM('draft', 'issued', 'cancelled');-
 ALTER TABLE "documents" ALTER COLUMN "status" TYPE "public"."document_status"
 	USING (CASE "status"::text WHEN 'signed' THEN 'draft' ELSE "status"::text END)::"public"."document_status";--> statement-breakpoint
 ALTER TABLE "documents" ALTER COLUMN "status" SET DEFAULT 'draft';--> statement-breakpoint
-DROP TYPE "public"."document_status_old";
+DROP TYPE "public"."document_status_old";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."document_status" OWNER TO %I', owner);
+END
+$$;

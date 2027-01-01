@@ -40,3 +40,13 @@ BEGIN
 	ALTER TABLE "instructions" ALTER COLUMN "template" SET DATA TYPE "public"."instruction_template" USING "template"::"public"."instruction_template";
 END
 $$;
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."instruction_template" OWNER TO %I', owner);
+END
+$$;

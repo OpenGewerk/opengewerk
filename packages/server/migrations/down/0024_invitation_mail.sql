@@ -9,4 +9,14 @@ ALTER TABLE "mail_outbox" DROP COLUMN IF EXISTS "invitation_id";--> statement-br
 ALTER TABLE "mail_outbox" ALTER COLUMN "kind" TYPE text;--> statement-breakpoint
 DROP TYPE "public"."mail_kind";--> statement-breakpoint
 CREATE TYPE "public"."mail_kind" AS ENUM('task_due', 'document');--> statement-breakpoint
-ALTER TABLE "mail_outbox" ALTER COLUMN "kind" TYPE "public"."mail_kind" USING "kind"::"public"."mail_kind";
+ALTER TABLE "mail_outbox" ALTER COLUMN "kind" TYPE "public"."mail_kind" USING "kind"::"public"."mail_kind";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."mail_kind" OWNER TO %I', owner);
+END
+$$;

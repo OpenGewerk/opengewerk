@@ -32,3 +32,13 @@ DROP TYPE "public"."secret_purpose_before";
 DROP TABLE "mailbox_files";
 DROP TABLE "invoice_mailboxes";
 DROP FUNCTION "mailbox_file_takes_its_file"();
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."secret_purpose" OWNER TO %I', owner);
+END
+$$;

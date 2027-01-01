@@ -23,4 +23,14 @@ DROP POLICY IF EXISTS "tenant_isolation" ON "deadline_settings";--> statement-br
 DROP POLICY IF EXISTS "tenant_isolation" ON "deadlines";--> statement-breakpoint
 DROP TABLE IF EXISTS "deadline_settings";--> statement-breakpoint
 DROP TABLE IF EXISTS "deadlines";--> statement-breakpoint
-DROP TYPE IF EXISTS "public"."deadline_status";
+DROP TYPE IF EXISTS "public"."deadline_status";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."mail_kind" OWNER TO %I', owner);
+END
+$$;

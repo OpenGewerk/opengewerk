@@ -35,4 +35,14 @@ DROP TYPE IF EXISTS "public"."time_entry_kind";--> statement-breakpoint
 ALTER TABLE "tenant_parameters" ALTER COLUMN "unit" SET DATA TYPE text;--> statement-breakpoint
 DROP TYPE "public"."rule_unit";--> statement-breakpoint
 CREATE TYPE "public"."rule_unit" AS ENUM('basis_points', 'cents', 'days', 'flag');--> statement-breakpoint
-ALTER TABLE "tenant_parameters" ALTER COLUMN "unit" SET DATA TYPE "public"."rule_unit" USING "unit"::"public"."rule_unit";
+ALTER TABLE "tenant_parameters" ALTER COLUMN "unit" SET DATA TYPE "public"."rule_unit" USING "unit"::"public"."rule_unit";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."rule_unit" OWNER TO %I', owner);
+END
+$$;

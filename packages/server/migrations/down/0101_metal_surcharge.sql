@@ -2,8 +2,7 @@
 -- `supplier_articles`, any other metal and the metal prices go with their
 -- tables, and so does what a supplier or an article said about the markup on
 -- the surcharge. A supplier's row that said only that goes, and so does an
--- article's. The setting `material.markup_on_metal` stays in its enum, as a
--- value cannot be taken out of one (0066); its rows go.
+-- article's. The setting `material.markup_on_metal` goes with its rows.
 ALTER TABLE "supplier_articles" ADD COLUMN "copper_base_euros" integer;--> statement-breakpoint
 ALTER TABLE "supplier_articles" ADD COLUMN "copper_grams_per_thousand" integer;--> statement-breakpoint
 ALTER TABLE "supplier_articles" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -36,4 +35,18 @@ ALTER TABLE "supplier_markups" DROP COLUMN "markup_on_metal";--> statement-break
 ALTER TABLE "supplier_markups" ALTER COLUMN "basis_points" SET NOT NULL;--> statement-breakpoint
 DROP TABLE "supplier_metal_prices";--> statement-breakpoint
 DROP TABLE "supplier_article_metals";--> statement-breakpoint
-DROP TYPE "public"."metal";
+DROP TYPE "public"."metal";--> statement-breakpoint
+
+-- The type is made anew without what 0101 added, and goes to the owner of the
+-- tables: the next update adds it again as that owner (#1525).
+ALTER TYPE "public"."tenant_parameter_key" RENAME TO "tenant_parameter_key_before";--> statement-breakpoint
+CREATE TYPE "public"."tenant_parameter_key" AS ENUM('small_business.claimed', 'invoice.payment_term_days', 'e_invoice.transition_claimed', 'cash_accounting.permitted', 'report.mail_on_signature', 'material.markup_basis_points');--> statement-breakpoint
+ALTER TABLE "tenant_parameters" ALTER COLUMN "key" TYPE "public"."tenant_parameter_key" USING "key"::text::"public"."tenant_parameter_key";--> statement-breakpoint
+DROP TYPE "public"."tenant_parameter_key_before";--> statement-breakpoint
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."tenant_parameter_key" OWNER TO %I', owner);
+END
+$$;

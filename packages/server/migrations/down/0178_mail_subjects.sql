@@ -201,4 +201,14 @@ AS $$
 	)
 	SELECT p.erasure_id, p.mail_id FROM pairs p
 $$;--> statement-breakpoint
-DROP TABLE "mail_subjects";
+DROP TABLE "mail_subjects";--> statement-breakpoint
+
+-- The superuser who runs this made the function, and it would stay theirs: it
+-- goes to the owner of the tables, whom 0177 had made it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER FUNCTION "public"."erasure_mails"() OWNER TO %I', owner);
+END
+$$;

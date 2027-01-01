@@ -19,4 +19,14 @@ ALTER TABLE "document_lines" ALTER COLUMN "vat_rate" SET DATA TYPE text;--> stat
 DROP TYPE "public"."vat_rate";--> statement-breakpoint
 CREATE TYPE "public"."vat_rate" AS ENUM('standard', 'reduced');--> statement-breakpoint
 ALTER TABLE "document_lines" ALTER COLUMN "vat_rate" SET DATA TYPE "public"."vat_rate" USING "vat_rate"::"public"."vat_rate";--> statement-breakpoint
-ALTER TABLE "document_lines" ALTER COLUMN "vat_rate" SET DEFAULT 'standard';
+ALTER TABLE "document_lines" ALTER COLUMN "vat_rate" SET DEFAULT 'standard';--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."vat_rate" OWNER TO %I', owner);
+END
+$$;

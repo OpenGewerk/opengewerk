@@ -13,4 +13,14 @@ DELETE FROM "number_ranges" WHERE "key" = 'job';--> statement-breakpoint
 ALTER TABLE "number_ranges" ALTER COLUMN "key" SET DATA TYPE text;--> statement-breakpoint
 DROP TYPE "public"."number_range_key";--> statement-breakpoint
 CREATE TYPE "public"."number_range_key" AS ENUM('quote', 'order_confirmation', 'delivery_note', 'report', 'invoice');--> statement-breakpoint
-ALTER TABLE "number_ranges" ALTER COLUMN "key" SET DATA TYPE "public"."number_range_key" USING "key"::"public"."number_range_key";
+ALTER TABLE "number_ranges" ALTER COLUMN "key" SET DATA TYPE "public"."number_range_key" USING "key"::"public"."number_range_key";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."number_range_key" OWNER TO %I', owner);
+END
+$$;

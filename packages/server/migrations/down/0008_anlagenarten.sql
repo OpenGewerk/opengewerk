@@ -10,4 +10,14 @@ ALTER TABLE "installations" ALTER COLUMN "kind" SET DATA TYPE text;--> statement
 DROP TYPE "public"."installation_kind";--> statement-breakpoint
 CREATE TYPE "public"."installation_kind" AS ENUM('pv_system', 'meter_cabinet', 'wallbox', 'heating', 'other');--> statement-breakpoint
 ALTER TABLE "installations" ALTER COLUMN "kind" SET DATA TYPE "public"."installation_kind" USING "kind"::"public"."installation_kind";--> statement-breakpoint
-ALTER TYPE "public"."distribution_board_kind" ADD VALUE 'meter_cabinet';
+ALTER TYPE "public"."distribution_board_kind" ADD VALUE 'meter_cabinet';--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."installation_kind" OWNER TO %I', owner);
+END
+$$;

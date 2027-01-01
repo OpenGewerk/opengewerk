@@ -10,4 +10,14 @@
 ALTER TABLE "document_files" ALTER COLUMN "purpose" TYPE text;--> statement-breakpoint
 DROP TYPE "public"."document_file_purpose";--> statement-breakpoint
 CREATE TYPE "public"."document_file_purpose" AS ENUM('pdf', 'xrechnung');--> statement-breakpoint
-ALTER TABLE "document_files" ALTER COLUMN "purpose" TYPE "public"."document_file_purpose" USING "purpose"::"public"."document_file_purpose";
+ALTER TABLE "document_files" ALTER COLUMN "purpose" TYPE "public"."document_file_purpose" USING "purpose"::"public"."document_file_purpose";--> statement-breakpoint
+
+-- The superuser who runs this made the type, and it would stay theirs: the
+-- next update runs as the owner of the tables and could not change it (#1525).
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."document_file_purpose" OWNER TO %I', owner);
+END
+$$;

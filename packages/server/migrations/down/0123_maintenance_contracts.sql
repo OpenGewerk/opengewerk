@@ -5,9 +5,8 @@
 --   select id, number, designation from maintenance_contracts;
 --   select id, number, maintenance_due_on from jobs where maintenance_contract_id is not null;
 --
--- The value `contract` of number_range_key stays, PostgreSQL cannot take one
--- back; a range stored under it stays too, and the version before does not
--- read it.
+-- The number range of the contracts goes, with the pattern and the next number
+-- a business set for it, as 0037 does it for the jobs.
 
 DO $$
 BEGIN
@@ -30,3 +29,22 @@ ALTER TABLE "jobs" DROP CONSTRAINT "jobs_maintenance_contract_in_tenant";
 ALTER TABLE "jobs" DROP COLUMN "maintenance_due_on";
 ALTER TABLE "jobs" DROP COLUMN "maintenance_contract_id";
 DROP TABLE "maintenance_contracts";
+
+-- The type is made anew without what 0123 added, and goes to the owner of the
+-- tables: the next update adds it again as that owner (#1525).
+ALTER TYPE "public"."number_range_key" RENAME TO "number_range_key_before";
+CREATE TYPE "public"."number_range_key" AS ENUM('job', 'quote', 'order_confirmation', 'delivery_note', 'report', 'invoice');
+ALTER TABLE "number_ranges" NO FORCE ROW LEVEL SECURITY;
+SELECT set_config('app.reason', 'migration', true);
+DELETE FROM "number_ranges" WHERE "key"::text <> ALL (enum_range(NULL::"public"."number_range_key")::text[]);
+SELECT set_config('app.reason', '', true);
+ALTER TABLE "number_ranges" FORCE ROW LEVEL SECURITY;
+ALTER TABLE "number_ranges" ALTER COLUMN "key" TYPE "public"."number_range_key" USING "key"::text::"public"."number_range_key";
+DROP TYPE "public"."number_range_key_before";
+DO $$
+DECLARE
+	owner name := (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenants');
+BEGIN
+	EXECUTE format('ALTER TYPE "public"."number_range_key" OWNER TO %I', owner);
+END
+$$;

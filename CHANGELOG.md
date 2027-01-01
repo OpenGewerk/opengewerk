@@ -85,6 +85,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Nach der Rücknahme einer Migration läuft das nächste Update wieder durch (#1525). Warum: Bei 39 Migrationen brach es
+  ab, weil die Rücknahme einen Datenbanktyp dem Superuser überließ oder einen neuen Wert darin stehen ließ. Betroffen
+  war nur, wer von Hand auf eine ältere Fassung zurückging; Daten gingen dabei nicht verloren. Die Rücknahmen
+  entfernen jetzt auch Einstellungen, Nummernkreise und Nachrichten, die erst mit der zurückgenommenen Fassung kamen
+  und bisher liegen blieben. Ein Test spielt jede Migration ein, nimmt sie zurück und spielt sie wieder ein.
 - Ein hochgeladenes Foto, über das beim Abgleich noch ein Konflikt offen ist, bleibt auf dem Server, bis ihn jemand
   entschieden hat (#1520). Warum: Seit 0.12.0 geht eine Datei, die niemand abgelegt hat, nach 30 Tagen, und ein offener
   Konflikt zählte dabei nicht. Hatte sich am selben Gerät inzwischen jemand anderes angemeldet, wäre das Foto damit
