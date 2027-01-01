@@ -78,8 +78,9 @@ describe('the reasons the code hands to a transaction', () => {
       found({
         'a.ts': "import { why } from './index.js'\nrun({ tenantId, reason: why })",
         'b.ts': "export const why = 'cleanup'",
+        'c.ts': "export const why = 'diagnostic'",
         'index.ts': "export * from './b.js'",
       }),
-    ).toEqual(['cleanup'])
+    ).toEqual(['cleanup', 'diagnostic'])
   })
 })
