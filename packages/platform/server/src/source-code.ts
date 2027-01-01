@@ -32,8 +32,10 @@ const literalOrComment = new RegExp(`(${literal})|${comment}`, 'g')
 
 /**
  * The text without its comments, at the end of a line as well: what is written
- * out in one does nothing. One inside the `${}` of a template stays, as a template
- * is taken whole; what it writes out is then read as code.
+ * out in one does nothing. A template is taken up to its next backtick, and an
+ * expression only where a value can begin: a comment inside `${}` stays, and the
+ * signs of one in a template within a template, or in an expression right behind
+ * `if (…)`, begin one.
  */
 export function code(text: string): string {
   return text.replace(literalOrComment, (_, kept: string | undefined) => kept ?? '')

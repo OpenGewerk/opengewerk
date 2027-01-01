@@ -627,9 +627,13 @@ describe('deleting a site (#848)', () => {
     const other = await bare(null)
     // Of somebody else, from when the site was theirs.
     const otherJob = uuid()
+    const elsewhere = uuid()
 
     await admin.query(
       `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${elsewhere}', '${north}', '${other.site}', 'meter_cabinet', 'Zählerschrank');
        set local session_replication_role = replica;
        insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation, created_at)
          values ('${otherJob}', '${north}', '${other.customer}', '${site}', 'project', 'completed', 'Halle', '1993-01-10');
@@ -672,6 +676,10 @@ describe('deleting a site (#848)', () => {
         await refused('job_notes', { jobId: otherJob }),
         // Also where it names nothing but a job there that never came to be.
         await refused('time_entries', { jobId: await refused('jobs', { siteId: site }) }),
+        await refused('defects', {
+          jobId: await refused('jobs', { siteId: site }),
+          installationId: elsewhere,
+        }),
       ],
     })
     // Each with its values, one row for each.

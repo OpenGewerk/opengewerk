@@ -4992,14 +4992,24 @@ describe('the conflicts about records that never came to be, from before 0222', 
 
     await runMigrations(ownerDatabaseUrl())
 
-    const { rows } = await admin.query<{ record_id: string; fields: string[] }>(
-      "select record_id, fields from sync_conflicts where wanted <> '{}'",
+    const { rows } = await admin.query<{ record_id: string; fields: string[]; empty: boolean }>(
+      `select record_id, fields, wanted = '{}' and seen = '{}' and found = '{}' as empty
+         from sync_conflicts`,
     )
 
     expect(rows.toSorted((one, two) => one.record_id.localeCompare(two.record_id))).toEqual(
-      [atSite, other, time, protocol]
-        .toSorted()
-        .map((record) => ({ record_id: record, fields: ['name'] })),
+      [
+        ...[atSite, other, time, protocol].map((record) => ({
+          record_id: record,
+          fields: ['name'],
+          empty: false,
+        })),
+        ...[version, photo, note, protocolOfGone].map((record) => ({
+          record_id: record,
+          fields: [],
+          empty: true,
+        })),
+      ].toSorted((one, two) => one.record_id.localeCompare(two.record_id)),
     )
   })
 })

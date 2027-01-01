@@ -3602,6 +3602,22 @@ describe('a year of a person that is due', () => {
         { came: `${String(yearBefore)}-01-01T14:00:00.000Z` },
       ),
     ]
+    // Of the year after, and corrects an entry of the year that is kept.
+    const [entry] = (
+      await admin.query<{ id: string }>(
+        "select id from time_entries where tenant_id = $1 and user_id = 'kurt' and chain_year = $2",
+        [north, yearBefore],
+      )
+    ).rows
+
+    ofKept.push(
+      await refused(
+        'time_entries',
+        { startedAt: `${String(oldYear)}-01-02T07:00:00.000Z`, correctsEntryId: entry?.id },
+        { came: `${String(oldYear)}-01-02T14:00:00.000Z` },
+      ),
+    )
+
     // Of one of which only a time on call stands.
     const ofOnCall = await refused(
       'on_call_shifts',

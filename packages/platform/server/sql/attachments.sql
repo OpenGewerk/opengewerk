@@ -317,7 +317,8 @@ $$;--> statement-breakpoint
 -- one sent from outside, counts from its row.
 --
 -- A conflict of the sync that is open names the photo a device wanted to file,
--- in what it wanted to write. Once somebody else is at the device, the server
+-- in what it wanted to write, also inside a text of JSON, which the sync
+-- carries as text. Once somebody else is at the device, the server
 -- alone has the bytes, and deciding the conflict files them. So they stay until
 -- it is decided (opengewerk#1520). This run alone asks for that: a file that
 -- goes with its record goes, also where a conflict about it is open.
@@ -352,7 +353,7 @@ BEGIN
 				SELECT 1 FROM public.sync_conflicts c
 				 WHERE c.tenant_id = f.tenant_id AND c.resolved_at IS NULL
 				   AND c.created_at >= now() - interval '180 days'
-				   AND jsonb_path_exists(c.wanted, '$.** ? (@ == $hash)', jsonb_build_object('hash', f.sha256)))
+				   AND position(f.sha256 IN c.wanted::text) > 0)
 		 ORDER BY f.sha256
 	LOOP
 		CONTINUE WHEN public.file_named_by_a_value(p_tenant, hash);

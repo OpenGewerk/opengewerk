@@ -245,20 +245,23 @@ describe('a file nobody filed (#1388)', () => {
   it('stays as long as a conflict of the sync that names it is open, its preview as well (#1520)', async () => {
     const photo = await stored('foto', 40, { anna: 40 })
     const preview = await stored('vorschau', 40, { anna: 40 })
+    const written = await stored('im text', 40, { anna: 40 })
     const decided = await stored('entschieden', 40, { anna: 40 })
     const elsewhere = await stored('anderer betrieb', 40, { anna: 40 })
 
     await conflictAbout({ sha256: photo, previewSha256: preview })
+    // A value of JSON travels as its text.
+    await conflictAbout({ values: JSON.stringify({ photo: { sha256: written } }) })
     await conflictAbout({ sha256: decided, previewSha256: null }, { resolved: true })
     await conflictAbout({ sha256: elsewhere }, { of: await newTenant('Elektro West GmbH') })
 
     expect(await takeUnfiledFiles(database)).toBe(2)
-    expect((await kept()).toSorted()).toEqual([photo, preview].toSorted())
+    expect((await kept()).toSorted()).toEqual([photo, preview, written].toSorted())
 
     await admin.query('update sync_conflicts set resolved_at = now() where tenant_id = $1', [
       tenant,
     ])
-    expect(await takeUnfiledFiles(database)).toBe(2)
+    expect(await takeUnfiledFiles(database)).toBe(3)
     expect(await kept()).toEqual([])
   })
 

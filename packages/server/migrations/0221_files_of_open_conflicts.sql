@@ -41,7 +41,7 @@ BEGIN
 				SELECT 1 FROM public.sync_conflicts c
 				 WHERE c.tenant_id = f.tenant_id AND c.resolved_at IS NULL
 				   AND c.created_at >= now() - interval '180 days'
-				   AND jsonb_path_exists(c.wanted, '$.** ? (@ == $hash)', jsonb_build_object('hash', f.sha256)))
+				   AND position(f.sha256 IN c.wanted::text) > 0)
 		 ORDER BY f.sha256
 	LOOP
 		CONTINUE WHEN public.file_named_by_a_value(p_tenant, hash);

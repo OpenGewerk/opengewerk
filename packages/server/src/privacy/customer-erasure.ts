@@ -683,19 +683,20 @@ async function emptyConflicts(
   let first = true
 
   while (gone.length > 0) {
-    // After its customer, one at an installation or an appliance there is stays with
-    // that one; what hangs on nothing but a record that never came to be goes.
+    // One there is, or at an installation or an appliance there is, goes with that site;
+    // what hangs on nothing but a record that never came to be goes with that.
     const atTheSite = first
       ? ofCustomer
         ? sql`false`
         : sql`${names(gone)} or ${names(jobsThere)}`
-      : ofCustomer
-        ? sql`${names(gone)} and not exists (
-            select 1 from jsonb_each_text(c.wanted) as at
-              join audit_entries e on e.record_id::text = at.value
-             where at.key in ('installationId', 'applianceId')
-               and e.table_name in ('installations', 'appliances'))`
-        : names(gone)
+      : sql`${names(gone)}
+            and not exists (select 1 from audit_entries e
+                             where e.table_name = c.entity and e.record_id = c.record_id)
+            and not exists (
+              select 1 from jsonb_each_text(c.wanted) as at
+                join audit_entries e on e.record_id::text = at.value
+               where at.key in ('installationId', 'applianceId')
+                 and e.table_name in ('installations', 'appliances'))`
     const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
       update sync_conflicts c
          set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()

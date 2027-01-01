@@ -2152,9 +2152,11 @@ describe('deleting a customer (#845)', () => {
   })
 
   /** A conflict about a record the phone of Tom wanted to create and the server refused. */
-  async function refused(entity: string, wanted: Readonly<Record<string, string>>) {
-    const recordId = newId()
-
+  async function refused(
+    entity: string,
+    wanted: Readonly<Record<string, string>>,
+    recordId: string = newId(),
+  ) {
     await asApplication(
       `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                    wanted, seen, found, device_id, user_id, recorded_at)
@@ -2305,12 +2307,16 @@ describe('deleting a customer (#845)', () => {
   it('leaves a protocol at an installation whose job never came to be, and takes one at nothing else', async () => {
     const { customer, site } = await vossberg()
     const installation = newId<'installation'>()
+    const defects = [newId(), newId()]
 
     await admin.query(
       `begin;
        set local app.user_id = 'bruno';
        insert into installations (id, tenant_id, site_id, kind, designation)
          values ('${installation}', '${north}', '${site}', 'meter_cabinet', 'Zählerschrank');
+       insert into defects (id, tenant_id, installation_id, description, reported_at)
+         values ('${defects.join(`', '${north}', '${installation}', 'Abdeckung fehlt', now()), ('`)}',
+                 '${north}', '${installation}', 'Abdeckung fehlt', now());
        commit;`,
     )
 
@@ -2321,6 +2327,8 @@ describe('deleting a customer (#845)', () => {
         stay: [
           [await refused('form_records', { jobId, installationId: installation }), 'form_records'],
           [await refused('defects', { jobId, installationId: installation }), 'defects'],
+          // One there is, which was to go to the job: only what changes is sent.
+          [await refused('defects', { jobId, title: installation }, defects.pop()), 'defects'],
         ],
         gone: [
           [await refused('form_records', { jobId }), 'form_records'],

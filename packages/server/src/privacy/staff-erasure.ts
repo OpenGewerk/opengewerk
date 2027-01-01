@@ -504,6 +504,7 @@ async function goneBefore(
  * its year, and the conflict would keep the hours and the note for good. With
  * a year go those of it and of the years before of which neither working time
  * nor time on call stands any more, and with the name every one of the account.
+ * A correction stays as long as the entry it corrects, whose year it belongs to.
  * As for a record the server took, the latest of its beginning, its end and its
  * coming counts, in German time, and an end at midnight belongs to the day before.
  */
@@ -536,7 +537,10 @@ async function emptyRefusedTimes(
                 select ${yearOf(sql`s.starts_at`)}
                   from on_call_shifts s where s.user_id = ${userId}
               ) as kept
-              where kept.year = ${yearOf(begins)})`
+              where kept.year = ${yearOf(begins)})
+            and not exists (select 1 from time_entries t
+                             where t.user_id = ${userId}
+                               and t.id::text = c.wanted ->> 'correctsEntryId')`
 
   await tx.execute(sql`
     update sync_conflicts c
