@@ -40,6 +40,7 @@ CREATE POLICY "readable_by_the_owner" ON "appliances" AS PERMISSIVE FOR SELECT T
 CREATE POLICY "readable_by_the_owner" ON "defects" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "installations" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "jobs" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
+CREATE POLICY "readable_by_the_owner" ON "site_accesses" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "sites" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 -- Whether a deletion under the concept emptied a record: with its customer, or
 -- with anything else, as a site, a year of the staff or a name.
@@ -98,6 +99,12 @@ AS $$
 		  JOIN public.jobs j ON j.tenant_id = p_tenant AND j.id = p.record_id
 		 WHERE p.table_name = 'jobs' AND j.site_id IS NOT NULL
 		   AND p_entity IN ('defects', 'form_records', 'tasks')
+		UNION
+		-- The way in goes with the customer already, who saw it with the site.
+		SELECT 'sites', w.site_id, false
+		  FROM pointed p
+		  JOIN public.site_accesses w ON w.tenant_id = p_tenant AND w.id = p.record_id
+		 WHERE p.table_name = 'site_accesses' AND p_entity = 'site_access_reveals'
 	)
 	SELECT public.record_erased(p_tenant, p_entity, p_record, true)
 	    OR public.record_erased(p_tenant, p_entity, p_record, false)

@@ -31,5 +31,6 @@ DROP POLICY IF EXISTS "readable_by_the_owner" ON "appliances";--> statement-brea
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "defects";--> statement-breakpoint
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "installations";--> statement-breakpoint
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "jobs";--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "site_accesses";--> statement-breakpoint
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "sites";--> statement-breakpoint
 DROP INDEX IF EXISTS "sync_conflicts_record_idx";

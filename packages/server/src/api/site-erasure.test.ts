@@ -625,6 +625,7 @@ describe('deleting a site (#848)', () => {
     const job = await keyOf('select id from jobs where site_id = $1')
     const cabinet = await keyOf('select id from installations where site_id = $1')
     const appliance = await keyOf('select id from appliances where site_id = $1')
+    const access = await keyOf('select id from site_accesses where site_id = $1')
     const defect = await keyOf(
       'select d.id from defects d join installations i on i.id = d.installation_id where i.site_id = $1',
     )
@@ -674,6 +675,8 @@ describe('deleting a site (#848)', () => {
         await conflict('attachments', { installationId: cabinet.toUpperCase() }),
         await conflict('attachments', { jobId: job, defectId: defect }),
         await conflict('tasks', { jobId: jobHere }),
+        // The way in itself went with the customer already.
+        await conflict('site_access_reveals', { siteAccessId: access }),
         // Nothing of them comes up with their customer later.
         await conflict('jobs', { customerId: other.customer, siteId: site }),
       ],
