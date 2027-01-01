@@ -758,16 +758,6 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       })
     }
 
-    // Without a field there is nothing to do, and nothing to keep of it: a
-    // conflict without a value is one a deletion emptied (opengewerk#1520).
-    if (sent.kind !== 'delete' && sent.patches.length === 0) {
-      return await record(marksOf, tx, tenantId, sent, {
-        outcome: 'skipped',
-        reason: 'nothing_to_do',
-        fields: [],
-      })
-    }
-
     const columns = getTableColumns(table) as Record<string, PgColumn>
     const id = columns['id']
 
@@ -1352,6 +1342,18 @@ async function record(
     version?: number | undefined
   },
 ): Promise<OperationReceipt> {
+  // A change without a field asks for nothing, and there is nothing of it to
+  // decide: a conflict without a value is one a deletion emptied
+  // (opengewerk#1520).
+  if (
+    result.outcome === 'conflict' &&
+    operation.kind !== 'delete' &&
+    operation.patches.length === 0 &&
+    result.fields.length === 0
+  ) {
+    result = { outcome: 'skipped', reason: 'nothing_to_do', fields: [] }
+  }
+
   if (result.outcome === 'conflict') {
     const interesting =
       result.fields.length > 0 ? result.fields : operation.patches.map((p) => p.field)

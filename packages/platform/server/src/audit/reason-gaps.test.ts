@@ -88,6 +88,8 @@ describe('the reasons the code hands to a transaction', () => {
     "const reason: string = mode === 'manual' ? 'first' : 'second'",
     "const reason =\n  mode === 'manual' && setUp\n    ? 'first'\n    : 'second'",
     "const last = 'second'\nconst reason = setUp ? 'first' : last",
+    "const reason =\n  mode &&\n  asked\n    ? 'first'\n    : 'second'",
+    "const reason = mode ?\n  'first' :\n  'second'",
     "const reason = why ?? 'second'\nconst why = mode ? 'first' : reason",
   ])('are both of a constant that is chosen by a condition: %s', (written) => {
     expect(found({ 'a.ts': `${written}\nrun({ tenantId, reason })` })).toEqual(['first', 'second'])

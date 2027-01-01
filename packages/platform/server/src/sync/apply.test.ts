@@ -490,24 +490,32 @@ describe('applying what a device queued up', () => {
     expect(kept?.found).toEqual({})
   })
 
-  it('does nothing about a change or a create without a field, and keeps no conflict of it', async () => {
-    const noteId = newId<'note'>()
+  it('keeps no conflict of a refused change or create without a field', async () => {
+    const recordId = newId<'note'>()
+    const answer = await send(north.id, [
+      operation({ entity: 'notes', recordId, kind: 'update', patches: [] }),
+      operation({ entity: 'stamps', recordId, kind: 'create', patches: [] }),
+      operation({
+        entity: 'notes',
+        recordId,
+        kind: 'update',
+        patches: [{ field: 'text', to: 'Zähler ablesen' }],
+      }),
+    ])
 
-    for (const kind of ['update', 'create'] as const) {
-      const answer = await send(north.id, [
-        operation({ entity: 'notes', recordId: noteId, kind, patches: [] }),
-      ])
-
-      expect(outcomes(answer)).toEqual([
-        { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
-      ])
-    }
+    expect(outcomes(answer)).toEqual([
+      { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
+      { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
+      { outcome: 'conflict', reason: 'record_missing', fields: [] },
+    ])
 
     const listed = await inTenant(north.id, (tx) =>
       openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync),
     )
 
-    expect(listed.filter(({ recordId }) => recordId === noteId)).toEqual([])
+    expect(
+      listed.filter((conflict) => conflict.recordId === recordId).map(({ wanted }) => wanted),
+    ).toEqual([{ text: 'Zähler ablesen' }])
   })
 
   // A change or a deletion of a record the person may not see is answered as
@@ -2056,7 +2064,11 @@ describe('applying what a device queued up', () => {
   it('records an entity nothing in the schema keeps as a conflict, not as an error', async () => {
     // Parcels have a policy and no table in this application.
     const receipts = await send(north.id, [
-      operation({ entity: 'parcels', recordId: newId<'parcel'>(), patches: [] }),
+      operation({
+        entity: 'parcels',
+        recordId: newId<'parcel'>(),
+        patches: [{ field: 'label', to: 'Karton' }],
+      }),
     ])
 
     expect(outcomes(receipts)).toEqual([

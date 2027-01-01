@@ -8,8 +8,12 @@ import { code, codeFiles } from '../source-code.js'
 /** A reason as a part of an object: with a value, or under the name of what it is set to. */
 const part = /(?:^|,)\s*reason\s*(?::|,|$)/
 const given = /\breason:([^,}]*)/
-/** A constant with what it is set to, over the lines a condition is broken into. */
-const constant = /\bconst (\w+)(?:: [^=\n]+)? =\s*([^\n]*(?:\n\s+(?:[?:]|\|\||&&)[^\n]*)*)/g
+/**
+ * A constant with what it is set to, over the lines a condition is broken
+ * into: the next one begins with its sign, or this one ends with it.
+ */
+const constant =
+  /\bconst (\w+)(?:: [^=\n]+)? =\s*([^\n]*(?:(?:\n\s+(?=[?:]|\|\||&&)|(?<=(?:[?:=<>(]|\|\||&&)[ \t]*)\n)[^\n]*)*)/g
 /**
  * A text written out, in whichever quotes, that stands alone or as one of the
  * values a condition chooses from; one a value is set into says nothing, and
