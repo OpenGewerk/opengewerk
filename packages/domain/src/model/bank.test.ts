@@ -864,6 +864,17 @@ describe('money that came in', () => {
         })),
       ]).map(([, exact]) => exact),
     ).toEqual([false, false, false, false, false])
+    // Nor is a single one beside so many that the one that fits is not looked at.
+    const single = (count: number, purpose = 'MA-2026-0007') =>
+      told(1_000, purpose, [
+        paid('p-80', 1_000, ['RE-2026-0180']),
+        ...many(600).slice(0, count),
+        paid('p-81', 399, ['RE-2026-0181']),
+      ])
+
+    expect(single(12)).toEqual([[['p-80'], false]])
+    expect(single(11)).toEqual([[['p-80'], true]])
+    expect(single(12, 'RE-2026-0180 MA-2026-0007')).toEqual([[['p-80'], true]])
     // Nor is a single one of that day, beside the ways that are not shown.
     for (const others of [4, 5]) {
       expect(

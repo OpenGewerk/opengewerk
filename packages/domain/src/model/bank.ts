@@ -1491,12 +1491,32 @@ export function bankProposals(
       .filter((number) => run.includes(letters(number)) && !reminders.has(number))
       .map((number) => ({ number, own: true })),
   )
+  const isNamedItself = (each: RecordedOnBank) =>
+    each.numbers.some((number) => paidFor.has(number) && !isReminder(each, number))
+  const isReminded = (each: RecordedOnBank) => isPaidFor(each) && !isNamedItself(each)
+  /**
+   * Whether beside a payment the bank names only the reminder of there are more
+   * smaller ones for it than are put together in every way: those found may be none.
+   */
+  const isBesideMore = (each: RecordedOnBank) =>
+    isReminded(each) &&
+    known.recorded.filter(
+      (other) =>
+        other.kind === each.kind &&
+        other.partner === each.partner &&
+        Math.abs(other.amountCents) < Math.abs(each.amountCents) &&
+        mayBeOf(other, bookedOn) &&
+        isPaidFor(other),
+    ).length > mostPutTogether
   const near = [
-    ...recordedNear(transaction, known.recorded),
+    ...recordedNear(transaction, known.recorded).map((each) => ({
+      ...each,
+      isOneOfMore: isBesideMore(each),
+    })),
     ...recordedTogether(
       transaction,
       known.recorded,
-      (each) => each.numbers.some((number) => paidFor.has(number) && !isReminder(each, number)),
+      isNamedItself,
       (each) => each.numbers.some((number) => paidFor.has(number)),
       isPaidFor,
       (each) =>
