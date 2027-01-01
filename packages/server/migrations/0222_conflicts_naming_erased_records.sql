@@ -14,18 +14,37 @@
 -- another customer. It counts only once it is deleted itself, which the reason
 -- of that deletion tells (`erasureKindWords.site`).
 --
+-- And only a record the deletion would have taken counts. The working time of
+-- the staff, the cash somebody noted, the movements of a store and who was on
+-- a job stay after the customer and the site, whether the server took them or
+-- not. A defect or a protocol stays with its site: it goes once that is
+-- deleted, which the job it names tells as well. For that the owner of the
+-- tables, as whom the question runs, reads the jobs.
+--
+-- The index finds the conflicts about one record: every deletion and every
+-- new conflict asks for them, and the update below asks once for each.
+--
 -- **Fits the version before it**, which writes its conflicts the same way.
+CREATE INDEX "sync_conflicts_record_idx" ON "sync_conflicts" USING btree ("tenant_id","entity","record_id");--> statement-breakpoint
+CREATE POLICY "readable_by_the_owner" ON "jobs" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 CREATE FUNCTION "conflict_of_an_erasure"(p_tenant uuid, p_entity text, p_record uuid, p_wanted jsonb) RETURNS boolean
 	LANGUAGE sql
 	STABLE
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
-	WITH named AS (
+	WITH pointed AS (
 		SELECT DISTINCT t.relname::text AS table_name, v.value::uuid AS record_id
 		  FROM jsonb_each_text(p_wanted) AS v
 		  JOIN pg_constraint k ON k.contype = 'f' AND k.conrelid = to_regclass(format('public.%I', p_entity))
 		  JOIN pg_class t ON t.oid = k.confrelid
 		 WHERE v.value ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+	), named AS (
+		SELECT table_name, record_id FROM pointed
+		UNION
+		SELECT 'sites', j.site_id
+		  FROM pointed p
+		  JOIN public.jobs j ON j.tenant_id = p_tenant AND j.id = p.record_id
+		 WHERE p.table_name = 'jobs' AND j.site_id IS NOT NULL AND p_entity IN ('defects', 'form_records')
 	)
 	SELECT EXISTS (
 		SELECT 1
@@ -40,8 +59,11 @@ AS $$
 		    ON e.tenant_id = p_tenant AND e.table_name = n.table_name AND e.record_id = n.record_id
 		  JOIN public.audit_redactions r ON r.tenant_id = e.tenant_id AND r.entry_id = e.id
 		 WHERE r.reason LIKE 'Gelöscht nach dem Löschkonzept:%'
-		   AND (n.table_name <> 'sites' OR r.reason LIKE 'Gelöscht nach dem Löschkonzept: ein Objekt %')
-	) OR EXISTS (
+		   AND (r.reason NOT LIKE 'Gelöscht nach dem Löschkonzept: ein Kunde%'
+		        OR n.table_name <> 'sites'
+		       AND p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries',
+		                            'defects', 'form_records'))
+	) OR p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries') AND EXISTS (
 		SELECT 1
 		  FROM named n
 		  JOIN public.sync_conflicts c
@@ -74,7 +96,7 @@ END;
 $$;--> statement-breakpoint
 -- Those of the deletions before, round by round: a photo first, its version
 -- after it. An installation migrates as the owner of the tables, under FORCE,
--- where the update would meet no row; the log it may read.
+-- where the update would meet no row; the log and the jobs it may read.
 ALTER TABLE "sync_conflicts" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 DO $$
 BEGIN

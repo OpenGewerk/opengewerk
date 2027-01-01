@@ -3499,6 +3499,60 @@ describe('a year of a person that is due', () => {
       (await admin.query('select fields, found from sync_conflicts where id = $1', [kept])).rows,
     ).toEqual([{ fields: ['note'], found: { note: `Silvester bei ${dennis.family}, berichtigt` } }])
   })
+
+  // The server refused them, so no row of them goes with the year; a deletion of
+  // the customer leaves them, as the time is the staff's (GHSA-9fqg-2836-72wm).
+  it('empties the conflicts about time the server never took with its year, and the rest with the name', async () => {
+    const dennis = await kraft(false)
+    const refused = async (entity: string, wanted: object, userId = 'kurt') => {
+      const recordId = newId()
+
+      await admin.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{}', '{}', 'telefon-kurt', $5, now())`,
+        [north, entity, recordId, JSON.stringify({ ...wanted, note: 'Keller' }), userId],
+      )
+
+      return recordId
+    }
+    const emptied = async (ids: string[]) =>
+      (
+        await admin.query<{ record_id: string }>(
+          `select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'`,
+          [ids],
+        )
+      ).rows.map((row) => row.record_id)
+    const ofTheYear = [
+      await refused('time_entries', { startedAt: `${String(oldYear)}-12-31T22:59:00.000Z` }),
+      await refused('on_call_shifts', { startsAt: `${String(oldYear)}-05-01T14:00:00.000Z` }),
+      // Entered by somebody else for him.
+      await refused(
+        'on_call_shifts',
+        { startsAt: `${String(oldYear)}-06-01T14:00:00.000Z`, userId: 'kurt' },
+        'bruno',
+      ),
+    ]
+    const later = [
+      // New Year in Germany.
+      await refused('time_entries', { startedAt: `${String(oldYear)}-12-31T23:00:00.000Z` }),
+      await refused('on_call_shifts', { startsAt: `${String(nextYear)}-05-01T14:00:00.000Z` }),
+    ]
+    const ofOthers = await refused(
+      'time_entries',
+      { startedAt: `${String(oldYear)}-03-04T06:00:00.000Z` },
+      'bruno',
+    )
+    const all = [...ofTheYear, ...later, ofOthers]
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear].sort())
+
+    await pass()
+    await erase('person', [dennis.person]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...later].sort())
+  })
 })
 
 describe('the file of somebody who left', () => {

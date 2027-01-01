@@ -610,6 +610,11 @@ export async function emptyCustomer(
 /** The most entries blacked out in one statement. */
 export const redactedAtOnce = 500
 
+/** What a deletion of a customer or a site leaves, though it names a job of them. */
+const staysWithTheBusiness = ['cash_notes', 'job_assignments', 'stock_movements', 'time_entries']
+/** What a deletion of a customer leaves and that of the site takes. */
+const staysWithTheSite = ['defects', 'form_records']
+
 /**
  * Empties the conflicts of the sync about the rows a deletion touched
  * (GHSA-6c73-4mm5-wv3m): a conflict keeps what a device wanted to write, what
@@ -623,8 +628,13 @@ export const redactedAtOnce = 500
  * (GHSA-9fqg-2836-72wm). So the conflicts go that name a record that went, and
  * after them those that name a record which never came to be and whose conflict
  * went: the version of a photo names the photo, and only that names the job. A
- * site stands on after its customer and counts with its own deletion alone. A
- * conflict that comes later asks `conflict_of_an_erasure` the same.
+ * site stands on after its customer and counts with its own deletion alone.
+ *
+ * Only where the deletion takes a record of the kind: the working time of the
+ * staff stays after the customer it was for, whether the server took it or
+ * not (`emptyRefusedTimes` takes it with its year), and a defect or a protocol
+ * stays until its site goes, which a job of it tells as well. A conflict that
+ * comes later asks `conflict_of_an_erasure` the same.
  */
 async function emptyConflicts(
   tx: TenantTransaction,
@@ -648,21 +658,38 @@ async function emptyConflicts(
     }
   }
 
-  let gone = touched
-    .filter(({ table }) => table !== 'sites' || reason === erasureKindWords.site.reason)
-    .flatMap(({ ids: recordIds }) => recordIds as readonly string[])
+  const ofCustomer = reason === erasureKindWords.customer.reason
+  const ofSite = reason === erasureKindWords.site.reason
+  const named = touched.filter(({ table }) => table !== 'sites' || ofSite)
+  let gone = named.flatMap(({ ids: recordIds }) => recordIds as readonly string[])
+  let staying = [
+    ...(ofCustomer || ofSite ? staysWithTheBusiness : []),
+    ...(ofCustomer ? staysWithTheSite : []),
+  ]
+
+  if (ofSite) {
+    const sites = named.filter(({ table }) => table === 'sites').flatMap((entry) => entry.ids)
+    const { rows } = await tx.execute<{ id: string }>(
+      sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
+    )
+
+    gone = [...gone, ...rows.map((row) => row.id)]
+  }
 
   while (gone.length > 0) {
     const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
       update sync_conflicts c
          set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
-       where exists (select 1 from jsonb_each_text(c.wanted) as v
+       where c.entity <> all(${sql.param(staying)}::text[])
+         and exists (select 1 from jsonb_each_text(c.wanted) as v
                       where v.value = any(${sql.param(gone)}::text[]))
       returning c.record_id, not exists (select 1 from audit_entries e
                                           where e.table_name = c.entity and e.record_id = c.record_id) as never_was`)
 
     // Emptied, a conflict names nothing any more, so this comes to an end.
     gone = rows.filter((row) => row.never_was).map((row) => row.record_id)
+    // What hangs on a record that never came to be has no site that could go.
+    staying = staying.filter((entity) => !staysWithTheSite.includes(entity))
   }
 }
 

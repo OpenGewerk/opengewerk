@@ -25,4 +25,6 @@ BEGIN
 	RETURN new;
 END;
 $$;--> statement-breakpoint
-DROP FUNCTION IF EXISTS "conflict_of_an_erasure"(uuid, text, uuid, jsonb);
+DROP FUNCTION IF EXISTS "conflict_of_an_erasure"(uuid, text, uuid, jsonb);--> statement-breakpoint
+DROP POLICY IF EXISTS "readable_by_the_owner" ON "jobs";--> statement-breakpoint
+DROP INDEX IF EXISTS "sync_conflicts_record_idx";

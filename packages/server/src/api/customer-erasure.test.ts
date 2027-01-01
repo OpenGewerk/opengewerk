@@ -2221,6 +2221,62 @@ describe('deleting a customer (#845)', () => {
     }
   })
 
+  // Every kind a device holds that points at a customer or a job: a new one is
+  // named here, on the side the deletion of the customer puts its records.
+  it('leaves the conflicts of the kinds whose records stand after the customer, before and after it', async () => {
+    const { customer, job } = await vossberg()
+    const { rows } = await admin.query<{ entity: string; names: string }>(
+      `select distinct conrelid::regclass::text as entity, confrelid::regclass::text as names
+         from pg_constraint
+        where contype = 'f' and confrelid in ('customers'::regclass, 'jobs'::regclass)`,
+    )
+    const held = new Set<string>(syncEntities)
+    const kinds = rows.filter(({ entity }) => held.has(entity))
+    const refusedOnes = () =>
+      Promise.all(
+        kinds.map(async ({ entity, names }) => ({
+          entity,
+          recordId: await refused(entity, { parent: names === 'jobs' ? job : customer }),
+        })),
+      )
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const conflicts of [before, await refusedOnes()]) {
+      const stays = new Set<string>()
+      const goes = new Set<string>()
+
+      for (const { entity, recordId } of conflicts) {
+        const [conflict] = await keptOf(recordId, entity)
+
+        ;(conflict?.kept === '{}{}{}' ? goes : stays).add(entity)
+      }
+
+      expect([...stays].sort()).toEqual([
+        'cash_notes',
+        'defects',
+        'form_records',
+        'job_assignments',
+        'stock_movements',
+        'time_entries',
+      ])
+      expect([...goes].sort()).toEqual([
+        'appointments',
+        'attachments',
+        'contacts',
+        'customer_tags',
+        'documents',
+        'early_start_requests',
+        'job_notes',
+        'jobs',
+        'sites',
+        'tasks',
+      ])
+    }
+  })
+
   /** A conflict of the phone of Tom about a record, written as a transmission writes it. */
   function conflictOf(recordId: string, entity = 'customers', named = 'Ingrid Vossberg') {
     return asApplication(

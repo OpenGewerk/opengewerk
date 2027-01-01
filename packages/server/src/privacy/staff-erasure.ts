@@ -499,6 +499,32 @@ async function goneBefore(
 }
 
 /**
+ * Empties the conflicts of the sync about records of time and times on call
+ * the server refused to create (GHSA-9fqg-2836-72wm): no row of them goes with
+ * its year, and the conflict would keep the hours and the note for good. Those
+ * up to the end of a year go with it, and every one of the account with the
+ * name. The year ends in Germany, an hour before it does in UTC, and a moment
+ * travels as text in UTC.
+ */
+async function emptyRefusedTimes(
+  tx: TenantTransaction,
+  userId: string,
+  year: number | null,
+): Promise<void> {
+  const begins = sql`coalesce(c.wanted ->> 'startedAt', c.wanted ->> 'startsAt', '')`
+
+  await tx.execute(sql`
+    update sync_conflicts c
+       set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
+     where c.entity in ('time_entries', 'on_call_shifts')
+       and c.wanted <> '{}'
+       and coalesce(c.wanted ->> 'userId', c.user_id) = ${userId}
+       and ${year === null ? sql`true` : sql`${begins} < ${`${String(year)}-12-31T23`}`}
+       and not exists (select 1 from audit_entries e
+                        where e.table_name = c.entity and e.record_id = c.record_id)`)
+}
+
+/**
  * Takes the name of a person whose file went and of whom no year is kept any
  * more: the empty file keeps its key and the key of the account, and the
  * answers about recording the place go, which nothing needs once no record of
@@ -523,6 +549,7 @@ async function takeName(
   ]
 
   if (userId !== null) {
+    await emptyRefusedTimes(tx, userId, null)
     touched.push(
       await taken(
         tx,
@@ -826,6 +853,7 @@ export async function takeStaffYear(
       gone.push(...round.ids)
     }
 
+    await emptyRefusedTimes(tx, year.userId, year.year)
     touched.push({ table: 'time_entries', ids: gone })
     touched.push(
       await taken(

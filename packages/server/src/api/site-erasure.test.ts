@@ -619,33 +619,60 @@ describe('deleting a site (#848)', () => {
   // what the device wanted to write names the site (GHSA-9fqg-2836-72wm).
   it('empties the conflicts about records that never came to be at it, before and after it', async () => {
     const { customer, site } = await hollberg()
+    const { rows: jobs } = await admin.query<{ id: string }>(
+      'select id from jobs where site_id = $1',
+      [site],
+    )
+    const job = jobs[0]?.id
     const other = await bare(null)
-    const refused = async (at: string) => {
+    const refused = async (entity: string, wanted: object) => {
       const recordId = uuid()
 
-      await admin.query(
+      await asApplication(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                      wanted, seen, found, device_id, user_id, recorded_at)
-           values ($1, gen_random_uuid(), 'attachments', $2, 'record_missing', '{siteId}', $3, '{}', '{}',
-                   'telefon-tom', 'tom', now())`,
-        [north, recordId, JSON.stringify({ siteId: at, title: 'Haustür' })],
+           values ('${north}', gen_random_uuid(), '${entity}', '${recordId}', 'record_missing', '{title}',
+                   '${JSON.stringify({ ...wanted, title: 'Haustür' })}', '{}', '{}', 'telefon-tom', 'tom', now())`,
+        'tom',
       )
 
       return recordId
     }
-    const before = [await refused(site), await refused(other.site)] as const
+    const emptied = async (ids: readonly string[]) =>
+      (
+        await admin.query<{ record_id: string }>(
+          "select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'",
+          [ids],
+        )
+      ).rows
+        .map((row) => row.record_id)
+        .toSorted()
+    const refusedOnes = async () => ({
+      gone: [
+        await refused('attachments', { siteId: site }),
+        // By the job alone, as their records go with the site of the job.
+        await refused('defects', { jobId: job }),
+        await refused('form_records', { jobId: job }),
+      ],
+      stay: [
+        await refused('attachments', { siteId: other.site }),
+        // The time of the staff.
+        await refused('time_entries', { jobId: job }),
+      ],
+    })
+    const before = await refusedOnes()
 
     await deleteCustomer(customer)
+    expect(await emptied([...before.gone, ...before.stay])).toEqual([])
+
     await pass()
     await eraseSites([site]).expect(201)
 
-    const after = [await refused(site), await refused(other.site)] as const
-    const { rows } = await admin.query<{ record_id: string }>(
-      "select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'",
-      [[...before, ...after]],
-    )
+    const after = await refusedOnes()
 
-    expect(rows.map((row) => row.record_id).toSorted()).toEqual([before[0], after[0]].toSorted())
+    expect(await emptied([...before.gone, ...before.stay, ...after.gone, ...after.stay])).toEqual(
+      [...before.gone, ...after.gone].toSorted(),
+    )
   })
 
   // A transmission that changes a task at the site locks it before its first

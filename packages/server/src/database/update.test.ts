@@ -4927,15 +4927,23 @@ describe('the conflicts about records that never came to be, from before 0222', 
     const note = newId()
     const atSite = newId()
     const other = newId()
+    const time = newId()
+    const protocol = newId()
+    const protocolOfGone = newId()
+    const goneSite = newId()
+    const jobOfGone = newId()
     const customerReason =
       'Gelöscht nach dem Löschkonzept: ein Kunde, mit dem nichts mehr läuft, oder einer, der um das Löschen gebeten hat.'
+    const siteReason =
+      'Gelöscht nach dem Löschkonzept: ein Objekt eines gelöschten Kunden mit seinen Anlagen, dreißig Jahre nach dem letzten Protokoll oder Auftrag dort.'
 
     // What a deletion left in the log: the job and the site blacked out with
-    // the customer, another job by hand.
+    // the customer, another site with its own deletion, another job by hand.
     for (const [index, [table, record, reason]] of (
       [
         ['jobs', job, customerReason],
         ['sites', site, customerReason],
+        ['sites', goneSite, siteReason],
         ['jobs', otherJob, 'Auskunft der Person'],
       ] as const
     ).entries()) {
@@ -4954,6 +4962,14 @@ describe('the conflicts about records that never came to be, from before 0222', 
       )
     }
 
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation)
+         values ('${jobOfGone}', '${tenant.id}', gen_random_uuid(), '${goneSite}', 'project', 'completed', 'Gelöschter Auftrag');
+       commit;`,
+    )
+
     // The version first, as its key may come before that of its photo.
     for (const [entity, record, wanted] of [
       ['attachment_versions', version, { attachmentId: photo, fileName: 'vossberg.jpg' }],
@@ -4961,6 +4977,10 @@ describe('the conflicts about records that never came to be, from before 0222', 
       ['job_notes', note, { jobId: job, text: 'Vossberg' }],
       ['attachments', atSite, { siteId: site, title: 'Dach' }],
       ['job_notes', other, { jobId: otherJob, text: 'Nachbar' }],
+      // The time stays with the staff, a protocol until the site of its job goes.
+      ['time_entries', time, { jobId: job, note: 'Keller' }],
+      ['form_records', protocol, { jobId: job }],
+      ['form_records', protocolOfGone, { jobId: jobOfGone }],
     ] as const) {
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
@@ -4977,7 +4997,9 @@ describe('the conflicts about records that never came to be, from before 0222', 
     )
 
     expect(rows.toSorted((one, two) => one.record_id.localeCompare(two.record_id))).toEqual(
-      [atSite, other].toSorted().map((record) => ({ record_id: record, fields: ['name'] })),
+      [atSite, other, time, protocol]
+        .toSorted()
+        .map((record) => ({ record_id: record, fields: ['name'] })),
     )
   })
 })

@@ -126,5 +126,7 @@ export const syncConflicts = pgTable(
     readableByTheOwner(),
     // The list somebody actually opens: what is still open, newest first.
     index('sync_conflicts_open_idx').on(table.tenantId, table.resolvedAt, table.recordedAt),
+    // The conflicts about one record, which a deletion empties.
+    index('sync_conflicts_record_idx').on(table.tenantId, table.entity, table.recordId),
   ],
 )
