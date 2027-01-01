@@ -4983,12 +4983,22 @@ describe('the conflicts about records that never came to be, from before 0222', 
       ['form_records', protocolOfGone, { jobId: jobOfGone }],
     ] as const
 
+    const seen = { note: 'Vossberg, vorher' }
+    const server = { note: 'Vossberg, am Server' }
+
     for (const [entity, record, wanted] of conflicts) {
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                      wanted, seen, found, device_id, recorded_at)
-           values ($1, gen_random_uuid(), $2, $3, 'record_missing', '{name}', $4, '{}', '{}', 'tablet-a', now())`,
-        [tenant.id, entity, record, JSON.stringify(wanted)],
+           values ($1, gen_random_uuid(), $2, $3, 'record_missing', '{name}', $4, $5, $6, 'tablet-a', now())`,
+        [
+          tenant.id,
+          entity,
+          record,
+          JSON.stringify(wanted),
+          JSON.stringify(seen),
+          JSON.stringify(server),
+        ],
       )
     }
 
@@ -5007,8 +5017,8 @@ describe('the conflicts about records that never came to be, from before 0222', 
           record_id: record,
           fields: stay.includes(record) ? ['name'] : [],
           wanted: stay.includes(record) ? wanted : {},
-          seen: {},
-          found: {},
+          seen: stay.includes(record) ? seen : {},
+          found: stay.includes(record) ? server : {},
         })),
       ),
     )

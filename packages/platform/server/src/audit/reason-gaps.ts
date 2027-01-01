@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { applicationRoleName, auditWay, type AuditVocabulary } from '@opengewerk/platform-domain'
 
@@ -24,14 +24,37 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     .flatMap(codeFiles)
     .filter((path) => !/^(?:probe|test)-/.test(basename(path)))
     // A value set into a text has braces of its own.
-    .map((path) => code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$'))
-    .map((text) => ({ text, constants: [...text.matchAll(constant)] }))
-  const named = (constants: readonly RegExpMatchArray[], name: string) =>
-    constants.filter((match) => match[2] === name).map((match) => match[4] ?? '')
-  const exported = texts.flatMap(({ constants }) => constants.filter((match) => match[1]))
+    .map((path) => ({
+      path,
+      text: code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$'),
+    }))
+    .map((file) => ({ ...file, constants: [...file.text.matchAll(constant)] }))
 
-  const reasons = texts.flatMap(({ text, constants }) =>
-    [...text.matchAll(acting)].flatMap(([actor]) => {
+  /** What a name stands for in a file: a constant of its own, or of the file it is imported from. */
+  const named = ({ path, text, constants }: (typeof texts)[number], name: string): string[] => {
+    const found = new RegExp(
+      `\\bimport\\s*\\{[^}]*?\\b(?:(\\w+)\\s+as\\s+)?${name}\\s*[,}][^;'"]*['"]([^'"]+)['"]`,
+    ).exec(text)
+
+    if (!found) {
+      return constants.filter((match) => match[2] === name).map((match) => match[4] ?? '')
+    }
+
+    const [, original = name, from = ''] = found
+    const exported = texts.flatMap((file) =>
+      file.constants
+        .filter((match) => match[1] && match[2] === original)
+        .map((match) => ({ path: file.path, value: match[4] ?? '' })),
+    )
+    const source = join(dirname(path), from).replace(/\.js$/, '.ts')
+    const there = from.startsWith('.') ? exported.filter((match) => match.path === source) : []
+
+    // Through a package or an index, the file that holds it is not said.
+    return (there.length > 0 ? there : exported).map((match) => match.value)
+  }
+
+  const reasons = texts.flatMap((file) =>
+    [...file.text.matchAll(acting)].flatMap(([actor]) => {
       // A conflict of the sync has a reason too, and acts for nobody.
       if (!/\btenantId\b|\.\.\./.test(actor) || /\b(?:kind|fields):/.test(actor)) {
         return []
@@ -43,14 +66,7 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
         .filter((match) => match[1] === '')
         .map((match) => match[3] ?? '')
 
-      if (written.length > 0 || !/^\w+$/.test(value)) {
-        return written
-      }
-
-      // Of its own file, or of the one it is imported from.
-      return new RegExp(`\\bimport\\s*\\{[^}]*\\b${value}\\b[^}]*\\}`).test(text)
-        ? named(exported, value)
-        : named(constants, value)
+      return written.length > 0 || !/^\w+$/.test(value) ? written : named(file, value)
     }),
   )
 

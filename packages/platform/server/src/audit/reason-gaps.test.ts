@@ -56,11 +56,29 @@ describe('the reasons the code hands to a transaction', () => {
     ).toEqual(['cleanup'])
   })
 
-  it('come from the constant that is imported', () => {
+  it('come from the constant that is imported, of the file it is imported from', () => {
+    const others = {
+      'b.ts': "export const why = 'cleanup'",
+      'c.ts': "export const why = 'diagnostic'",
+    }
+
+    expect(
+      found({ ...others, 'a.ts': "import { why } from './b.js'\nrun({ tenantId, reason: why })" }),
+    ).toEqual(['cleanup'])
     expect(
       found({
-        'a.ts': "import { why } from './b.js'\nrun({ tenantId, reason: why })",
+        ...others,
+        'a.ts': "import { other, why as reason } from './b.js'\nrun({ tenantId, reason })",
+      }),
+    ).toEqual(['cleanup'])
+  })
+
+  it('come from every constant of the name where the import does not say the file', () => {
+    expect(
+      found({
+        'a.ts': "import { why } from './index.js'\nrun({ tenantId, reason: why })",
         'b.ts': "export const why = 'cleanup'",
+        'index.ts': "export * from './b.js'",
       }),
     ).toEqual(['cleanup'])
   })
