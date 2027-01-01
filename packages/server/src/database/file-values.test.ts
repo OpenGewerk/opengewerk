@@ -94,7 +94,11 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   // What the rules found in an e-invoice (#337). Its file is named by a column of its own.
   'received_invoices.findings': null,
   // What a device wanted and the server found for a record that changed in
-  // two places; a version of the archive never changes, so none is here.
+  // two places. A version of the archive that came back names its files in
+  // `wanted`, which the run over what nobody filed asks on its own
+  // (`take_unfiled_files`, opengewerk#1520); what the server found or the
+  // device had seen stands in a record, which names its file by a key. A file
+  // that goes with its record goes all the same.
   'sync_conflicts.found': null,
   'sync_conflicts.seen': null,
   'sync_conflicts.wanted': null,

@@ -154,6 +154,12 @@ export function fileSizeProblem(sizeBytes: number): string | null {
 export const unfiledFileDays = 30
 
 /**
+ * How long a conflict of the sync nobody has decided keeps the file it names
+ * from going, in days after it came (#1520); `take_unfiled_files` holds it.
+ */
+export const conflictFileDays = 180
+
+/**
  * After how many days a device sends a file again before it names it
  * (opengewerk#1388): the server may be about to let go of it by then. Well
  * below `unfiledFileDays`, so that what is named in the same exchange finds it.

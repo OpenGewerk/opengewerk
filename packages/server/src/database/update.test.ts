@@ -4797,6 +4797,44 @@ describe('the uploads from before 0208', () => {
     )
 
     expect(rows).toEqual([{ fresh: true, forced: true }])
+
+    // Under FORCE the owner reads the conflicts only through a policy: one that
+    // is open keeps the photo it names, and a file nothing names goes (#1520).
+    const wanted = 'cd'.repeat(32)
+    const unnamed = 'ef'.repeat(32)
+
+    await admin.query(
+      `insert into files (tenant_id, sha256, size_bytes, media_type, created_at)
+       select $1, hash, 3, 'image/png', now() - interval '90 days' from unnest($2::text[]) as hash`,
+      [tenant.id, [wanted, unnamed]],
+    )
+    await admin.query(
+      `insert into sync_conflicts
+         (tenant_id, operation_id, entity, record_id, reason, fields, wanted, seen, found, device_id, recorded_at)
+       values ($1, gen_random_uuid(), 'attachment_versions', gen_random_uuid(), 'record_missing',
+               array['attachmentId'], jsonb_build_object('sha256', $2::text), '{}', '{}', 'tablet-a', now())`,
+      [tenant.id, wanted],
+    )
+
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query("select set_config('app.tenant_id', $1, true)", [tenant.id])
+      await client.query('select take_unfiled_files($1, $2)', [
+        tenant.id,
+        [sha256, wanted, unnamed],
+      ])
+      await client.query('commit')
+    } finally {
+      client.release()
+    }
+
+    const { rows: left } = await admin.query<{ sha256: string }>(
+      'select sha256 from files order by sha256',
+    )
+
+    expect(left.map((row) => row.sha256)).toEqual([sha256, wanted])
   })
 })
 
@@ -4861,5 +4899,158 @@ describe('the records of time from before 0161', () => {
     expect(new Set(stamped.map((row) => row.written)).size).toBe(102)
     expect(await written()).toEqual(stamped)
     expect(await chain()).toEqual(logged)
+  })
+})
+
+/**
+ * 0222 empties the conflicts of earlier deletions about records that never
+ * came to be (GHSA-9fqg-2836-72wm): one that names a record a deletion
+ * emptied, and after it the version of a photo that names only the photo.
+ * Under FORCE, as an installation migrates.
+ */
+describe('the conflicts about records that never came to be, from before 0222', () => {
+  const before = () =>
+    readMigrationIndex().findIndex((entry) => entry.tag === '0222_conflicts_naming_erased_records')
+
+  it('keep no value of what a deletion emptied, and every other one keeps its own', async () => {
+    expect(before()).toBeGreaterThan(0)
+
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(before()))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const job = newId()
+    const otherJob = newId()
+    const site = newId()
+    const photo = newId()
+    const version = newId()
+    const note = newId()
+    const atSite = newId()
+    const other = newId()
+    const time = newId()
+    const protocol = newId()
+    const protocolOfGone = newId()
+    const goneSite = newId()
+    const jobOfGone = newId()
+    const takenBack = newId()
+    const itsVersion = newId()
+    const customerReason =
+      'Gelöscht nach dem Löschkonzept: ein Kunde, mit dem nichts mehr läuft, oder einer, der um das Löschen gebeten hat.'
+    const siteReason =
+      'Gelöscht nach dem Löschkonzept: ein Objekt eines gelöschten Kunden mit seinen Anlagen, dreißig Jahre nach dem letzten Protokoll oder Auftrag dort.'
+
+    // What a deletion left in the log: the job and the site blacked out with
+    // the customer, another site with its own deletion, another job by hand.
+    for (const [index, [table, record, reason]] of (
+      [
+        ['jobs', job, customerReason],
+        ['sites', site, customerReason],
+        ['sites', goneSite, siteReason],
+        ['jobs', otherJob, 'Auskunft der Person'],
+      ] as const
+    ).entries()) {
+      const entry = newId()
+
+      await admin.query(
+        `begin;
+         set local session_replication_role = replica;
+         insert into audit_entries (id, tenant_id, change_id, table_name, record_id, operation, field,
+                                    new_value, sequence, hash, database_role)
+           values ('${entry}', '${tenant.id}', gen_random_uuid(), '${table}', '${record}', 'insert',
+                   'notes', '"Alt"', ${String(1000 + index)}, 'hash', 'opengewerk_app');
+         insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+           values ('${tenant.id}', '${entry}', 'new', '${reason}', 'lena');
+         commit;`,
+      )
+    }
+
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation)
+         values ('${jobOfGone}', '${tenant.id}', gen_random_uuid(), '${goneSite}', 'project', 'completed', 'Gelöschter Auftrag');
+       commit;`,
+    )
+
+    // The version first, as its key may come before that of its photo.
+    const conflicts = [
+      ['attachment_versions', version, { attachmentId: photo, fileName: 'vossberg.jpg' }],
+      ['attachments', photo, { jobId: job, title: 'Vossberg' }],
+      ['job_notes', note, { jobId: job, text: 'Vossberg' }],
+      // Its second change, which names nothing by itself.
+      ['job_notes', note, { text: 'Dann Vossberg' }],
+      ['attachments', atSite, { siteId: site, title: 'Dach' }],
+      ['job_notes', other, { jobId: otherJob, text: 'Nachbar' }],
+      // The time stays with the staff, a protocol until the site of its job goes.
+      ['time_entries', time, { jobId: job, note: 'Keller' }],
+      ['form_records', protocol, { jobId: job }],
+      ['form_records', protocolOfGone, { jobId: jobOfGone }],
+      // Taken back on the device before it was sent.
+      ['attachments', takenBack, { jobId: otherJob, title: 'Nachbar' }],
+      ['attachment_versions', itsVersion, { attachmentId: takenBack, fileName: 'nachbar.jpg' }],
+    ] as const
+
+    const seen = { note: 'Vossberg, vorher' }
+    const server = { note: 'Vossberg, am Server' }
+
+    for (const [entity, record, wanted] of conflicts) {
+      await admin.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, recorded_at)
+           values ($1, gen_random_uuid(), $2, $3, 'record_missing', '{name}', $4, $5, $6, 'tablet-a', now())`,
+        [
+          tenant.id,
+          entity,
+          record,
+          JSON.stringify(wanted),
+          JSON.stringify(seen),
+          JSON.stringify(server),
+        ],
+      )
+    }
+
+    // A refused deletion as 0.11.0 wrote it, which says nothing of a deletion under the concept.
+    await admin.query(
+      `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                   wanted, seen, found, device_id, recorded_at)
+         values ($1, gen_random_uuid(), 'attachments', $2, 'record_missing', '{}', '{}', '{}', '{}',
+                 'tablet-a', '2026-12-01T08:30:00.5+01:00')`,
+      [tenant.id, takenBack],
+    )
+
+    await runMigrations(ownerDatabaseUrl())
+
+    const deletions = await admin.query(
+      `delete from sync_conflicts where wanted ? 'deletedAt' returning record_id, fields, wanted, seen, found`,
+    )
+
+    expect(deletions.rows).toEqual([
+      {
+        record_id: takenBack,
+        fields: [],
+        wanted: { deletedAt: '2026-12-01T07:30:00.500Z' },
+        seen: {},
+        found: {},
+      },
+    ])
+
+    const { rows } = await admin.query<{ record_id: string }>(
+      'select record_id, fields, wanted, seen, found from sync_conflicts',
+    )
+    const inOrder = <Row extends { readonly record_id: string }>(list: readonly Row[]) =>
+      list.toSorted((one, two) => one.record_id.localeCompare(two.record_id))
+    const stay: readonly string[] = [atSite, other, time, protocol, takenBack, itsVersion]
+
+    expect(inOrder(rows)).toEqual(
+      inOrder(
+        conflicts.map(([, record, wanted]) => ({
+          record_id: record,
+          fields: stay.includes(record) ? ['name'] : [],
+          wanted: stay.includes(record) ? wanted : {},
+          seen: stay.includes(record) ? seen : {},
+          found: stay.includes(record) ? server : {},
+        })),
+      ),
+    )
   })
 })

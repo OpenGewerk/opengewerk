@@ -1,5 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { relative, sep } from 'node:path'
+
+import { code, codeFiles } from '../source-code.js'
 
 // The sealed credentials are read and written in one place, the store. A
 // route that read the table itself could hand the sealed value to a browser,
@@ -7,19 +9,6 @@ import { join, relative, sep } from 'node:path'
 // names the files of an application that could do either, so that a test of
 // the application holds the list to the folder its store lives in, before it
 // happens rather than after.
-
-/** The code of an application under a folder, without its tests. */
-function codeFiles(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name)
-
-    if (entry.isDirectory()) {
-      return codeFiles(path)
-    }
-
-    return entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts') ? [path] : []
-  })
-}
 
 const schemaModule = "'[^']*schema(?:/[^']*)?'"
 
@@ -30,14 +19,6 @@ const named = new RegExp(
 
 /** `import * as schema from '.../schema/...'`, which reaches every table through the name. */
 const namespace = new RegExp(`import\\s*\\*\\s*as\\s+(\\w+)\\s+from\\s*${schemaModule}`, 'g')
-
-/**
- * The text without its comments. An import written out in a comment imports
- * nothing, and this file has one.
- */
-function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-}
 
 function touches(text: string): boolean {
   const statements = code(text)

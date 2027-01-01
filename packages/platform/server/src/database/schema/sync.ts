@@ -18,7 +18,7 @@ import {
 } from 'drizzle-orm/pg-core'
 
 import { primaryId, timestamps, transactionId } from './columns.js'
-import { tenantIsolation, writtenByTriggerOnly } from './rls.js'
+import { readableByTheOwner, tenantIsolation, writtenByTriggerOnly } from './rls.js'
 import { tenantColumn } from './tenants.js'
 
 export const operationOutcome = pgEnum('operation_outcome', operationOutcomes)
@@ -122,7 +122,11 @@ export const syncConflicts = pgTable(
   },
   (table) => [
     tenantIsolation(table.tenantId),
+    // `take_unfiled_files` asks as the owner which file an open one names (#1520).
+    readableByTheOwner(),
     // The list somebody actually opens: what is still open, newest first.
     index('sync_conflicts_open_idx').on(table.tenantId, table.resolvedAt, table.recordedAt),
+    // The conflicts about one record, which a deletion empties.
+    index('sync_conflicts_record_idx').on(table.tenantId, table.entity, table.recordId),
   ],
 )

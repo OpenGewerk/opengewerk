@@ -3,6 +3,7 @@ import {
   primaryId,
   reference,
   syncColumns,
+  readableByTheOwner,
   tenantIsolation,
   timestamps,
 } from '@opengewerk/platform-server'
@@ -85,6 +86,8 @@ export const jobs = pgTable(
   },
   (table) => [
     tenantIsolation(table.tenantId),
+    // `conflict_of_an_erasure` asks as the owner where a record belongs.
+    readableByTheOwner(),
     unique('jobs_tenant_id_key').on(table.tenantId, table.id),
     foreignKey({
       columns: [table.tenantId, table.customerId],

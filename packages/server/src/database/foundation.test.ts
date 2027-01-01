@@ -128,6 +128,7 @@ describe('the foundation in this database', () => {
         'tenant_parameters.mail_asked_again',
         // A conflict about a record a deletion emptied keeps none of its
         // values (GHSA-6c73-4mm5-wv3m).
+        'sync_conflicts.conflicts_follow_an_emptied_one',
         'sync_conflicts.conflicts_of_erased_records_kept_empty',
         // A mail keeps which customers and sites it is about when it is
         // written, which a deletion reads (opengewerk#1215).

@@ -2151,6 +2151,340 @@ describe('deleting a customer (#845)', () => {
     ).not.toContain(family)
   })
 
+  /** A conflict about a record the phone of Tom wanted to create and the server refused. */
+  async function refused(
+    entity: string,
+    wanted: Readonly<Record<string, string>>,
+    recordId: string = newId(),
+  ) {
+    await asApplication(
+      `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                   wanted, seen, found, device_id, user_id, recorded_at)
+         values ('${north}', uuidv7(), '${entity}', '${recordId}', 'record_missing', '{name}',
+                 '${JSON.stringify(wanted)}', '{}', '{}', 'telefon-tom', 'tom', now())
+       returning id`,
+      'tom',
+    )
+
+    return recordId
+  }
+
+  // Such a record has no row the deletion could touch: what the device wanted to
+  // write names the customer, or another record that never came to be and does
+  // (GHSA-9fqg-2836-72wm).
+  it('empties a conflict that came before the one of what it names, over more than one step', async () => {
+    const { family, customer } = await vossberg()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const [photo, job] = [newId(), newId()]
+    const version = await refused('attachment_versions', {
+      attachmentId: photo,
+      fileName: `${family}.jpg`,
+    })
+    const neighbours = await refused('attachment_versions', {
+      attachmentId: newId(),
+      fileName: 'Nachbar.jpg',
+    })
+
+    await refused('attachments', { jobId: job, name: family }, photo)
+    expect((await keptOf(version, 'attachment_versions'))[0]?.kept).toContain(family)
+
+    // Only the job names the customer, and came last.
+    await refused('jobs', { customerId: customer, name: family }, job)
+
+    for (const [recordId, entity] of [
+      [version, 'attachment_versions'],
+      [photo, 'attachments'],
+      [job, 'jobs'],
+    ] as const) {
+      expect(await keptOf(recordId, entity), entity).toEqual([{ fields: [], kept: '{}{}{}' }])
+    }
+    expect((await keptOf(neighbours, 'attachment_versions'))[0]?.kept).toContain('Nachbar')
+  })
+
+  it('empties every change to a record that never came to be, whichever came first', async () => {
+    const { family, customer, job } = await vossberg()
+    const changed = async () => {
+      const [note, later] = [newId(), newId()]
+
+      // The second change names nothing by itself.
+      await refused('job_notes', { jobId: job, text: family }, note)
+      await refused('job_notes', { text: `Dann ${family}` }, note)
+      await refused('job_notes', { text: `Dann ${family}` }, later)
+      await refused('job_notes', { jobId: job, text: family }, later)
+
+      return [note, later]
+    }
+    const neighbours = await refused('job_notes', { text: 'Nachbar' })
+    const before = await changed()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const note of [...before, ...(await changed())]) {
+      expect(await keptOf(note, 'job_notes')).toEqual([
+        { fields: [], kept: '{}{}{}' },
+        { fields: [], kept: '{}{}{}' },
+      ])
+    }
+    expect((await keptOf(neighbours, 'job_notes'))[0]?.kept).toContain('Nachbar')
+  })
+
+  it('leaves the change of a protocol that names an installation there is, whatever another one names', async () => {
+    const { customer, site } = await vossberg()
+    const installation = (
+      await admin.query<{ id: string }>('select id from installations where site_id = $1', [site])
+    ).rows[0]?.id
+    const values = async () => {
+      const protocol = newId()
+      const job = await refused('jobs', { customerId: customer })
+
+      await refused(
+        'form_records',
+        { installationId: installation ?? '', note: 'Messwert' },
+        protocol,
+      )
+      await refused('form_records', { jobId: job }, protocol)
+
+      return protocol
+    }
+    const before = await values()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const protocol of [before, await values()]) {
+      const kept = (await keptOf(protocol, 'form_records')).map((conflict) => conflict.kept)
+
+      expect(kept.toSorted()).toEqual([expect.stringContaining('Messwert'), '{}{}{}'])
+    }
+  })
+
+  it('empties the conflicts about records that never came to be and name what it empties, before and after it', async () => {
+    const { family, customer, site, job } = await vossberg()
+    const neighbour = newId<'customer'>()
+    const handedOn = newId<'site'>()
+    const access = newId()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name)
+         values ('${neighbour}', '${north}', 'private', 'Ingrid Nachbar');
+       insert into sites (id, tenant_id, customer_id, designation)
+         values ('${handedOn}', '${north}', '${customer}', 'Gartenhaus');
+       insert into site_accesses (id, tenant_id, site_id, designation)
+         values ('${access}', '${north}', '${site}', 'Kellertür');
+       commit;`,
+    )
+
+    const refusedOnes = async () => {
+      const photo = await refused('attachments', { jobId: job, name: `Keller ${family}` })
+      const [moved, followed] = [newId(), newId()]
+
+      await admin.query(
+        `begin;
+         set local app.user_id = 'bruno';
+         insert into jobs (id, tenant_id, customer_id, kind, status, designation)
+           values ('${moved}', '${north}', '${neighbour}', 'project', 'active', 'Garage'),
+                  ('${followed}', '${north}', '${neighbour}', 'project', 'active', 'Garage');
+         commit;`,
+      )
+
+      return {
+        gone: [
+          [photo, 'attachments'],
+          [
+            await refused('attachment_versions', {
+              attachmentId: photo,
+              fileName: `${family}.jpg`,
+            }),
+            'attachment_versions',
+          ],
+          [await refused('contacts', { customerId: customer, familyName: family }), 'contacts'],
+          // At his site, which stands on without them.
+          [await refused('contacts', { siteId: site, familyName: family }), 'contacts'],
+          [await refused('site_accesses', { siteId: site, hint: family }), 'site_accesses'],
+          [await refused('tasks', { siteId: site, title: family }), 'tasks'],
+          [await refused('jobs', { customerId: customer, name: family }, moved), 'jobs'],
+        ],
+        stay: [
+          // One there is goes with its own customer.
+          [await refused('jobs', { predecessorJobId: job, name: 'Nachbar' }, followed), 'jobs'],
+          // The site stands on, and may go to another customer.
+          [await refused('attachments', { siteId: site, name: 'Dach' }), 'attachments'],
+          [await refused('contacts', { customerId: neighbour, familyName: 'Nachbar' }), 'contacts'],
+          // Who saw a way in stays until the site goes.
+          [
+            await refused('site_access_reveals', { siteAccessId: access, name: 'Dach' }),
+            'site_access_reveals',
+          ],
+          // A text somebody wrote names nothing, whatever it reads.
+          [
+            await refused('contacts', {
+              customerId: neighbour,
+              givenName: customer,
+              familyName: 'Nachbar',
+            }),
+            'contacts',
+          ],
+        ],
+      } as const
+    }
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const after = await refusedOnes()
+
+    // The site went to somebody else meanwhile, and so do its contacts.
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       update sites set customer_id = '${neighbour}' where id = '${handedOn}';
+       commit;`,
+    )
+
+    const ofNeighbour = await refused('contacts', { siteId: handedOn, familyName: 'Nachbar' })
+
+    expect(await keptOf(ofNeighbour, 'contacts')).toEqual([
+      { fields: ['name'], kept: expect.stringContaining('Nachbar') as string },
+    ])
+
+    for (const [recordId, entity] of [...before.gone, ...after.gone]) {
+      expect(await keptOf(recordId, entity), entity).toEqual([{ fields: [], kept: '{}{}{}' }])
+    }
+    for (const [recordId, entity] of [...before.stay, ...after.stay]) {
+      expect(await keptOf(recordId, entity), entity).toEqual([
+        { fields: ['name'], kept: expect.stringMatching(/Dach|Nachbar/) as string },
+      ])
+    }
+  })
+
+  // Every kind a device holds that points at a customer or a job: a new one is
+  // named here, on the side the deletion of the customer puts its records.
+  it('leaves the conflicts of the kinds whose records stand after the customer, before and after it', async () => {
+    const { customer, job } = await vossberg()
+    const { rows } = await admin.query<{ entity: string; names: string; field: string }>(
+      `select distinct k.conrelid::regclass::text as entity, k.confrelid::regclass::text as names,
+              a.attname as field
+         from pg_constraint k
+         join pg_attribute a on a.attrelid = k.conrelid and a.attnum = any(k.conkey)
+        where k.contype = 'f' and k.confrelid in ('customers'::regclass, 'jobs'::regclass)
+          and a.attname <> 'tenant_id'`,
+    )
+    const held = new Set<string>(syncEntities)
+    const kinds = rows.filter(({ entity }) => held.has(entity))
+    const refusedOnes = () =>
+      Promise.all(
+        kinds.map(async ({ entity, names, field }) => ({
+          entity,
+          named: names === 'jobs' ? job : customer,
+          recordId: await refused(entity, {
+            [field.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())]:
+              names === 'jobs' ? job : customer,
+          }),
+        })),
+      )
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const conflicts of [before, await refusedOnes()]) {
+      const stays = new Set<string>()
+      const goes = new Set<string>()
+
+      for (const { entity, named, recordId } of conflicts) {
+        const rows = await keptOf(recordId, entity)
+
+        expect(rows, entity).toHaveLength(1)
+
+        if (rows[0]?.kept === '{}{}{}') {
+          goes.add(entity)
+        } else {
+          expect(rows[0]?.kept, entity).toContain(named)
+          stays.add(entity)
+        }
+      }
+
+      expect([...stays].sort()).toEqual([
+        'cash_notes',
+        'defects',
+        'form_records',
+        'job_assignments',
+        'stock_movements',
+        'time_entries',
+      ])
+      expect([...goes].sort()).toEqual([
+        'appointments',
+        'attachments',
+        'contacts',
+        'customer_tags',
+        'documents',
+        'early_start_requests',
+        'job_notes',
+        'jobs',
+        'sites',
+        'tasks',
+      ])
+    }
+  })
+
+  // The job somebody made on call was refused, and with it the protocol and the
+  // defect: those at an installation there is stay with that one.
+  it('leaves a protocol at an installation whose job never came to be, and takes one at nothing else', async () => {
+    const { customer, site } = await vossberg()
+    const installation = newId<'installation'>()
+    const defects = [newId(), newId()]
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${installation}', '${north}', '${site}', 'meter_cabinet', 'Zählerschrank');
+       insert into defects (id, tenant_id, installation_id, description, reported_at)
+         values ('${defects.join(`', '${north}', '${installation}', 'Abdeckung fehlt', now()), ('`)}',
+                 '${north}', '${installation}', 'Abdeckung fehlt', now());
+       commit;`,
+    )
+
+    const refusedOnes = async () => {
+      const jobId = await refused('jobs', { customerId: customer })
+
+      return {
+        stay: [
+          [await refused('form_records', { jobId, installationId: installation }), 'form_records'],
+          [await refused('defects', { jobId, installationId: installation }), 'defects'],
+          // One there is, which was to go to the job: only what changes is sent.
+          [await refused('defects', { jobId, title: installation }, defects.pop()), 'defects'],
+        ],
+        gone: [
+          [await refused('form_records', { jobId }), 'form_records'],
+          [await refused('defects', { jobId, installationId: newId() }), 'defects'],
+          // Named in a text alone.
+          [await refused('defects', { jobId, title: installation }), 'defects'],
+        ],
+      } as const
+    }
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const { stay, gone } of [before, await refusedOnes()]) {
+      for (const [recordId, entity] of stay) {
+        expect((await keptOf(recordId, entity))[0]?.kept, entity).toContain(installation)
+      }
+      for (const [recordId, entity] of gone) {
+        expect((await keptOf(recordId, entity))[0]?.kept, entity).toBe('{}{}{}')
+      }
+    }
+  })
+
   /** A conflict of the phone of Tom about a record, written as a transmission writes it. */
   function conflictOf(recordId: string, entity = 'customers', named = 'Ingrid Vossberg') {
     return asApplication(

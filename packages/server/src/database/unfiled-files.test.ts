@@ -9,6 +9,8 @@ import {
   fileRowFor,
   FileStore,
   newId,
+  noFileStorage,
+  type SeesEveryRow,
   StoredFileMissingError,
   sweepFiles,
   takeUnfiledFiles,
@@ -16,7 +18,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Pool, PoolClient } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { waitingFor } from '../api/test-hold.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from './test-database.js'
@@ -240,6 +242,81 @@ describe('a file nobody filed (#1388)', () => {
     expect(await kept()).toEqual([file])
   })
 
+  it('stays as long as a conflict of the sync that names it is open, its preview as well (#1520)', async () => {
+    const photo = await stored('foto', 40, { anna: 40 })
+    const preview = await stored('vorschau', 40, { anna: 40 })
+    const written = await stored('im text', 40, { anna: 40 })
+    const decided = await stored('entschieden', 40, { anna: 40 })
+    const elsewhere = await stored('anderer betrieb', 40, { anna: 40 })
+
+    await conflictAbout({ sha256: photo, previewSha256: preview })
+    // A value of JSON travels as its text.
+    await conflictAbout({ values: JSON.stringify({ photo: { sha256: written } }) })
+    await conflictAbout({ sha256: decided, previewSha256: null }, { resolved: true })
+    await conflictAbout({ sha256: elsewhere }, { of: await newTenant('Elektro West GmbH') })
+
+    expect(await takeUnfiledFiles(database)).toBe(2)
+    expect((await kept()).toSorted()).toEqual([photo, preview, written].toSorted())
+
+    await admin.query('update sync_conflicts set resolved_at = now() where tenant_id = $1', [
+      tenant,
+    ])
+    expect(await takeUnfiledFiles(database)).toBe(3)
+    expect(await kept()).toEqual([])
+  })
+
+  // Only the same person at the same device can decide it: with a lost phone
+  // nobody ever does.
+  it('goes half a year after the conflict came, by the clock of the server, also undecided (#1520)', async () => {
+    const waiting = await stored('wartet', 200, { anna: 200 })
+    const forgotten = await stored('vergessen', 200, { anna: 200 })
+
+    await conflictAbout({ sha256: waiting }, { days: 179 })
+    await conflictAbout({ sha256: forgotten }, { days: 181 })
+
+    expect(await takeUnfiledFiles(database)).toBe(1)
+    expect(await kept()).toEqual([waiting])
+  })
+
+  it('is not even looked at where the application first opens the rows its own policies close (#1521)', async () => {
+    const filed = await stored('abgelegt', 40, { anna: 40 })
+
+    await naming(filed)
+    // Like the areas of an application: closed to whoever does not say which.
+    await admin.query(
+      `create policy "probe_within" on bank_statements as restrictive for select to opengewerk_app
+         using (current_setting('app.probe_within', true) = 'on')`,
+    )
+
+    const lookedAt = async (seesEveryRow?: SeesEveryRow) => {
+      const asked = vi.spyOn(database, 'forTenant')
+
+      try {
+        await sweepFiles(database, noFileStorage, seesEveryRow)
+
+        const answers = (await Promise.all(
+          asked.mock.results.map((result) => result.value as unknown),
+        )) as readonly { readonly hashes: readonly string[] }[]
+
+        // The tests before this one left files of other businesses there.
+        return answers.flatMap((answer) => answer.hashes).filter((hash) => hash === filed)
+      } finally {
+        asked.mockRestore()
+      }
+    }
+
+    try {
+      expect(await lookedAt()).toEqual([filed])
+      expect(
+        await lookedAt((tx) => tx.execute(sql`select set_config('app.probe_within', 'on', true)`)),
+      ).toEqual([])
+    } finally {
+      await admin.query('drop policy "probe_within" on bank_statements')
+    }
+
+    expect(await kept()).toEqual([filed])
+  })
+
   it('stays when a key names it, by its hash or by its id, and is not even looked at', async () => {
     const statement = await stored('auszug', unfiledFileDays + 1)
     const logo = await stored('logo', unfiledFileDays + 1)
@@ -454,6 +531,25 @@ describe('the columns that name a file', () => {
     expect(rows).toEqual([])
   })
 })
+
+/** A version of a file a device wanted to write, and the server handed back. */
+async function conflictAbout(
+  wanted: Readonly<Record<string, string | null>>,
+  {
+    of = tenant,
+    resolved = false,
+    days = 0,
+  }: { readonly of?: TenantId; readonly resolved?: boolean; readonly days?: number } = {},
+): Promise<void> {
+  await admin.query(
+    `insert into sync_conflicts
+       (tenant_id, operation_id, entity, record_id, reason, fields, wanted, seen, found, device_id,
+        recorded_at, resolved_at, created_at)
+     values ($1, $2, 'attachment_versions', $3, 'record_missing', array['attachmentId'], $4, '{}', '{}',
+             'tablet-a', now(), $5, now() - make_interval(days => $6))`,
+    [of, newId(), newId(), JSON.stringify(wanted), resolved ? new Date() : null, days],
+  )
+}
 
 /** A bank statement that came from the file, the shortest record that names one by its hash. */
 async function naming(sha256: string, of: TenantId = tenant): Promise<void> {

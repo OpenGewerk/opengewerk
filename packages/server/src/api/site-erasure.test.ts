@@ -615,6 +615,215 @@ describe('deleting a site (#848)', () => {
     ).toEqual([{ title: 'Stecker', sha256: sha }])
   })
 
+  // A conflict goes where the deletion would have taken the record, had the
+  // server taken it: what stands after the site keeps its own (GHSA-9fqg-2836-72wm).
+  it('leaves the conflicts of what stands after it, though they name what goes, before and after it', async () => {
+    const { customer, site } = await hollberg()
+    const other = await bare(null)
+    const keyOf = async (text: string) =>
+      (await admin.query<{ id: string }>(text, [site])).rows[0]?.id ?? ''
+    const job = await keyOf('select id from jobs where site_id = $1')
+    const cabinet = await keyOf('select id from installations where site_id = $1')
+    const appliance = await keyOf('select id from appliances where site_id = $1')
+    const access = await keyOf('select id from site_accesses where site_id = $1')
+    const defect = await keyOf(
+      'select d.id from defects d join installations i on i.id = d.installation_id where i.site_id = $1',
+    )
+    const [theirJob, theirDocument, theirPhoto, elsewhere, jobHere, jobThere] = [
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+      uuid(),
+    ]
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${elsewhere}', '${north}', '${other.site}', 'meter_cabinet', 'Zählerschrank');
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation)
+         values ('${theirJob}', '${north}', '${other.customer}', '${other.site}', 'project', 'active', 'Halle'),
+                ('${jobThere}', '${north}', '${other.customer}', '${other.site}', 'project', 'active', 'Tor');
+       insert into documents (id, tenant_id, customer_id, kind, status, document_date)
+         values ('${theirDocument}', '${north}', '${other.customer}', 'quote', 'draft', '${today}');
+       insert into attachments (id, tenant_id, site_id, title)
+         values ('${theirPhoto}', '${north}', '${other.site}', 'Dach');
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation, created_at)
+         values ('${jobHere}', '${north}', '${other.customer}', '${site}', 'project', 'completed', 'Halle', '1993-01-10');
+       commit;`,
+    )
+
+    const conflict = async (entity: string, wanted: object, recordId = uuid()) => {
+      const { rows } = await admin.query<{ id: string }>(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, gen_random_uuid(), $2, $3, 'changed_elsewhere', '{title}', $4, '{"title":"Vorher"}',
+                   '{"title":"Am Server"}', 'telefon-tom', 'tom', now())
+         returning id`,
+        [north, entity, recordId, JSON.stringify({ ...wanted, title: 'Haustür' })],
+      )
+
+      return [rows[0]?.id ?? '', entity] as const
+    }
+    const conflicts = async (photo = uuid()) => ({
+      gone: [
+        await conflict('attachments', { applianceId: appliance }),
+        // The key as another device may write it.
+        await conflict('attachments', { installationId: cabinet.toUpperCase() }),
+        await conflict('attachments', { jobId: job, defectId: defect }),
+        await conflict('tasks', { jobId: jobHere }),
+        // A second change names nothing by itself, and goes with the first.
+        await conflict('attachments', { siteId: site }, photo),
+        await conflict('attachments', {}, photo),
+        // The way in itself went with the customer already.
+        await conflict('site_access_reveals', { siteAccessId: access }),
+        // Nothing of them comes up with their customer later.
+        await conflict('jobs', { customerId: other.customer, siteId: site }),
+      ],
+      stay: [
+        // What there is, and goes with its customer or its own site.
+        await conflict('jobs', { siteId: site }, theirJob),
+        await conflict('jobs', { installationId: cabinet }, theirJob),
+        await conflict('documents', { siteId: site }, theirDocument),
+        await conflict('attachments', { applianceId: appliance }, theirPhoto),
+        // A photo belongs to one site, as its file does (#817).
+        await conflict('attachments', { siteId: other.site, applianceId: appliance }),
+        await conflict('attachments', { installationId: elsewhere, applianceId: appliance }),
+        await conflict('attachments', { jobId: jobThere, defectId: defect }),
+        await conflict('installations', { siteId: other.site, pvSystemId: cabinet }),
+        await conflict('attachments', {}),
+      ],
+    })
+    const before = await conflicts()
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    for (const { gone, stay } of [before, await conflicts()]) {
+      for (const [list, whole] of [
+        [gone, false],
+        [stay, true],
+      ] as const) {
+        for (const [index, [id, entity]] of list.entries()) {
+          const { rows } = await admin.query(
+            `select fields, wanted ->> 'title' as wanted, seen, found from sync_conflicts where id = $1`,
+            [id],
+          )
+
+          expect(rows, `${entity} ${String(index)}`).toEqual([
+            whole
+              ? {
+                  fields: ['title'],
+                  wanted: 'Haustür',
+                  seen: { title: 'Vorher' },
+                  found: { title: 'Am Server' },
+                }
+              : { fields: [], wanted: null, seen: {}, found: {} },
+          ])
+        }
+      }
+    }
+  })
+
+  // The server refused the photo, so there is no row the deletion could touch;
+  // what the device wanted to write names the site (GHSA-9fqg-2836-72wm).
+  it('empties the conflicts about records that never came to be at it, before and after it', async () => {
+    const { customer, site } = await hollberg()
+    const { rows: jobs } = await admin.query<{ id: string }>(
+      'select id from jobs where site_id = $1',
+      [site],
+    )
+    const job = jobs[0]?.id
+    const other = await bare(null)
+    // Of somebody else, from when the site was theirs.
+    const otherJob = uuid()
+    const elsewhere = uuid()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${elsewhere}', '${north}', '${other.site}', 'meter_cabinet', 'Zählerschrank');
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation, created_at)
+         values ('${otherJob}', '${north}', '${other.customer}', '${site}', 'project', 'completed', 'Halle', '1993-01-10');
+       commit;`,
+    )
+    const refused = async (entity: string, wanted: object) => {
+      const recordId = uuid()
+
+      await asApplication(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ('${north}', gen_random_uuid(), '${entity}', '${recordId}', 'record_missing', '{title}',
+                   '${JSON.stringify({ ...wanted, title: 'Haustür' })}', '{}', '{}', 'telefon-tom', 'tom', now())`,
+        'tom',
+      )
+
+      return recordId
+    }
+    const emptied = async (ids: readonly string[]) =>
+      (
+        await admin.query<{ record_id: string }>(
+          "select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'",
+          [ids],
+        )
+      ).rows
+        .map((row) => row.record_id)
+        .toSorted()
+    const refusedOnes = async () => ({
+      gone: [
+        await refused('attachments', { siteId: site }),
+        // By the job alone, as their records go with the site of the job.
+        await refused('defects', { jobId: job }),
+        await refused('form_records', { jobId: job }),
+        await refused('form_records', { jobId: otherJob }),
+      ],
+      stay: [
+        await refused('attachments', { siteId: other.site }),
+        // The time of the staff, and what stays with the job.
+        await refused('time_entries', { jobId: otherJob }),
+        await refused('job_notes', { jobId: otherJob }),
+        // Also where it names nothing but a job there that never came to be.
+        await refused('time_entries', { jobId: await refused('jobs', { siteId: site }) }),
+        await refused('defects', {
+          jobId: await refused('jobs', { siteId: site }),
+          installationId: elsewhere,
+        }),
+      ],
+    })
+    // Each with its values, one row for each.
+    const kept = async (ids: readonly string[]) =>
+      (
+        await admin.query<{ record_id: string }>(
+          "select record_id from sync_conflicts where record_id = any($1) and wanted ->> 'title' = 'Haustür'",
+          [ids],
+        )
+      ).rows
+        .map((row) => row.record_id)
+        .toSorted()
+    const before = await refusedOnes()
+
+    await deleteCustomer(customer)
+    expect(await emptied([...before.gone, ...before.stay])).toEqual([])
+
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    const after = await refusedOnes()
+
+    expect(await emptied([...before.gone, ...before.stay, ...after.gone, ...after.stay])).toEqual(
+      [...before.gone, ...after.gone].toSorted(),
+    )
+    expect(await kept([...before.gone, ...before.stay, ...after.gone, ...after.stay])).toEqual(
+      [...before.stay, ...after.stay].toSorted(),
+    )
+  })
+
   // A transmission that changes a task at the site locks it before its first
   // write (#1208); the deletion locks the tasks it empties before its own.
   it('locks the tasks it empties before it writes, beside a transmission that holds one (#1208)', async () => {

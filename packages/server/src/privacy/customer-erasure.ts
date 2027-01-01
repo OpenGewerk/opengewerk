@@ -616,8 +616,22 @@ export const redactedAtOnce = 500
  * It stays, open or resolved, as a device gets one about a record it may not
  * see: without fields and values. The entity of a conflict is the name of its
  * table.
+ *
+ * A record the server refused to create has no row a deletion could touch, and
+ * what the device wanted to write names the customer's job all the same
+ * (GHSA-9fqg-2836-72wm). So the conflicts that name a record that went are
+ * looked at, and after them those about a record whose conflict went: the
+ * version of a photo names the photo, and only that names the job; a second
+ * change to a note names nothing at all
+ * (`empty_conflicts_after`). Which of them go, `conflict_of_an_erasure` says,
+ * which a conflict that comes later is asked as well. It reads the log, so the
+ * values are blacked out before.
  */
-async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]): Promise<void> {
+async function emptyConflicts(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  touched: readonly Touched[],
+): Promise<void> {
   for (const { table, ids: recordIds } of touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
       await tx
@@ -634,6 +648,18 @@ async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]
         )
     }
   }
+
+  // The jobs at a site stay when it goes, and tell where a defect was.
+  const sites = touched.filter(({ table }) => table === 'sites').flatMap((entry) => entry.ids)
+  const jobsThere = await ids(
+    tx,
+    sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
+  )
+
+  await tx.execute(
+    sql`select empty_conflicts_after(
+      ${tenantId}, ${sql.param([...touched.flatMap((entry) => entry.ids), ...jobsThere])}::text[])`,
+  )
 }
 
 /**
@@ -656,8 +682,6 @@ export async function redactRecords(
   },
 ): Promise<number> {
   let count = 0
-
-  await emptyConflicts(tx, input.touched)
 
   for (const { table, ids: recordIds } of input.touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
@@ -690,6 +714,8 @@ export async function redactRecords(
       count += sides.length
     }
   }
+
+  await emptyConflicts(tx, input.tenantId, input.touched)
 
   return count
 }

@@ -490,6 +490,34 @@ describe('applying what a device queued up', () => {
     expect(kept?.found).toEqual({})
   })
 
+  it('keeps no conflict of a refused change or create without a field', async () => {
+    const recordId = newId<'note'>()
+    const answer = await send(north.id, [
+      operation({ entity: 'notes', recordId, kind: 'update', patches: [] }),
+      operation({ entity: 'stamps', recordId, kind: 'create', patches: [] }),
+      operation({
+        entity: 'notes',
+        recordId,
+        kind: 'update',
+        patches: [{ field: 'text', to: 'Zähler ablesen' }],
+      }),
+    ])
+
+    expect(outcomes(answer)).toEqual([
+      { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
+      { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
+      { outcome: 'conflict', reason: 'record_missing', fields: [] },
+    ])
+
+    const listed = await inTenant(north.id, (tx) =>
+      openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync),
+    )
+
+    expect(
+      listed.filter((conflict) => conflict.recordId === recordId).map(({ wanted }) => wanted),
+    ).toEqual([{ text: 'Zähler ablesen' }])
+  })
+
   // A change or a deletion of a record the person may not see is answered as
   // one of a record that is not there (GHSA-qg23-8ww6-j93h): not applied,
   // nothing of the server in its conflict, and the same answer whatever the
@@ -2036,7 +2064,11 @@ describe('applying what a device queued up', () => {
   it('records an entity nothing in the schema keeps as a conflict, not as an error', async () => {
     // Parcels have a policy and no table in this application.
     const receipts = await send(north.id, [
-      operation({ entity: 'parcels', recordId: newId<'parcel'>(), patches: [] }),
+      operation({
+        entity: 'parcels',
+        recordId: newId<'parcel'>(),
+        patches: [{ field: 'label', to: 'Karton' }],
+      }),
     ])
 
     expect(outcomes(receipts)).toEqual([

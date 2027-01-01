@@ -316,6 +316,13 @@ $$;--> statement-breakpoint
 -- again has them for as long as the first. A file nobody was written down for,
 -- one sent from outside, counts from its row.
 --
+-- A conflict of the sync that is open names the photo a device wanted to file,
+-- in what it wanted to write, also inside a text of JSON, which the sync
+-- carries as text. Once somebody else is at the device, the server
+-- alone has the bytes, and deciding the conflict files them. So they stay until
+-- it is decided (opengewerk#1520). This run alone asks for that: a file that
+-- goes with its record goes, also where a conflict about it is open.
+--
 -- It decides everything itself, whatever it is given, under the lock a file is
 -- stored and named under (`file_naming_lock`): so nobody names one while it
 -- goes, and one that was just stored again stays. SECURITY DEFINER because the
@@ -342,6 +349,11 @@ BEGIN
 		   AND NOT EXISTS (
 				SELECT 1 FROM public.file_uploads u
 				 WHERE u.tenant_id = f.tenant_id AND u.sha256 = f.sha256 AND u.updated_at >= stored_before)
+		   AND NOT EXISTS (
+				SELECT 1 FROM public.sync_conflicts c
+				 WHERE c.tenant_id = f.tenant_id AND c.resolved_at IS NULL
+				   AND c.created_at >= now() - interval '180 days'
+				   AND position(f.sha256 IN c.wanted::text) > 0)
 		 ORDER BY f.sha256
 	LOOP
 		CONTINUE WHEN public.file_named_by_a_value(p_tenant, hash);

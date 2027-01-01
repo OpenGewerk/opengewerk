@@ -499,6 +499,63 @@ async function goneBefore(
 }
 
 /**
+ * Empties the conflicts of the sync about records of time and times on call
+ * the server refused to create (GHSA-9fqg-2836-72wm): no row of them goes with
+ * its year, and the conflict would keep the hours and the note for good. With
+ * a year go those of it and of the years before of which neither working time
+ * nor time on call stands any more, and with the name every one of the account.
+ * A correction stays as long as the entry it corrects, whose year it belongs to.
+ * As for a record the server took, the latest of its beginning, its end and its
+ * coming counts, in German time, and an end at midnight belongs to the day before:
+ * what is not after the year whose end the period of the deleted one counted from
+ * is as old as that.
+ */
+async function emptyRefusedTimes(
+  tx: TenantTransaction,
+  userId: string,
+  countedFrom: number | null,
+): Promise<void> {
+  // What a device sent may be anything: a value that is no moment counts as none.
+  const moment = (...fields: readonly string[]) => {
+    const value = sql.raw(
+      `coalesce(${fields.map((field) => `c.wanted ->> '${field}'`).join(', ')})`,
+    )
+
+    return sql`case when ${value} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$'
+                     and pg_input_is_valid(${value}, 'timestamptz')
+                    then (${value})::timestamptz end`
+  }
+  const yearOf = (at: SQL) => sql`extract(year from ((${at}) at time zone 'Europe/Berlin'))`
+  const begins = moment('startedAt', 'startsAt')
+  const ends = sql`(${moment('endedAt', 'endsAt')}) - interval '1 millisecond'`
+  const ofTheYear =
+    countedFrom === null
+      ? sql`true`
+      : sql`${yearOf(sql`greatest(${begins}, ${ends}, c.created_at)`)} <= ${countedFrom}
+            and not exists (
+              select 1 from (
+                select t.chain_year as year from time_entries t where t.user_id = ${userId}
+                union
+                select ${yearOf(sql`s.starts_at`)}
+                  from on_call_shifts s where s.user_id = ${userId}
+              ) as kept
+              where kept.year = ${yearOf(begins)})
+            and not exists (select 1 from time_entries t
+                             where t.user_id = ${userId}
+                               and t.id::text = lower(c.wanted ->> 'correctsEntryId'))`
+
+  await tx.execute(sql`
+    update sync_conflicts c
+       set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
+     where c.entity in ('time_entries', 'on_call_shifts')
+       and c.wanted <> '{}'
+       and coalesce(c.wanted ->> 'userId', c.user_id) = ${userId}
+       and ${ofTheYear}
+       and not exists (select 1 from audit_entries e
+                        where e.table_name = c.entity and e.record_id = c.record_id)`)
+}
+
+/**
  * Takes the name of a person whose file went and of whom no year is kept any
  * more: the empty file keeps its key and the key of the account, and the
  * answers about recording the place go, which nothing needs once no record of
@@ -523,6 +580,7 @@ async function takeName(
   ]
 
   if (userId !== null) {
+    await emptyRefusedTimes(tx, userId, null)
     touched.push(
       await taken(
         tx,
@@ -834,6 +892,8 @@ export async function takeStaffYear(
         sql`delete from on_call_shifts where id = any(${uuids(held.onCall)}) returning id`,
       ),
     )
+    // After both, as what still stands keeps its year.
+    await emptyRefusedTimes(tx, year.userId, year.countsFrom)
   }
 
   touched.push(

@@ -737,12 +737,16 @@ const foundationReasonWords: Readonly<Record<string, string>> = {
   'instance.settings': 'Einstellungen der Instanz ändern',
   'instance.legal': 'Rechtstexte ändern',
   'instance.measures': 'Maßnahmen ändern',
+  'instance.signing': 'Schlüssel zum Signieren erzeugt',
   'audit.redact': 'Wert im Änderungsprotokoll geschwärzt',
   environment: 'Übernommen aus der .env',
   deadline: 'Von selbst, Fristen',
   mail: 'Von selbst, E-Mail-Versand',
   notification: 'Von selbst, Benachrichtigungen',
   push: 'Von selbst, Push-Versand',
+  unfiled: 'Von selbst, nicht abgelegte Datei gelöscht',
+  // What somebody does about themselves, which asks for no right.
+  membership: 'In eigener Sache',
   // The sync reads and writes under two rights; either way it is the sync.
   'sync.read': 'Abgleich',
   'sync.write': 'Abgleich',

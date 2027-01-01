@@ -43,6 +43,11 @@ const reasonWords: Readonly<Record<string, string>> = {
   // What came by mail, taken in by itself (#339).
   'invoice-mailbox': 'Rechnungspostfach gelesen',
   'tax-firm': 'Durch die Kanzlei',
+  // What the passes do in no name.
+  'dunning.automatic': 'Von selbst, Mahnung',
+  'education-leave': 'Von selbst, Antwortfrist für Bildungsurlaub vorbei',
+  'payment.pending': 'Von selbst, frühere Zahlungen nachgebucht',
+  'virus-scan': 'Von selbst, Fund des Virenscanners',
 }
 
 /**

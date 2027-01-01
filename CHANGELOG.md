@@ -89,6 +89,21 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein hochgeladenes Foto, über das beim Abgleich noch ein Konflikt offen ist, bleibt auf dem Server, bis ihn jemand
+  entschieden hat (#1520). Warum: Seit 0.12.0 geht eine Datei, die niemand abgelegt hat, nach 30 Tagen, und ein offener
+  Konflikt zählte dabei nicht. Hatte sich am selben Gerät inzwischen jemand anderes angemeldet, wäre das Foto damit
+  verloren gewesen. Für alles, was jemand vor dem Update auf 0.12.0 hochgeladen hat, laufen die 30 Tage noch.
+  Entscheidet den Konflikt niemand, etwa weil das Telefon verloren ging, hält er das Foto höchstens ein halbes Jahr.
+  Gehört es zu einem Kunden, der gelöscht wird, hält der Konflikt es nicht zurück. Das Löschkonzept des Betriebs nennt
+  die 30 Tage jetzt auch, dort fehlten sie. Migration 0221.
+- Im Änderungsprotokoll steht bei jeder Änderung auf Deutsch, auf welchem Weg sie kam (#1519). Sieben Wege standen
+  dort als Schlüssel aus dem Code, etwa `dunning.automatic` oder `membership`: automatische Mahnungen, genehmigter
+  Bildungsurlaub nach Ablauf der Frist, Funde des Virenscanners, nachgebuchte Zahlungen, gelöschte nicht abgelegte
+  Dateien, was jemand in eigener Sache einträgt und im Protokoll der Instanz ein neuer Schlüssel zum Signieren der
+  PDFs. Ältere Einträge zeigen das Wort ebenfalls. Warum: Das Protokoll liest, wer den Betrieb leitet.
+- Für Anwendungen auf dem Fundament: Der tägliche Lauf über nicht abgelegte Dateien kann vor der Suche alle Zeilen öffnen,
+  die eigene Regeln verdecken, etwa Bereiche (#1521). Warum: Ohne Person sah er dort kein Dokument, hielt jede ältere
+  Datei für nicht abgelegt und prüfte sie einzeln. Gelöscht wurde dabei nichts Falsches.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.
@@ -150,6 +165,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das Löschen nach dem Löschkonzept leert auch Konflikte des Abgleichs zu Datensätzen, die nie entstanden sind
+  (GHSA-9fqg-2836-72wm), etwa ein Foto oder eine Notiz zu einem Auftrag, den das Büro inzwischen entfernt hatte. Ein
+  Konflikt, der erst nach dem Löschen ankommt, bekommt keine Werte, und das Update leert die aus früheren Löschungen.
+  Warum: Was jemand zu einem gelöschten Kunden geschrieben hatte, stand dort weiter und war auf dem Gerät noch zu lesen.
+  Abgewiesene Arbeitszeiten, Bargeldnotizen und Lagerbuchungen bleiben dabei stehen, ein Mangel oder Protokoll an einer
+  Anlage oder einem Gerät bis zum Löschen des Objekts, so wie die angenommenen auch. Die abgewiesenen Arbeitszeiten und
+  Bereitschaften gehen jetzt mit ihrem Jahr. Migration 0222.
 - Eine präparierte E-Rechnung hält die Instanz nicht mehr an (#339). Jede E-Rechnung, ob PDF oder XML, wird jetzt in
   einem eigenen Prozess gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher; aus einer XML-Datei liest
   OpenGewerk höchstens 40 Millionen Zeichen aus. Warum: Eine eigens dafür gebaute Datei von wenigen Kilobyte

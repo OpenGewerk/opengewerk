@@ -37,6 +37,9 @@ export * from './secrets/boundaries.js'
 // or a column without a name, a rule over a column that does not exist.
 export * from './audit/vocabulary-gaps.js'
 
+// Which reasons the code writes into the change log without words for them.
+export * from './audit/reason-gaps.js'
+
 // What somebody holds in their hand when they sign in: the app that shows a
 // code, and a device with a passkey.
 export * from './authentication/test-authenticator.js'

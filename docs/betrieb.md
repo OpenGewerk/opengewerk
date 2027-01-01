@@ -737,10 +737,12 @@ Das passiert, wenn jemand ein Formular nach dem Hochladen schließt, die Verbind
 abbricht oder der Server den Datensatz ablehnt. Derselbe Lauf nimmt dann zuerst
 ihre Zeile und danach die Bytes, und das Änderungsprotokoll hält es fest. Gezählt
 wird ab dem letzten Hochladen, gleich von wem. Eine Datei, die ein Datensatz nennt,
-bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
-Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo oder Briefpapier, das in
-keinem Beleg steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
-selbst noch einmal, bevor es den Datensatz dazu überträgt.
+bleibt. Ein offener Konflikt des Abgleichs hält den Lauf von seinem Foto ab, bis ihn
+jemand entschieden hat, höchstens ein halbes Jahr (#1520). Ist der Datensatz einer Datei
+weg, geht sie mit dem nächsten Lauf, wenn das letzte Hochladen 30 Tage her ist, zum
+Beispiel ein ersetztes Logo oder Briefpapier, das in keinem Beleg steht. Ein Gerät, das
+länger offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es
+den Datensatz dazu überträgt.
 
 Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update,
 denn die alte Fassung hat das letzte Hochladen nicht festgehalten. Was sich angesammelt

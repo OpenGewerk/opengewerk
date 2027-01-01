@@ -1,4 +1,10 @@
-import { type IsoDate, plainInMarkdown, type RuleRecord } from '@opengewerk/platform-domain'
+import {
+  type IsoDate,
+  plainInMarkdown,
+  type RuleRecord,
+  unfiledFileDays,
+  conflictFileDays,
+} from '@opengewerk/platform-domain'
 
 import { shippedRules } from '../rules/shipped.js'
 import { type ErasureKind, erasureKinds, erasureKindWords, statementDayWords } from './erasure.js'
@@ -127,6 +133,7 @@ export function describeDeletion(made: DeletionMade): string {
     ...kinds,
     '| Sitzungen | spätestens einen Tag nach ihrem Ablauf; sie läuft spätestens zwölf Stunden nach der letzten Nutzung ab, auf einem Gerät für die Arbeit ohne Netz dreißig Tage danach | von selbst |',
     '| Neue E-Mail-Adressen, die auf den Link in der Mail an sie warten | spätestens einen Tag, nachdem der Link abgelaufen ist; er gilt einen Tag | von selbst |',
+    `| Hochgeladene Dateien, die nirgends abgelegt wurden oder die nichts mehr nennt | ${String(unfiledFileDays)} Tage, nachdem sie jemand zuletzt hochgeladen hat; ist niemand festgehalten, nachdem sie kamen. Für die Dateien von vor dem Update auf die Fassung mit dieser Regel beginnen sie mit ihm, wo festgehalten ist, wer sie hochgeladen hat. Ein offener Konflikt des Abgleichs hält diesen Lauf von seinem Foto ab, bis er entschieden ist, höchstens ${String(conflictFileDays)} Tage, nachdem er entstanden ist | von selbst |`,
     '',
     '## 3. Was aufbewahrt wird',
     '',

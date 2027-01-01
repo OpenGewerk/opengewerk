@@ -3499,6 +3499,187 @@ describe('a year of a person that is due', () => {
       (await admin.query('select fields, found from sync_conflicts where id = $1', [kept])).rows,
     ).toEqual([{ fields: ['note'], found: { note: `Silvester bei ${dennis.family}, berichtigt` } }])
   })
+
+  // The server refused them, so no row of them goes with the year; a deletion of
+  // the customer leaves them, as the time is the staff's (GHSA-9fqg-2836-72wm).
+  it('empties the conflicts about time the server never took with its year, and the rest with the name', async () => {
+    const dennis = await kraft(false)
+    const then = `${String(oldYear)}-12-31T20:00:00.000Z`
+    const sent = new Map<string, object>()
+    const refused = async (
+      entity: string,
+      wanted: object,
+      { userId = 'kurt', came = then } = {},
+    ) => {
+      const recordId = newId()
+      const values = { ...wanted, note: 'Keller' }
+
+      await admin.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at, created_at)
+           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{"note":"Vorher"}', '{"note":"Am Server"}',
+                   'telefon-kurt', $5, now(), $6)`,
+        [north, entity, recordId, JSON.stringify(values), userId, came],
+      )
+
+      sent.set(recordId, JSON.parse(JSON.stringify(values)) as object)
+
+      return recordId
+    }
+    /** Those without a value left. Every other one still has all of its own. */
+    const emptied = async (ids: string[]) => {
+      const { rows } = await admin.query<{ record_id: string; wanted: object }>(
+        'select record_id, fields, wanted, seen, found from sync_conflicts where record_id = any($1)',
+        [ids],
+      )
+      const gone = rows.filter(({ wanted }) => Object.keys(wanted).length === 0)
+
+      expect(rows).toHaveLength(ids.length)
+
+      for (const row of rows) {
+        expect(row).toEqual({
+          record_id: row.record_id,
+          ...(gone.includes(row)
+            ? { fields: [], wanted: {}, seen: {}, found: {} }
+            : {
+                fields: ['note'],
+                wanted: sent.get(row.record_id),
+                seen: { note: 'Vorher' },
+                found: { note: 'Am Server' },
+              }),
+        })
+      }
+
+      return gone.map((row) => row.record_id)
+    }
+    // Its last record came on New Year's Day after it, so its period counts from the
+    // end of the next, and what came to be until then is as old.
+    const ofTheYear = [
+      await refused('time_entries', { startedAt: `${String(nextYear)}-12-31T22:59:00.000Z` }),
+      await refused('on_call_shifts', { startsAt: `${String(oldYear)}-05-01T14:00:00.000Z` }),
+      // Entered by somebody else for him.
+      await refused(
+        'on_call_shifts',
+        { startsAt: `${String(oldYear)}-06-01T14:00:00.000Z`, userId: 'kurt' },
+        { userId: 'bruno' },
+      ),
+      // To midnight in Germany.
+      await refused('time_entries', {
+        startedAt: `${String(nextYear)}-12-31T18:00:00.000Z`,
+        endedAt: `${String(nextYear)}-12-31T23:00:00.000Z`,
+      }),
+      // The same year, written with another offset.
+      await refused('time_entries', { startedAt: `${String(nextYear + 1)}-01-01T00:30:00+02:00` }),
+      // No moments, which hold nothing up: their coming counts.
+      await refused('time_entries', {
+        startedAt: 'infinity',
+        endedAt: `${String(oldYear)}-02-31T07:00:00.000Z`,
+      }),
+      await refused('on_call_shifts', { startsAt: '4714-11-24 00:00:00+00 BC', endsAt: 7 }),
+    ]
+    const later = [
+      // New Year in Germany.
+      await refused('time_entries', { startedAt: `${String(nextYear)}-12-31T23:00:00.000Z` }),
+      await refused('on_call_shifts', { startsAt: `${String(nextYear + 1)}-05-01T14:00:00.000Z` }),
+      // Over midnight, and sent after New Year.
+      await refused('time_entries', {
+        startedAt: `${String(nextYear)}-12-31T21:00:00.000Z`,
+        endedAt: `${String(nextYear + 1)}-01-01T02:00:00.000Z`,
+      }),
+      await refused(
+        'time_entries',
+        { startedAt: `${String(nextYear)}-12-30T07:00:00.000Z` },
+        { came: `${String(nextYear + 1)}-01-04T07:00:00.000Z` },
+      ),
+    ]
+    const ofOthers = await refused(
+      'time_entries',
+      { startedAt: `${String(oldYear)}-03-04T06:00:00.000Z` },
+      { userId: 'bruno' },
+    )
+    // Of a year the business still keeps something of.
+    const yearBefore = oldYear - 1
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'kurt';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at, created_at)
+         values ('${north}', 'kurt', 'work', '${String(yearBefore)}-03-04 07:00+01', '${String(yearBefore)}-03-04 15:30+01', '${String(yearBefore)}-03-04 15:30+01');
+       insert into on_call_shifts (tenant_id, user_id, starts_at, ends_at, created_at)
+         values ('${north}', 'kurt', '${String(yearBefore - 1)}-03-04 16:00+01', '${String(yearBefore - 1)}-03-05 07:00+01', '${String(yearBefore)}-01-05 07:00+01');
+       set local session_replication_role = replica;
+       update time_entries set updated_at = created_at
+        where tenant_id = '${north}' and user_id = 'kurt' and chain_year = ${String(yearBefore)};
+       update on_call_shifts set updated_at = created_at
+        where tenant_id = '${north}' and user_id = 'kurt' and ends_at < '${String(yearBefore)}-01-01';
+       commit;`,
+    )
+
+    const ofKept = [
+      await refused(
+        'time_entries',
+        { startedAt: `${String(yearBefore)}-03-05T06:00:00.000Z` },
+        { came: `${String(yearBefore)}-03-05T14:00:00.000Z` },
+      ),
+      // Its first half hour in Germany, still the year before in UTC.
+      await refused(
+        'time_entries',
+        { startedAt: `${String(yearBefore - 1)}-12-31T23:30:00.000Z` },
+        { came: `${String(yearBefore)}-01-01T14:00:00.000Z` },
+      ),
+    ]
+    // Of the year after, and corrects an entry of the year that is kept.
+    const [entry] = (
+      await admin.query<{ id: string }>(
+        "select id from time_entries where tenant_id = $1 and user_id = 'kurt' and chain_year = $2",
+        [north, yearBefore],
+      )
+    ).rows
+
+    ofKept.push(
+      await refused(
+        'time_entries',
+        { startedAt: `${String(oldYear)}-01-02T07:00:00.000Z`, correctsEntryId: entry?.id },
+        { came: `${String(oldYear)}-01-02T14:00:00.000Z` },
+      ),
+      // The key as another device may write it.
+      await refused(
+        'time_entries',
+        {
+          startedAt: `${String(oldYear)}-01-03T07:00:00.000Z`,
+          correctsEntryId: entry?.id.toUpperCase(),
+        },
+        { came: `${String(oldYear)}-01-03T14:00:00.000Z` },
+      ),
+    )
+
+    // Of one of which only a time on call stands. Both came the year after, from
+    // whose end the period counts.
+    const ofOnCall = await refused(
+      'on_call_shifts',
+      { startsAt: `${String(yearBefore - 1)}-04-01T14:00:00.000Z` },
+      { came: `${String(yearBefore)}-01-05T14:00:00.000Z` },
+    )
+    const all = [...ofTheYear, ...later, ...ofKept, ofOnCall, ofOthers]
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear].sort())
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, yearBefore)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...ofKept].sort())
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, yearBefore - 1)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...ofKept, ofOnCall].sort())
+
+    await pass()
+    await erase('person', [dennis.person]).expect(201)
+    expect((await emptied(all)).sort()).toEqual(
+      [...ofTheYear, ...ofKept, ofOnCall, ...later].sort(),
+    )
+  })
 })
 
 describe('the file of somebody who left', () => {

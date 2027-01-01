@@ -1,5 +1,11 @@
 import { auditVocabulary } from '@opengewerk/domain'
-import { auditVocabularyGaps } from '@opengewerk/platform-server/testing'
+import { fileURLToPath } from 'node:url'
+
+import {
+  auditReasonGaps,
+  auditReasonsIn,
+  auditVocabularyGaps,
+} from '@opengewerk/platform-server/testing'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -29,5 +35,34 @@ afterAll(async () => {
 describe('the words of the change log', () => {
   it('name every table and column the triggers watch, through columns that exist', async () => {
     expect(await auditVocabularyGaps(admin, auditVocabulary)).toEqual([])
+  })
+
+  it('name every reason a transaction is given, those of the foundation as well (#1519)', () => {
+    const sources = ['..', '../../../platform/server/src'].map((folder) =>
+      fileURLToPath(new URL(folder, import.meta.url)),
+    )
+
+    // Found in an object, as a constant, in short and as one of two.
+    expect(auditReasonsIn(sources)).toEqual(
+      expect.arrayContaining([
+        'education-leave',
+        // Beside a value set into a text.
+        'incoming_invoice.write',
+        'unfiled',
+        'privacy.restrict',
+        'membership',
+        'payment.pending',
+        'account.own',
+        'account.address',
+        // Beside a part that is there on a condition.
+        'session.expire',
+        // Handed on as an argument, and in an object that says nobody.
+        'instance.signing',
+        'password.reset',
+        'session.revoke',
+      ]),
+    )
+    // A subscribed calendar is read and nothing is written.
+    expect(auditReasonGaps(auditVocabulary, sources, ['calendar'])).toEqual([])
   })
 })
