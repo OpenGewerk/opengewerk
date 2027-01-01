@@ -628,7 +628,8 @@ const staysWithTheSite = ['defects', 'form_records']
  * (GHSA-9fqg-2836-72wm). So the conflicts go that name a record that went, and
  * after them those that name a record which never came to be and whose conflict
  * went: the version of a photo names the photo, and only that names the job. A
- * site stands on after its customer and counts with its own deletion alone.
+ * field that names a record ends in `Id`; a text somebody wrote names nothing.
+ * A site stands on after its customer and counts with its own deletion alone.
  *
  * Only where the deletion takes a record of the kind: the working time of the
  * staff stays after the customer it was for, whether the server took it or
@@ -665,7 +666,7 @@ async function emptyConflicts(
   const staying = ofCustomer || ofSite ? staysWithTheBusiness : []
   const names = (keys: readonly string[]) =>
     sql`exists (select 1 from jsonb_each_text(c.wanted) as v
-                 where v.value = any(${sql.param(keys)}::text[]))`
+                 where v.key like '%Id' and v.value = any(${sql.param(keys)}::text[]))`
   // The jobs at a site stay when it goes, and tell where a defect or a protocol was.
   const jobsThere: string[] = []
 
@@ -692,7 +693,8 @@ async function emptyConflicts(
         ? sql`${names(gone)} and not exists (
             select 1 from jsonb_each_text(c.wanted) as at
               join audit_entries e on e.record_id::text = at.value
-             where e.table_name in ('installations', 'appliances'))`
+             where at.key in ('installationId', 'applianceId')
+               and e.table_name in ('installations', 'appliances'))`
         : names(gone)
     const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
       update sync_conflicts c

@@ -8,7 +8,8 @@
 -- So a conflict belongs to a deletion as well when a value of it is the key of
 -- a record the deletion emptied, or of one that never came to be and whose own
 -- conflict was emptied: the version of a photo names the photo, and only the
--- photo names the job. Which tables a record can point at, its foreign keys say.
+-- photo names the job. Which field points at which table, the foreign keys say;
+-- a field has the name of its column, and a text somebody wrote names nothing.
 --
 -- A site stands on after its customer went, without his notes, and may go to
 -- another customer. It counts only once it is deleted itself, which the reason
@@ -37,7 +38,9 @@ AS $$
 	WITH pointed AS (
 		SELECT DISTINCT t.relname::text AS table_name, v.value::uuid AS record_id
 		  FROM jsonb_each_text(p_wanted) AS v
-		  JOIN pg_constraint k ON k.contype = 'f' AND k.conrelid = to_regclass(format('public.%I', p_entity))
+		  JOIN pg_attribute a ON a.attrelid = to_regclass(format('public.%I', p_entity))
+		                     AND a.attname = lower(regexp_replace(v.key, '([A-Z])', '_\1', 'g'))
+		  JOIN pg_constraint k ON k.contype = 'f' AND k.conrelid = a.attrelid AND a.attnum = ANY (k.conkey)
 		  JOIN pg_class t ON t.oid = k.confrelid
 		 WHERE v.value ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 	), named AS (

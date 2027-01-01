@@ -2201,6 +2201,15 @@ describe('deleting a customer (#845)', () => {
           // The site stands on, and may go to another customer.
           [await refused('attachments', { siteId: site, name: 'Dach' }), 'attachments'],
           [await refused('contacts', { customerId: neighbour, familyName: 'Nachbar' }), 'contacts'],
+          // A text somebody wrote names nothing, whatever it reads.
+          [
+            await refused('contacts', {
+              customerId: neighbour,
+              givenName: customer,
+              familyName: 'Nachbar',
+            }),
+            'contacts',
+          ],
         ],
       } as const
     }
@@ -2225,18 +2234,24 @@ describe('deleting a customer (#845)', () => {
   // named here, on the side the deletion of the customer puts its records.
   it('leaves the conflicts of the kinds whose records stand after the customer, before and after it', async () => {
     const { customer, job } = await vossberg()
-    const { rows } = await admin.query<{ entity: string; names: string }>(
-      `select distinct conrelid::regclass::text as entity, confrelid::regclass::text as names
-         from pg_constraint
-        where contype = 'f' and confrelid in ('customers'::regclass, 'jobs'::regclass)`,
+    const { rows } = await admin.query<{ entity: string; names: string; field: string }>(
+      `select distinct k.conrelid::regclass::text as entity, k.confrelid::regclass::text as names,
+              a.attname as field
+         from pg_constraint k
+         join pg_attribute a on a.attrelid = k.conrelid and a.attnum = any(k.conkey)
+        where k.contype = 'f' and k.confrelid in ('customers'::regclass, 'jobs'::regclass)
+          and a.attname <> 'tenant_id'`,
     )
     const held = new Set<string>(syncEntities)
     const kinds = rows.filter(({ entity }) => held.has(entity))
     const refusedOnes = () =>
       Promise.all(
-        kinds.map(async ({ entity, names }) => ({
+        kinds.map(async ({ entity, names, field }) => ({
           entity,
-          recordId: await refused(entity, { parent: names === 'jobs' ? job : customer }),
+          recordId: await refused(entity, {
+            [field.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())]:
+              names === 'jobs' ? job : customer,
+          }),
         })),
       )
     const before = await refusedOnes()
@@ -2302,6 +2317,8 @@ describe('deleting a customer (#845)', () => {
         gone: [
           [await refused('form_records', { jobId }), 'form_records'],
           [await refused('defects', { jobId, installationId: newId() }), 'defects'],
+          // Named in a text alone.
+          [await refused('defects', { jobId, title: installation }), 'defects'],
         ],
       } as const
     }

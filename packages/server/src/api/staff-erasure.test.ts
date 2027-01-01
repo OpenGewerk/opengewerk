@@ -3537,6 +3537,19 @@ describe('a year of a person that is due', () => {
         { startsAt: `${String(oldYear)}-06-01T14:00:00.000Z`, userId: 'kurt' },
         { userId: 'bruno' },
       ),
+      // To midnight in Germany.
+      await refused('time_entries', {
+        startedAt: `${String(oldYear)}-12-31T18:00:00.000Z`,
+        endedAt: `${String(oldYear)}-12-31T23:00:00.000Z`,
+      }),
+      // The same year, written with another offset.
+      await refused('time_entries', { startedAt: `${String(nextYear)}-01-01T00:30:00+02:00` }),
+      // No moments, which hold nothing up: their coming counts.
+      await refused('time_entries', {
+        startedAt: 'infinity',
+        endedAt: `${String(oldYear)}-02-31T07:00:00.000Z`,
+      }),
+      await refused('on_call_shifts', { startsAt: '4714-11-24 00:00:00+00 BC', endsAt: 7 }),
     ]
     const later = [
       // New Year in Germany.

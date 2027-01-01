@@ -505,30 +505,38 @@ async function goneBefore(
  * a year go those of it and of the years before of which neither working time
  * nor time on call stands any more, and with the name every one of the account.
  * As for a record the server took, the latest of its beginning, its end and its
- * coming counts. The year ends in Germany, an hour before it does in UTC, and a
- * moment travels as text in UTC.
+ * coming counts, in German time, and an end at midnight belongs to the day before.
  */
 async function emptyRefusedTimes(
   tx: TenantTransaction,
   userId: string,
   year: number | null,
 ): Promise<void> {
-  const begins = sql`coalesce(c.wanted ->> 'startedAt', c.wanted ->> 'startsAt', '')`
-  const latest = sql`greatest(${begins}, c.wanted ->> 'endedAt', c.wanted ->> 'endsAt',
-    to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS'))`
+  // What a device sent may be anything: a value that is no moment counts as none.
+  const moment = (...fields: readonly string[]) => {
+    const value = sql.raw(
+      `coalesce(${fields.map((field) => `c.wanted ->> '${field}'`).join(', ')})`,
+    )
+
+    return sql`case when ${value} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$'
+                     and pg_input_is_valid(${value}, 'timestamptz')
+                    then (${value})::timestamptz end`
+  }
+  const yearOf = (at: SQL) => sql`extract(year from ((${at}) at time zone 'Europe/Berlin'))`
+  const begins = moment('startedAt', 'startsAt')
+  const ends = sql`(${moment('endedAt', 'endsAt')}) - interval '1 millisecond'`
   const ofTheYear =
     year === null
       ? sql`true`
-      : sql`${latest} < ${`${String(year)}-12-31T23`}
+      : sql`${yearOf(sql`greatest(${begins}, ${ends}, c.created_at)`)} <= ${year}
             and not exists (
               select 1 from (
                 select t.chain_year as year from time_entries t where t.user_id = ${userId}
                 union
-                select extract(year from (s.starts_at at time zone 'Europe/Berlin'))::int
+                select ${yearOf(sql`s.starts_at`)}
                   from on_call_shifts s where s.user_id = ${userId}
               ) as kept
-              where ${begins} >= (kept.year - 1)::text || '-12-31T23'
-                and ${begins} < kept.year::text || '-12-31T23')`
+              where kept.year = ${yearOf(begins)})`
 
   await tx.execute(sql`
     update sync_conflicts c
