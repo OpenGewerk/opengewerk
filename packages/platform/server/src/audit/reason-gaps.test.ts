@@ -113,6 +113,11 @@ describe('the reasons the code hands to a transaction', () => {
   it.each([
     "database.forInstance(work, undefined, 'first.way')",
     "database.forInstance((tx) => remove(tx, [id], { a, b }), user ?? '', 'first.way')",
+    "database.forInstance<void>(async () => {}, undefined, 'first.way')",
+    "database.forInstance<Map<string, (at: Date) => Id[]>>(work, undefined, 'first.way')",
+    "database?.forInstance?.(work, undefined, 'first.way')",
+    "database.forInstance(keep(new Map<string, number>()), undefined, 'first.way')",
+    "const database = { forInstance: async <Kept,>(reason: string) => {} }\ndatabase.forInstance('first.way')",
     "const why = asked ? 'first.way' : 'second.way'\nawait database.forInstance(work, '', why)",
     "note(tx, { reason: 'first.way', actor })",
     "const ways = { reset: { reason: 'first.way', write: (tx) => insert(tx) } }",

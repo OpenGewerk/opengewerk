@@ -54,6 +54,8 @@ function actorsIn(text: string): string[] {
   })
 }
 
+/** The types a call names before its arguments, up to two within each other. */
+const types = /(?<=\w)<(?:=>|[^<>;]|<(?:=>|[^<>;]|<(?:=>|[^<>;])*>)*>)*>(?=\()/g
 /** A parameter that takes a reason, with what it is where nobody says one. */
 const parameter = /\breason\??(?::\s*string\b|\s*=(?![=>]))/g
 const itself = /^\s*reason\??(?::\s*string\b|\s*=(?![=>]))/
@@ -112,7 +114,7 @@ function takersIn(
 
     const name =
       text[start] === '('
-        ? /(\w+)\s*(?:<[^()]*>)?\s*(?:[:=]\s*(?:async\s*)?(?:<[^()]*>)?)?$/.exec(
+        ? /(\w+)\s*(?:[:=]\s*(?:async\s*)?(?:<[^()]*>)?)?$/.exec(
             text.slice(Math.max(0, start - 200), start),
           )?.[1]
         : undefined
@@ -149,7 +151,9 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     // A value set into a text has braces of its own.
     .map((path) => ({
       path,
-      text: code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$'),
+      text: code(readFileSync(path, 'utf8'))
+        .replace(/\$\{[^{}]*\}/g, '$$')
+        .replace(types, ''),
     }))
     .map((file) => ({ ...file, constants: [...file.text.matchAll(constant)] }))
 
@@ -215,7 +219,10 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   )
 
   const takers = texts.flatMap((file) => takersIn(file.text).map((taker) => ({ ...taker, file })))
-  const calls = new RegExp(`\\b(${takers.map(({ name }) => name).join('|') || '$^'})\\s*\\(`, 'g')
+  const calls = new RegExp(
+    `\\b(${takers.map(({ name }) => name).join('|') || '$^'})\\s*(?:\\?\\.)?\\(`,
+    'g',
+  )
   const handedOn = texts.flatMap((file) =>
     [...file.text.matchAll(calls)].flatMap((match) => {
       const parts = partsFrom(file.text, match.index + match[0].length)
