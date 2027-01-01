@@ -1,4 +1,4 @@
-import { accessRights, type RoleDefinition } from '@opengewerk/platform-domain'
+import { accessRights, berlinClock, type RoleDefinition } from '@opengewerk/platform-domain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Check, Plus } from 'lucide-react'
@@ -1047,16 +1047,25 @@ function EditAccess<Value>({
       const unknown = isRefusedForGood(error) ? [] : asked
       // An account nobody corrects from here, whatever was asked for before: asking for
       // it again would keep the role from being saved as well.
+      // With another address a 409 may be about that one alone: taken, or no mail
+      // server to send its link. What is unsure stays so then.
       const notFromHere =
         error instanceof RequestRefused &&
         error.status === 409 &&
-        (asked.includes('name') || asked.includes('email'))
+        (asked.includes('name') || asked.includes('email')) &&
+        email.trim().toLowerCase() === person.email.toLowerCase()
+      // A last day that has passed is never taken again, and the sentence says so.
+      const passed =
+        error instanceof RequestRefused &&
+        error.status === 400 &&
+        asked.includes('lastDay') &&
+        lastDay === person.lastDay &&
+        lastDay < berlinClock(new Date()).day
+      const settled = [...(notFromHere ? ['name', 'email'] : []), ...(passed ? ['lastDay'] : [])]
 
       lost(error, draft)
       setUnsure((before) =>
-        notFromHere
-          ? before.filter((field) => field !== 'name' && field !== 'email')
-          : [...new Set([...before, ...unknown])],
+        [...new Set([...before, ...unknown])].filter((field) => !settled.includes(field)),
       )
 
       if (unknown.length > 0) {

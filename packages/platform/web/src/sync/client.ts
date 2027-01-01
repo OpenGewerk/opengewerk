@@ -407,6 +407,8 @@ export type EditResult =
        * otherwise, or nobody answered.
        */
       readonly message?: string
+      /** It went out, and nobody said what became of it: it may have come through (#1522). */
+      readonly unsure?: true
     }
 
 /** Values on their way in, before anything decides they are patchable. */
@@ -1214,6 +1216,8 @@ export class SyncClient {
     values: Draft | null,
     form?: object,
   ): Promise<EditResult> {
+    let unsure: { readonly unsure?: true } = {}
+
     try {
       // Asked of the store first: the route takes the cookie of whoever is
       // signed in on the browser, and a tab still open for the account before
@@ -1245,6 +1249,7 @@ export class SyncClient {
           // A refusal leaves all as it was, also what an earlier save left open.
           if (!isRefusedForGood(error)) {
             this.noteSent(form, sendable, false)
+            unsure = { unsure: true }
           }
 
           throw error
@@ -1274,12 +1279,18 @@ export class SyncClient {
       if (error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount) {
         this.publish(troubled('change_refused', error.message))
 
-        return { outcome: 'refused', reason: 'online_only', fields: [], message: error.message }
+        return {
+          outcome: 'refused',
+          reason: 'online_only',
+          fields: [],
+          message: error.message,
+          ...unsure,
+        }
       }
 
       this.publish(troubled('unreachable', 'Keine Verbindung.'))
 
-      return { outcome: 'refused', reason: 'online_only', fields: [] }
+      return { outcome: 'refused', reason: 'online_only', fields: [], ...unsure }
     }
   }
 

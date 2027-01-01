@@ -368,6 +368,8 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
             <Button
               size="small"
               icon={Pencil}
+              // Given up after a lost answer: not before it is read what stands there.
+              disabled={unsure}
               onClick={() => {
                 setTyped(basisPoints === null ? '' : String(basisPoints / 100).replace('.', ','))
                 setMetalWord(onMetal === null ? '' : onMetal ? 'on' : 'off')
@@ -467,8 +469,11 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
               // Opened again, the form shows what stands there by then, and sends
               // only what is changed in it.
               if (unsure) {
-                setUnsure(false)
-                void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
+                void queries
+                  .invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
+                  .finally(() => {
+                    setUnsure(false)
+                  })
               }
             }}
           >

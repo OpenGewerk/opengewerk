@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 
 import { berlinClock } from '@opengewerk/domain'
-import { SyncProvider, openLocalStore } from '@opengewerk/platform-web/sync'
+import { SyncProvider, openLocalStore, RequestRefused } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -801,6 +801,52 @@ describe('the reminders of a customer (#316)', () => {
       await save()
       await waitFor(() => {
         expect(sent).toEqual([{ email: 'lorenz@example.com', objectionNoticeAddress: notice }])
+      })
+    },
+  )
+
+  it.each([
+    ['alone', false],
+    // Refused, another address took nothing away either.
+    ['and another one the server refused', true],
+  ])(
+    'keep the confirmation where the answer to the same address written another way got lost, %s (#1522)',
+    async (_, another) => {
+      server.put('customers', {
+        ...customer('c-6', 'Familie Lorenz', 'private', 'Hamburg'),
+        email: 'lorenz@example.com',
+        reminderGround: 'existing_customer',
+        reminderGroundOn: '2024-03-12',
+        objectionNoticeAddress: 'lorenz@example.com',
+      })
+      const sent = recording()
+      const through = server.patch
+
+      await mount('/kunden/c-6/bearbeiten')
+      const user = userEvent.setup()
+      const email = await screen.findByLabelText('E-Mail')
+      const box = () => screen.getByLabelText<HTMLInputElement>(/Widerspruchsrecht hingewiesen/)
+      const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+      await user.clear(email)
+      await user.type(email, 'Lorenz@example.com')
+      server.patch = () => Promise.reject(new TypeError('Failed to fetch'))
+      await save()
+      expect(await screen.findByRole('alert')).toBeTruthy()
+
+      if (another) {
+        server.patch = () => Promise.reject(new RequestRefused(422, 'So nicht.'))
+        await user.type(email, 'x')
+        await save()
+        expect(await screen.findByText('So nicht.')).toBeTruthy()
+        await user.type(email, '{Backspace}')
+      }
+
+      server.patch = through
+      expect(box().checked).toBe(true)
+      await save()
+      await waitFor(() => {
+        expect(sent).toEqual([{ email: 'Lorenz@example.com' }])
       })
     },
   )

@@ -406,9 +406,27 @@ describe('a supplier', () => {
     // A colleague sets another one before the form is given up.
     standing(2800)
     serverSays('PUT', /^\/suppliers\/s-1\/markup$/, { pending: false })
+
+    let read: (() => void) | undefined
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      await reading
+
+      return through(path, init)
+    })
     await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    // Not before the one that stands there by now is read.
+    expect(screen.getByText(/^22 %, ein eigener Aufschlag/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    read?.()
     expect(await screen.findByText(/^28 %, ein eigener Aufschlag/)).toBeTruthy()
 
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    })
     await userEvent.click(screen.getByRole('button', { name: 'Ändern' }))
     await userEvent.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), 'off')
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))

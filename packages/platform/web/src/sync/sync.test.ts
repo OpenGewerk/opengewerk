@@ -327,7 +327,7 @@ describe('a device without a network', () => {
     // ADR 0005 lets somebody on the road add master data and not correct it.
     // Refusing here, with the form still open, beats an outbox entry that can
     // never land and a person who finds out two hours later.
-    expect(tried).toEqual({ outcome: 'refused', reason: 'online_only', fields: [] })
+    expect(tried).toEqual({ outcome: 'refused', unsure: true, reason: 'online_only', fields: [] })
     expect(client.status().pending).toBe(0)
     expect(client.needsConnection('shelves')).toBe(true)
     expect(client.needsConnection('notes')).toBe(false)
@@ -3380,6 +3380,7 @@ describe('an exchange with the server', () => {
 
       expect(changed).toEqual({
         outcome: 'refused',
+        unsure: true,
         reason: 'online_only',
         fields: [],
         message: late.message,

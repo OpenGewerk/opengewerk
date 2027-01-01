@@ -1054,6 +1054,55 @@ describe('the access of somebody', () => {
       expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: ['lead'] }])
     })
 
+    it('still takes back an address after another one was refused as taken (409)', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Schon vergeben.' }, 409)
+      await typed('E-Mail', 'mo@nord.example.de')(dialog)
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Schon vergeben.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2/account', {})
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().slice(-2)).toEqual([
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+    })
+
+    it('sends a last day set back that has passed once, and a role without it then', async () => {
+      server.answer('GET', '/staff', [lea, { ...max, lastDay: '2020-01-31' }])
+
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2',
+        502,
+        typed(/^Letzter Tag/, '2999-10-31'),
+      )
+
+      server.answer('PATCH', '/staff/u-2', { message: 'Der letzte Tag ist schon vorbei.' }, 400)
+      await typed(/^Letzter Tag/, '2020-01-31')(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Der letzte Tag ist schon vorbei.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2', {})
+      await save(person, dialog)
+      await untilClosed()
+
+      const bodies = sent('PATCH', '/staff/u-2')
+
+      expect(bodies).toHaveLength(3)
+      expect(bodies[1]).toMatchObject({ lastDay: '2020-01-31', roles: ['lead'] })
+      expect(bodies[2]).toMatchObject({ roles: ['lead'] })
+      expect(bodies[2]).not.toHaveProperty('lastDay')
+    })
+
     it('takes back an address set back, which may wait for its link by now', async () => {
       const { person, dialog } = await afterLosing(
         '/staff/u-2/account',

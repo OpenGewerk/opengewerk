@@ -1462,10 +1462,17 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
 
         const left = client.unanswered(form)
 
-        // The route takes the confirmation away with another address or ground,
-        // and nobody knows whether it did (#1522). The box is empty, as it is
-        // after such a save that was answered, unless somebody used it.
-        if (openedFor !== null && (left.has('email') || left.has('reminderGround'))) {
+        // The route takes the confirmation away with an address it was not given
+        // for and with another ground, and nobody knows whether it did (#1522). The
+        // box is empty, as it is after such a save that was answered, unless
+        // somebody used it. The same address written another way takes nothing away.
+        const takesItAway =
+          (left.has('email') &&
+            (!objectionNoticeConfirmedFor(opened['email'], openedFor) ||
+              !objectionNoticeConfirmedFor(written.email, openedFor))) ||
+          (left.has('reminderGround') && written.reminderGround !== 'existing_customer')
+
+        if (openedFor !== null && result.unsure === true && takesItAway) {
           client.doubt(form, ['objectionNoticeAddress'])
 
           if (!noticeTouched) {
