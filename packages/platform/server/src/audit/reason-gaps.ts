@@ -12,6 +12,8 @@ const given = /\breason:([^,}]*)/
 const constant = /\bconst (\w+)(?:: \w+)? = (['"`])([^'"`$]+)\2/g
 /** With what makes it no reason: the name of a field that is read, or of a column, or a value compared with. */
 const quoted = /([[(]|[=!]==?\s*)?(['"`])([^'"`$]+)\2(\s*[=!]==?)?/g
+/** A name that stands alone, or as one of the values a condition chooses from. */
+const chosen = /(?:^|[?:]\s*)([A-Za-z_]\w*)\s*(?=$|:|\?\?)/g
 
 /**
  * The reasons the code under some folders hands to a transaction as text of
@@ -66,7 +68,10 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
         .filter((match) => match[1] === undefined && match[4] === undefined)
         .map((match) => match[3] ?? '')
 
-      return written.length > 0 || !/^\w+$/.test(value) ? written : named(file, value)
+      return [
+        ...written,
+        ...[...value.matchAll(chosen)].flatMap(([, name = '']) => named(file, name)),
+      ]
     }),
   )
 

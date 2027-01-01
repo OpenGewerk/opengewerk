@@ -46,6 +46,17 @@ describe('the reasons the code hands to a transaction', () => {
     },
   )
 
+  it.each(["mode === 'manual' ? why : last", 'why ?? last', "mode ? why : 'second'"])(
+    'are what the names in %s stand for',
+    (reason) => {
+      expect(
+        found({
+          'a.ts': `const mode = 'mode'\nconst why = 'first'\nconst last = 'second'\nrun({ tenantId, reason: ${reason} })`,
+        }),
+      ).toEqual(['first', 'second'])
+    },
+  )
+
   it('leave out a text a value is set into', () => {
     expect(found({ 'a.ts': 'run({ tenantId, reason: `of ${name}` })' })).toEqual([])
   })
