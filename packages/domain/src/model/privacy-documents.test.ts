@@ -234,9 +234,12 @@ describe('the deletion concept', () => {
     const rows = made.split('\n').filter((line) => line.startsWith('| '))
     const sickness = rows.find((line) => line.startsWith('| Krankheiten'))
     const prospect = rows.find((line) => line.startsWith('| Leads'))
+    const files = rows.find((line) => line.startsWith('| Hochgeladene Dateien'))
 
     expect(sickness).toContain('von selbst, im Namen dessen, der es eingeschaltet hat')
     expect(prospect).toContain('| vorgeschlagen |')
+    expect(files).toContain('| 30 Tage, nachdem sie jemand zuletzt hochgeladen hat')
+    expect(files).toContain('höchstens 180 Tage, nachdem er entstanden ist | von selbst |')
     expect(made).toContain('§ 147')
     expect(made).toContain('## 4. Sicherungen')
   })

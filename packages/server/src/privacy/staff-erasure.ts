@@ -501,10 +501,11 @@ async function goneBefore(
 /**
  * Empties the conflicts of the sync about records of time and times on call
  * the server refused to create (GHSA-9fqg-2836-72wm): no row of them goes with
- * its year, and the conflict would keep the hours and the note for good. Those
- * up to the end of a year go with it, and every one of the account with the
- * name. The year ends in Germany, an hour before it does in UTC, and a moment
- * travels as text in UTC.
+ * its year, and the conflict would keep the hours and the note for good. With
+ * a year go those of it and of the years before nothing is kept of any more,
+ * and with the name every one of the account. As for a record the server took,
+ * the latest of its beginning, its end and its coming counts. The year ends in
+ * Germany, an hour before it does in UTC, and a moment travels as text in UTC.
  */
 async function emptyRefusedTimes(
   tx: TenantTransaction,
@@ -512,6 +513,14 @@ async function emptyRefusedTimes(
   year: number | null,
 ): Promise<void> {
   const begins = sql`coalesce(c.wanted ->> 'startedAt', c.wanted ->> 'startsAt', '')`
+  const latest = sql`greatest(${begins}, c.wanted ->> 'endedAt', c.wanted ->> 'endsAt',
+    to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS'))`
+  const ofTheYear =
+    year === null
+      ? sql`true`
+      : sql`${latest} < ${`${String(year)}-12-31T23`}
+            and not exists (select 1 from time_entries t
+                             where t.user_id = ${userId} and t.chain_year::text = left(${begins}, 4))`
 
   await tx.execute(sql`
     update sync_conflicts c
@@ -519,7 +528,7 @@ async function emptyRefusedTimes(
      where c.entity in ('time_entries', 'on_call_shifts')
        and c.wanted <> '{}'
        and coalesce(c.wanted ->> 'userId', c.user_id) = ${userId}
-       and ${year === null ? sql`true` : sql`${begins} < ${`${String(year)}-12-31T23`}`}
+       and ${ofTheYear}
        and not exists (select 1 from audit_entries e
                         where e.table_name = c.entity and e.record_id = c.record_id)`)
 }

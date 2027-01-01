@@ -3504,14 +3504,19 @@ describe('a year of a person that is due', () => {
   // the customer leaves them, as the time is the staff's (GHSA-9fqg-2836-72wm).
   it('empties the conflicts about time the server never took with its year, and the rest with the name', async () => {
     const dennis = await kraft(false)
-    const refused = async (entity: string, wanted: object, userId = 'kurt') => {
+    const then = `${String(oldYear)}-12-31T20:00:00.000Z`
+    const refused = async (
+      entity: string,
+      wanted: object,
+      { userId = 'kurt', came = then } = {},
+    ) => {
       const recordId = newId()
 
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
-                                     wanted, seen, found, device_id, user_id, recorded_at)
-           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{}', '{}', 'telefon-kurt', $5, now())`,
-        [north, entity, recordId, JSON.stringify({ ...wanted, note: 'Keller' }), userId],
+                                     wanted, seen, found, device_id, user_id, recorded_at, created_at)
+           values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{}', '{}', 'telefon-kurt', $5, now(), $6)`,
+        [north, entity, recordId, JSON.stringify({ ...wanted, note: 'Keller' }), userId, came],
       )
 
       return recordId
@@ -3530,28 +3535,61 @@ describe('a year of a person that is due', () => {
       await refused(
         'on_call_shifts',
         { startsAt: `${String(oldYear)}-06-01T14:00:00.000Z`, userId: 'kurt' },
-        'bruno',
+        { userId: 'bruno' },
       ),
     ]
     const later = [
       // New Year in Germany.
       await refused('time_entries', { startedAt: `${String(oldYear)}-12-31T23:00:00.000Z` }),
       await refused('on_call_shifts', { startsAt: `${String(nextYear)}-05-01T14:00:00.000Z` }),
+      // Over midnight, and sent after New Year.
+      await refused('time_entries', {
+        startedAt: `${String(oldYear)}-12-31T21:00:00.000Z`,
+        endedAt: `${String(nextYear)}-01-01T02:00:00.000Z`,
+      }),
+      await refused(
+        'time_entries',
+        { startedAt: `${String(oldYear)}-12-30T07:00:00.000Z` },
+        { came: `${String(nextYear)}-01-04T07:00:00.000Z` },
+      ),
     ]
     const ofOthers = await refused(
       'time_entries',
       { startedAt: `${String(oldYear)}-03-04T06:00:00.000Z` },
-      'bruno',
+      { userId: 'bruno' },
     )
-    const all = [...ofTheYear, ...later, ofOthers]
+    // Of a year the business still keeps something of.
+    const yearBefore = oldYear - 1
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'kurt';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at, created_at)
+         values ('${north}', 'kurt', 'work', '${String(yearBefore)}-03-04 07:00+01', '${String(yearBefore)}-03-04 15:30+01', '${String(yearBefore)}-03-04 15:30+01');
+       set local session_replication_role = replica;
+       update time_entries set updated_at = created_at
+        where tenant_id = '${north}' and user_id = 'kurt' and chain_year = ${String(yearBefore)};
+       commit;`,
+    )
+
+    const ofKept = await refused(
+      'time_entries',
+      { startedAt: `${String(yearBefore)}-03-05T06:00:00.000Z` },
+      { came: `${String(yearBefore)}-03-05T14:00:00.000Z` },
+    )
+    const all = [...ofTheYear, ...later, ofKept, ofOthers]
 
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
     expect((await emptied(all)).sort()).toEqual([...ofTheYear].sort())
 
     await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, yearBefore)]).expect(201)
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ofKept].sort())
+
+    await pass()
     await erase('person', [dennis.person]).expect(201)
-    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ...later].sort())
+    expect((await emptied(all)).sort()).toEqual([...ofTheYear, ofKept, ...later].sort())
   })
 })
 

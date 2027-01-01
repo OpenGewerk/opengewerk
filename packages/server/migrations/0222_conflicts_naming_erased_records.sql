@@ -19,7 +19,9 @@
 -- a job stay after the customer and the site, whether the server took them or
 -- not. A defect or a protocol stays with its site: it goes once that is
 -- deleted, which the job it names tells as well. For that the owner of the
--- tables, as whom the question runs, reads the jobs.
+-- tables, as whom the question runs, reads the jobs. One that names no
+-- installation and no appliance there is, only a record that never came to be,
+-- has no site that could go, and goes with that record.
 --
 -- The index finds the conflicts about one record: every deletion and every
 -- new conflict asks for them, and the update below asks once for each.
@@ -68,7 +70,12 @@ AS $$
 		  FROM named n
 		  JOIN public.sync_conflicts c
 		    ON c.tenant_id = p_tenant AND c.entity = n.table_name AND c.record_id = n.record_id
-		 WHERE c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
+		 WHERE NOT (p_entity IN ('defects', 'form_records') AND EXISTS (
+				SELECT 1 FROM named at
+				  JOIN public.audit_entries e
+				    ON e.tenant_id = p_tenant AND e.table_name = at.table_name AND e.record_id = at.record_id
+				 WHERE at.table_name IN ('installations', 'appliances')))
+		   AND c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
 		   AND NOT EXISTS (
 				SELECT 1 FROM public.audit_entries e
 				 WHERE e.tenant_id = p_tenant AND e.table_name = n.table_name AND e.record_id = n.record_id)

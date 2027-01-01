@@ -2277,6 +2277,49 @@ describe('deleting a customer (#845)', () => {
     }
   })
 
+  // The job somebody made on call was refused, and with it the protocol and the
+  // defect: those at an installation there is stay with that one.
+  it('leaves a protocol at an installation whose job never came to be, and takes one at nothing else', async () => {
+    const { customer, site } = await vossberg()
+    const installation = newId<'installation'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into installations (id, tenant_id, site_id, kind, designation)
+         values ('${installation}', '${north}', '${site}', 'meter_cabinet', 'Zählerschrank');
+       commit;`,
+    )
+
+    const refusedOnes = async () => {
+      const jobId = await refused('jobs', { customerId: customer })
+
+      return {
+        stay: [
+          [await refused('form_records', { jobId, installationId: installation }), 'form_records'],
+          [await refused('defects', { jobId, installationId: installation }), 'defects'],
+        ],
+        gone: [
+          [await refused('form_records', { jobId }), 'form_records'],
+          [await refused('defects', { jobId, installationId: newId() }), 'defects'],
+        ],
+      } as const
+    }
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const { stay, gone } of [before, await refusedOnes()]) {
+      for (const [recordId, entity] of stay) {
+        expect((await keptOf(recordId, entity))[0]?.kept, entity).toContain(installation)
+      }
+      for (const [recordId, entity] of gone) {
+        expect((await keptOf(recordId, entity))[0]?.kept, entity).toBe('{}{}{}')
+      }
+    }
+  })
+
   /** A conflict of the phone of Tom about a record, written as a transmission writes it. */
   function conflictOf(recordId: string, entity = 'customers', named = 'Ingrid Vossberg') {
     return asApplication(

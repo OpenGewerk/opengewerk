@@ -625,6 +625,16 @@ describe('deleting a site (#848)', () => {
     )
     const job = jobs[0]?.id
     const other = await bare(null)
+    // Of somebody else, from when the site was theirs.
+    const otherJob = uuid()
+
+    await admin.query(
+      `begin;
+       set local session_replication_role = replica;
+       insert into jobs (id, tenant_id, customer_id, site_id, kind, status, designation, created_at)
+         values ('${otherJob}', '${north}', '${other.customer}', '${site}', 'project', 'completed', 'Halle', '1993-01-10');
+       commit;`,
+    )
     const refused = async (entity: string, wanted: object) => {
       const recordId = uuid()
 
@@ -653,11 +663,15 @@ describe('deleting a site (#848)', () => {
         // By the job alone, as their records go with the site of the job.
         await refused('defects', { jobId: job }),
         await refused('form_records', { jobId: job }),
+        await refused('form_records', { jobId: otherJob }),
       ],
       stay: [
         await refused('attachments', { siteId: other.site }),
-        // The time of the staff.
-        await refused('time_entries', { jobId: job }),
+        // The time of the staff, and what stays with the job.
+        await refused('time_entries', { jobId: otherJob }),
+        await refused('job_notes', { jobId: otherJob }),
+        // Also where it names nothing but a job there that never came to be.
+        await refused('time_entries', { jobId: await refused('jobs', { siteId: site }) }),
       ],
     })
     const before = await refusedOnes()

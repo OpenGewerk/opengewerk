@@ -633,7 +633,8 @@ const staysWithTheSite = ['defects', 'form_records']
  * Only where the deletion takes a record of the kind: the working time of the
  * staff stays after the customer it was for, whether the server took it or
  * not (`emptyRefusedTimes` takes it with its year), and a defect or a protocol
- * stays until its site goes, which a job of it tells as well. A conflict that
+ * stays until its site goes, which a job of it tells as well; one that hangs on
+ * nothing but a record that never came to be goes with that. A conflict that
  * comes later asks `conflict_of_an_erasure` the same.
  */
 async function emptyConflicts(
@@ -661,11 +662,12 @@ async function emptyConflicts(
   const ofCustomer = reason === erasureKindWords.customer.reason
   const ofSite = reason === erasureKindWords.site.reason
   const named = touched.filter(({ table }) => table !== 'sites' || ofSite)
-  let gone = named.flatMap(({ ids: recordIds }) => recordIds as readonly string[])
-  let staying = [
-    ...(ofCustomer || ofSite ? staysWithTheBusiness : []),
-    ...(ofCustomer ? staysWithTheSite : []),
-  ]
+  const staying = ofCustomer || ofSite ? staysWithTheBusiness : []
+  const names = (keys: readonly string[]) =>
+    sql`exists (select 1 from jsonb_each_text(c.wanted) as v
+                 where v.value = any(${sql.param(keys)}::text[]))`
+  // The jobs at a site stay when it goes, and tell where a defect or a protocol was.
+  const jobsThere: string[] = []
 
   if (ofSite) {
     const sites = named.filter(({ table }) => table === 'sites').flatMap((entry) => entry.ids)
@@ -673,23 +675,37 @@ async function emptyConflicts(
       sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
     )
 
-    gone = [...gone, ...rows.map((row) => row.id)]
+    jobsThere.push(...rows.map((row) => row.id))
   }
 
+  let gone = named.flatMap(({ ids: recordIds }) => recordIds as readonly string[])
+  let first = true
+
   while (gone.length > 0) {
+    // After its customer, one at an installation or an appliance there is stays with
+    // that one; what hangs on nothing but a record that never came to be goes.
+    const atTheSite = first
+      ? ofCustomer
+        ? sql`false`
+        : sql`${names(gone)} or ${names(jobsThere)}`
+      : ofCustomer
+        ? sql`${names(gone)} and not exists (
+            select 1 from jsonb_each_text(c.wanted) as at
+              join audit_entries e on e.record_id::text = at.value
+             where e.table_name in ('installations', 'appliances'))`
+        : names(gone)
     const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
       update sync_conflicts c
          set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
        where c.entity <> all(${sql.param(staying)}::text[])
-         and exists (select 1 from jsonb_each_text(c.wanted) as v
-                      where v.value = any(${sql.param(gone)}::text[]))
+         and case when c.entity = any(${sql.param(staysWithTheSite)}::text[])
+                  then ${atTheSite} else ${names(gone)} end
       returning c.record_id, not exists (select 1 from audit_entries e
                                           where e.table_name = c.entity and e.record_id = c.record_id) as never_was`)
 
     // Emptied, a conflict names nothing any more, so this comes to an end.
     gone = rows.filter((row) => row.never_was).map((row) => row.record_id)
-    // What hangs on a record that never came to be has no site that could go.
-    staying = staying.filter((entity) => !staysWithTheSite.includes(entity))
+    first = false
   }
 }
 
