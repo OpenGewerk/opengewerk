@@ -35,7 +35,7 @@ ALTER TYPE "public"."mail_kind" RENAME TO "mail_kind_before";
 CREATE TYPE "public"."mail_kind" AS ENUM('task_due', 'document', 'invitation', 'deadline_due', 'passkey_added', 'job_instructions', 'appointment_confirmation', 'job_received');
 ALTER TABLE "mail_outbox" NO FORCE ROW LEVEL SECURITY;
 SELECT set_config('app.reason', 'migration', true);
-DELETE FROM "mail_outbox" WHERE "kind"::text <> ALL (enum_range(NULL::"public"."mail_kind")::text[]);
+DELETE FROM "mail_outbox" WHERE "kind"::text = 'infected_file';
 SELECT set_config('app.reason', '', true);
 ALTER TABLE "mail_outbox" FORCE ROW LEVEL SECURITY;
 ALTER TABLE "mail_outbox" ALTER COLUMN "kind" TYPE "public"."mail_kind" USING "kind"::text::"public"."mail_kind";

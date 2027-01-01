@@ -4,9 +4,10 @@
 --
 --   select person_id, night_of from nights_away order by person_id, night_of;
 --
--- The values of tenant_parameter_key stay, PostgreSQL cannot take one back;
--- the settings stored under them stay too, and the version before does not
--- read them. Run as the superuser, like every rollback.
+-- The values of tenant_parameter_key stay, and so do the settings stored under
+-- them: the version before does not read them. They go with the rollback of
+-- 0125, which makes the type anew (#1525). Run as the superuser, like every
+-- rollback.
 LOCK TABLE "nights_away" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
 DO $$
 BEGIN

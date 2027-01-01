@@ -4,9 +4,9 @@
 --
 --   select document_id from document_snapshots where (content ->> 'version')::int >= 21;
 --
--- The value of tenant_parameter_key stays, PostgreSQL cannot take one back; a
--- setting stored under it stays too, and the version before does not read it.
--- Run as the superuser, like every rollback.
+-- The value of tenant_parameter_key stays, and so does a setting stored under
+-- it: the version before does not read it. It goes with the rollback of 0125,
+-- which makes the type anew (#1525). Run as the superuser, like every rollback.
 DO $$
 BEGIN
 	ALTER TABLE "document_snapshots" NO FORCE ROW LEVEL SECURITY;

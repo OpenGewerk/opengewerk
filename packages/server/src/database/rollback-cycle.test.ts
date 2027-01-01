@@ -86,20 +86,71 @@ async function ownedByOthers(): Promise<string[]> {
   return rows.map((row) => row.name)
 }
 
+/** The values of every enum in `public`, in their order. */
+async function enumValues(): Promise<Map<string, string[]>> {
+  const { rows } = await superuser.query<{ type: string; values: string[] }>(
+    `select t.typname as type, array_agg(e.enumlabel::text order by e.enumsortorder) as values
+       from pg_type t join pg_enum e on e.enumtypid = t.oid
+      where t.typnamespace = 'public'::regnamespace
+      group by t.typname`,
+  )
+
+  return new Map(rows.map(({ type, values }) => [type, values]))
+}
+
 describe('a migration taken back', () => {
   it('leaves nothing with the superuser and runs again with the next update', async () => {
     for (const tag of migrations) {
+      const before = await enumValues()
+
       await update(tag)
       await takeBack(tag)
 
       // With its name, so that a failure says which rollback it is.
       expect([tag, ...(await ownedByOthers())]).toEqual([tag])
 
+      // Every value there was before stands where it stood: a rollback that
+      // forgets one deletes the rows that carry it. One that the migration
+      // added with IF NOT EXISTS may stay beside them.
+      const after = await enumValues()
+
+      for (const [type, values] of before) {
+        const left = after.get(type)?.filter((value) => values.includes(value))
+
+        expect([tag, type, left]).toEqual([tag, type, values])
+      }
+
       await update(tag).catch((cause: unknown) => {
         throw new Error(`${tag} does not run again after its rollback`, { cause })
       })
     }
   }, 120_000)
+
+  it('stops while instructions for a service call were sent, without their job as well', async () => {
+    const last = migrations.findIndex((tag) => tag.startsWith('0120_'))
+    const tag = migrations[last]!
+    const tenant = newId<'tenant'>()
+
+    for (const earlier of migrations.slice(0, last + 1)) {
+      await update(earlier)
+    }
+
+    await superuser.query('insert into tenants (id, name) values ($1, $2)', [
+      tenant,
+      'Elektro Nord GmbH',
+    ])
+    await superuser.query(
+      `insert into mail_outbox (tenant_id, kind, cause, sender_name, recipient_address, subject, body)
+         values ($1, 'job_instructions', 'service', 'Elektro Nord', 'kunde@example.de', 'Betreff', 'Text')`,
+      [tenant],
+    )
+
+    await expect(takeBack(tag)).rejects.toThrow('Die Rücknahme von 0120 würde sie löschen')
+
+    const { rows } = await superuser.query('select kind::text from mail_outbox')
+
+    expect(rows).toEqual([{ kind: 'job_instructions' }])
+  }, 60_000)
 
   it('takes along what carries a value of an enum it added, and leaves the rest', async () => {
     const first = migrations.findIndex((tag) => tag.startsWith('0099_'))
