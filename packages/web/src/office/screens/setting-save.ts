@@ -28,6 +28,10 @@ export function useSettingSave(
 
   const save = useMutation({
     mutationFn: setParameter,
+    // Of the attempt before, which the new one may not have.
+    onMutate: () => {
+      setTrouble(null)
+    },
     onSuccess: async (_answer, sent) => {
       setTrouble(null)
       onSaved?.()
@@ -51,8 +55,7 @@ export function useSettingSave(
   return {
     save,
     saved: saved !== null,
-    // Of the attempt before, which the new one may not have.
-    trouble: save.isPending ? null : trouble,
+    trouble,
     /** Something else is typed or pressed: what was said is not of that. */
     unsay: () => {
       say(null)

@@ -63,6 +63,9 @@ const economicArea =
 /** A value on one line and without what a bank would not take around it. */
 const onOneLine = (value: string) => value.replaceAll(/\s+/g, ' ').trim()
 
+/** A BIC as the guideline has it: eight signs, or eleven with the branch. */
+const isBic = (value: string) => /^[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/.test(value)
+
 const withoutSpaces = (value: string) => value.replaceAll(/\s+/g, '').toUpperCase()
 
 /** How many bytes a text takes in UTF-8. */
@@ -85,7 +88,9 @@ function bytesOf(value: string): number {
  */
 export function transferCodeOf(transfer: TransferContent, payee: TransferPayee): string | null {
   const iban = withoutSpaces(payee.iban ?? '')
-  const bic = withoutSpaces(payee.bic ?? '')
+  // One that is none would spoil the code, which most accounts need none for.
+  const stated = withoutSpaces(payee.bic ?? '')
+  const bic = isBic(stated) ? stated : ''
   // By characters, not by the halves of one that needs two.
   const name = [...onOneLine(payee.name)].slice(0, codeLimits.nameLength).join('').trim()
 

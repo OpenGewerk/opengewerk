@@ -72,6 +72,12 @@ describe('the QR code for the transfer', () => {
 
     expect(transferCodeOf(transfer, swiss)).toBeNull()
     expect(transferCodeOf(transfer, { ...swiss, bic: ' ' })).toBeNull()
+    // One that is none counts as missing.
+    for (const bic of ['POFICHBEXX', 'POFICHBEXXXX', 'POFI12BE', 'POFICHB€']) {
+      expect(transferCodeOf(transfer, { ...swiss, bic })).toBeNull()
+      expect(transferCodeOf(transfer, { ...payee, bic })).toBe(transferCodeOf(transfer, payee))
+    }
+    expect(transferCodeOf(transfer, { ...swiss, bic: 'POFICHBE' })?.split('\n')[4]).toBe('POFICHBE')
     expect(transferCodeOf(transfer, { ...swiss, bic: 'POFICHBEXXX' })?.split('\n')[4]).toBe(
       'POFICHBEXXX',
     )

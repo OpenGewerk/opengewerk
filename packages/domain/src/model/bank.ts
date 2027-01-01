@@ -68,6 +68,8 @@ export interface RecordedOnBank {
   readonly numbers: readonly string[]
   /** The numbers of the reminders that ask for them. They tell which payment it is, and are no invoice of it. */
   readonly remindedBy?: readonly string[]
+  /** What of it is on each of its invoices, where it is on several. */
+  readonly shares?: readonly number[]
   /** A booking by hand that has all of its money in transit, as cash on its way to the bank does. */
   readonly inTransit?: boolean
 }
@@ -78,6 +80,8 @@ export interface NumberOfPartner {
   /** Whether the business gave it, or a supplier. */
   readonly own: boolean
   readonly partner: string
+  /** Whether the business asks for money with it, and how. Without it, it is an order or an offer. */
+  readonly kind?: 'invoice' | 'reminder'
 }
 
 /** Cash taken to the bank or fetched there, by its line in the cash book. */
@@ -1206,9 +1210,13 @@ function recordedFor(
       item.reminder ? its.includes(item.number) : item.remindedBy.some((one) => its.includes(one)),
     )
     const prices = left.map((item) => pricesOf([item]).map(({ amountCents }) => amountCents))
+    // Of one payment for several invoices each of them counts, and what is on account.
+    const paid = parts.flatMap(({ amountCents, shares = [] }) =>
+      [...shares, amountCents - sumOf(shares, (cents) => cents)].filter((cents) => cents > 0),
+    )
 
     // Of more than are put together in every way nobody knows.
-    if (left.length > 0 && Math.max(prices.flat().length, parts.length) > mostPutTogether) {
+    if (left.length > 0 && Math.max(prices.flat().length, paid.length) > mostPutTogether) {
       return true
     }
 
@@ -1219,7 +1227,7 @@ function recordedFor(
       invoices.some(
         ({ spread, numbers: theirs }) =>
           spread.exact && theirs.some((number) => its.includes(number)),
-      ) || [...sumsOf(parts.map((part) => [part.amountCents]))].some((sum) => sums.has(sum))
+      ) || [...sumsOf(paid.map((cents) => [cents]))].some((sum) => sums.has(sum))
     )
   }
   /**
@@ -1251,7 +1259,7 @@ function recordedFor(
     // nor for certain what paid others than the bank names.
     if (
       ofSeveral &&
-      (new Set(each.numbers.map(letters)).size < 2 ||
+      (new Set(each.numbers.filter((number) => !reminders.has(number)).map(letters)).size < 2 ||
         !each.numbers.every((number) => meant.has(number)))
     ) {
       several.push(
@@ -1418,11 +1426,14 @@ export function bankProposals(
   const reminders = new Set([
     ...known.receivables.flatMap((item) => (item.reminder === true ? [item.number] : [])),
     ...[...known.receivables, ...paid].flatMap(({ remindedBy = [] }) => remindedBy),
+    ...known.everyNumber.flatMap(({ number, kind }) => (kind === 'reminder' ? [number] : [])),
   ])
+  // The invoices the bank names, also one whose payment has its transaction already.
   const told = meantOfEither(
     [
       ...known.receivables.map((item) => item.number),
       ...paid.flatMap((each) => (each.kind === 'incoming_payment' ? [] : each.numbers)),
+      ...known.everyNumber.flatMap(({ number, kind }) => (kind === 'invoice' ? [number] : [])),
     ]
       .filter((number) => run.includes(letters(number)) && !reminders.has(number))
       .map((number) => ({ number, own: true })),
@@ -1613,12 +1624,14 @@ export function bankProposals(
             each.own &&
               each.byNumber &&
               told.size > 0 &&
+              // Its fee is of the reminder, whatever invoice stands beside it.
+              each.spread.items.some((item) => !item.reminder) &&
               !each.spread.items.some((item) => told.has(item.number))
             ? 'aber die Bank nennt eine andere Rechnung'
             : // A batch has several parts, of which one invoice is not the whole.
               // Nor are some of which it names only the reminder.
               ofSeveral &&
-                (each.spread.items.length === 1 ||
+                (each.spread.items.filter((item) => !item.reminder).length < 2 ||
                   (each.byNumber &&
                     !each.spread.items.every((item) => each.numbers.includes(item.number))))
               ? 'aber es ist eine Sammelbuchung'

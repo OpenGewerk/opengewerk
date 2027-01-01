@@ -474,9 +474,9 @@ function pictureOf(document: PDFDocument, index: number): Picture {
   return drawn(Math.round(page.getWidth() * scale), Math.round(page.getHeight() * scale), squares)
 }
 
-/** A picture of one point, as an upload has it. */
-const aPicture =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+/** A picture of one point, white and with nothing to see through it. */
+const aWhitePicture =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4//8/AAX+Av4zEpUUAAAAAElFTkSuQmCC'
 
 describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', () => {
   const render = rendererFor(readRendererConfiguration())
@@ -546,7 +546,7 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
         page.drawRectangle({ width: 600, height: 850, color: rgb(1, 1, 1) })
       },
       async (page: PDFPage) => {
-        page.drawImage(await page.doc.embedPng(aPicture), { width: 600, height: 850 })
+        page.drawImage(await page.doc.embedPng(aWhitePicture), { width: 600, height: 850 })
       },
     ]) {
       const pdf = await PDFDocument.load(made)

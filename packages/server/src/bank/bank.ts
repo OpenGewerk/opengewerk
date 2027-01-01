@@ -5,6 +5,7 @@ import {
   addDays,
   type BankProposal,
   bankProposals,
+  carriesDueDate,
   type BankRule,
   type CashOnTheWay,
   cashFor,
@@ -393,6 +394,7 @@ async function numbersIn(
       number: sql<string>`${documents.number}`,
       partner: documents.customerId,
       hidden: isHidden(documents.customerId),
+      kind: documents.kind,
     })
     .from(documents)
     .where(and(isNotNull(documents.number), isThere(documents.number)))
@@ -402,7 +404,14 @@ async function numbersIn(
     .where(isThere(incomingInvoices.number))
 
   return [
-    ...own.map((each) => ({ ...each, own: true })),
+    ...own.map(({ kind, ...each }) => ({
+      ...each,
+      own: true,
+      // An order or an offer named beside a reminder is no invoice that was meant instead.
+      ...(kind === 'dunning_notice'
+        ? { kind: 'reminder' as const }
+        : carriesDueDate(kind) && { kind: 'invoice' as const }),
+    })),
     ...theirs.map((each) => ({ ...each, own: false, hidden: false })),
   ]
 }
@@ -452,6 +461,9 @@ async function recordedSince(
       numbers: sql<string[]>`array(
         select d.number from payment_allocations a join documents d on d.id = a.document_id
          where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null)`,
+      shares: sql<number[]>`array(
+        select a.amount_cents from payment_allocations a
+         where a.payment_id = ${payments.id} and a.kind = 'invoice')`,
       // Who pays a reminder names that one, and its payment is for its invoices (#1466).
       remindedBy: sql<string[]>`array(
         select distinct n.number from payment_allocations a
@@ -553,6 +565,7 @@ async function recordedSince(
       partnerName: row.partnerName,
       numbers: row.numbers,
       remindedBy: row.remindedBy,
+      shares: row.shares,
     })),
     ...refunds.map((row) => ({
       kind: 'refund' as const,

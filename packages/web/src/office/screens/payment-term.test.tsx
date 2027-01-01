@@ -175,6 +175,21 @@ describe('the QR code for the transfer (#1468)', () => {
     expect(screen.queryByText('Das geht heute nicht.')).toBeNull()
   })
 
+  it('says at once why the server refused it, while the settings are read anew', async () => {
+    signedInAs('owner')
+    serverSays('POST', '/settings/parameters', { message: 'Das hat schon jemand geändert.' }, 409)
+    render(inQueries(<PaymentTermScreen />))
+
+    const change = await screen.findByRole('button', { name: 'Ausschalten' })
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) =>
+      init?.method === 'POST' ? answered(input, init) : new Promise<Response>(() => undefined),
+    )
+    await userEvent.setup().click(change)
+    expect(await screen.findByText('Das hat schon jemand geändert.')).toBeTruthy()
+  })
+
   it('is switched on again, and only by the owner', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [codeSince('2026-09-01', 0)])
