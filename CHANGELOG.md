@@ -68,6 +68,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Das Security-Review startet nur noch über `pull_request` (#1526). Warum: GitHub sperrt `pull_request_target` in
+  öffentlichen Repositories seit Dezember, und jeder Push an einen Pull Request hinterließ deshalb unter „Actions“
+  einen roten Lauf, der gar nicht erst begann. An den Reviews ändert sich nichts: Pull Requests von außen und von
+  Dependabot werden wie bisher vor dem Merge lokal geprüft.
 - OpenGewerk duzt die Leute im Betrieb jetzt überall (#1481). Warum: Die meisten Texte sagten schon „du“, ein Teil der
   Anmeldung, der Baustelle, der Hilfe und der Fehlermeldungen aber noch „Sie“. Umgestellt sind auch die E-Mails zum
   eigenen Zugang, etwa Einladung und neues Passwort. Was ein Kunde liest, siezt weiterhin: Belege, Mahnungen, E-Mails
