@@ -259,6 +259,35 @@ describe('the state and the kind of building at a site', () => {
     })
   })
 
+  it('sends a kind set back after the answer got lost (#1522)', async () => {
+    duties = []
+    const patch = vi
+      .spyOn(server, 'patch')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({})
+
+    await mount({ ...market, buildingKind: null, version: 1, deletedAt: null })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+
+    const kind = screen.getByLabelText<HTMLSelectElement>('Gebäudeart')
+    const before = kind.value
+
+    await user.selectOptions(kind, 'assembly')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await user.selectOptions(kind, before)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await vi.waitFor(() => {
+      expect(patch.mock.calls.map((call) => call[2])).toEqual([
+        { buildingKind: 'assembly' },
+        { buildingKind: null },
+      ])
+    })
+  })
+
   it('shows nothing of the law of the states for a site abroad', async () => {
     duties = []
     // A German postal code, so that only the country keeps the law away.

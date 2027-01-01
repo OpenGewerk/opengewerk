@@ -34,6 +34,7 @@ import {
 } from '../session/session.js'
 import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
+import { isRefusedForGood } from '../sync/transport.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
 import {
@@ -978,10 +979,15 @@ function EditAccess<Value>({
   const [lastDayProblem, setLastDayProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const nameChanged = name.trim() !== person.name
-  const emailChanged = email.trim() !== person.email
-  const roleChanged = picked !== null && !(held.length === 1 && held[0] === picked)
-  const lastDayChanged = (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null)
+  // What a save without an answer asked for (opengewerk#1522): it may have come
+  // through, and set back it would look as if nothing had changed.
+  const [unsure, setUnsure] = useState<readonly string[]>([])
+  const nameChanged = name.trim() !== person.name || unsure.includes('name')
+  const emailChanged = email.trim() !== person.email || unsure.includes('email')
+  const roleChanged =
+    picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.includes('role'))
+  const lastDayChanged =
+    (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null) || unsure.includes('lastDay')
   const needsLastDay = (picked === null ? held : [picked]).some((key) => endingRoles.includes(key))
 
   async function save() {
@@ -999,28 +1005,55 @@ function EditAccess<Value>({
     setTrouble(null)
     setLastDayProblem(null)
 
+    // The fields of the request that is on its way.
+    let asked: readonly string[] = []
+    const answered = () => {
+      const known = asked
+
+      setUnsure((before) => before.filter((field) => !known.includes(field)))
+      onSaved()
+    }
+
     try {
       if (nameChanged || emailChanged) {
+        asked = [...(nameChanged ? ['name'] : []), ...(emailChanged ? ['email'] : [])]
+
+        // Set back to the one in force: the one that may wait for its link must
+        // not take effect any more, and a correction that changes nothing leaves it.
+        if (unsure.includes('email') && email.trim() === person.email) {
+          await discardCorrectedAddress(person.userId)
+        }
+
         await correctAccount(person.userId, {
           ...(nameChanged ? { name: name.trim() } : {}),
           ...(emailChanged ? { email: email.trim() } : {}),
         })
-        onSaved()
+        answered()
       }
 
       if (roleChanged || beside.touched || lastDayChanged) {
+        asked = [...(roleChanged ? ['role'] : []), ...(lastDayChanged ? ['lastDay'] : [])]
         await setRoles(
           person.userId,
           picked === null ? held : [picked],
           beside.toSend(role),
           lastDayChanged ? (lastDay === '' ? null : lastDay) : undefined,
         )
-        onSaved()
+        answered()
       }
 
       onClose()
     } catch (error) {
+      const unknown = isRefusedForGood(error) ? [] : asked
+
       lost(error, draft)
+      setUnsure((before) => [...new Set([...before, ...unknown])])
+
+      if (unknown.length > 0) {
+        // It may have come through, and the list behind the dialog then says so.
+        onSaved()
+      }
+
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht ändern.'))
       setWorking(false)
     }

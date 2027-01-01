@@ -699,12 +699,14 @@ export function SiteScreen() {
                   onCancel={() => {
                     setEditing(false)
                   }}
-                  onSubmit={async (values, opened) => {
+                  onSubmit={async (values, opened, form) => {
                     const saved = await client.update(
                       'sites',
                       siteId,
                       asSite(values),
                       asSite(savedWithoutTags.current ?? opened),
+                      undefined,
+                      form,
                     )
 
                     if (saved.outcome !== 'queued') {

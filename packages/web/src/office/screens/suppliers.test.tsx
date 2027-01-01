@@ -588,6 +588,27 @@ describe('the form of a supplier', () => {
     expect(server.operations()).toHaveLength(0)
   })
 
+  it('sends a field set back after the answer got lost (#1522)', async () => {
+    signedInAs('office')
+    await mount('/lieferanten/s-1/bearbeiten')
+
+    const phone = await screen.findByLabelText<HTMLInputElement>('Telefon')
+    const before = phone.value
+    const save = () => userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    const lost = vi.spyOn(server, 'patch').mockRejectedValue(new TypeError('Failed to fetch'))
+
+    await userEvent.type(phone, '6')
+    await save()
+    await screen.findByRole('alert')
+    lost.mockRestore()
+
+    await userEvent.type(phone, '{Backspace}')
+    await save()
+    await waitFor(() => {
+      expect(server.patched.map(({ values }) => values)).toEqual([{ phone: before }])
+    })
+  })
+
   it('is closed for changes while there is no connection', async () => {
     signedInAs('office')
     await mount('/lieferanten/s-1/bearbeiten')

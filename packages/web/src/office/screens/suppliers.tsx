@@ -940,6 +940,8 @@ function SupplierFormScreen({ supplierId }: { readonly supplierId: string | unde
   // written, so that a field another device changed meanwhile stays
   // (opengewerk#1057).
   const [opened] = useState(() => asSupplier(draftOf(supplier)))
+  // For the client to know this form again after a save without an answer (#1522).
+  const [form] = useState(() => ({}))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -983,7 +985,7 @@ function SupplierFormScreen({ supplierId }: { readonly supplierId: string | unde
 
     try {
       const result: EditResult = editing
-        ? await client.update('suppliers', supplierId, values, opened)
+        ? await client.update('suppliers', supplierId, values, opened, undefined, form)
         : await client.create('suppliers', values)
 
       if (result.outcome === 'refused') {

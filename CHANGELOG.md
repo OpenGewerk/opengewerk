@@ -132,8 +132,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Bricht beim Speichern die Verbindung ab, lässt sich ein Wert jetzt auch wieder zurückstellen (#1522). Warum: Die
   Änderung kann trotzdem angekommen sein. Wer danach den alten Wert eintrug und noch einmal speicherte, hatte für
   OpenGewerk nichts geändert. Das Formular ging zu, und auf dem Server blieb der Wert, den niemand mehr wollte. Das
-  betraf Kunden, Objekte, Lieferanten, Ansprechpartner und einzelne Fristen. In einigen Einstellungen blieb in dem Fall
-  „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen und in den Einstellungen der Instanz.
+  betraf Kunden, Objekte, Lieferanten, Ansprechpartner, Zugänge und einzelne Fristen. In einigen Einstellungen blieb in
+  dem Fall „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen und in den Einstellungen der Instanz.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

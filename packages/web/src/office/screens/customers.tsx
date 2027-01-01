@@ -1366,6 +1366,8 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
   // Null until somebody changes the tags: until then the form shows what the
   // record has, also once rows arrive after it opened, and sends nothing.
   const [chosen, setChosen] = useState<ChosenTags | null>(null)
+  // For the client to know this form again after a save without an answer (#1522).
+  const [form] = useState(() => ({}))
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [wrong, setWrong] = useState<readonly string[]>([])
@@ -1433,24 +1435,47 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
       // and then only where it ends up other than the form opened with. A new
       // address needs nothing sent, as a confirmation for the old one
       // confirms nothing for it.
+      //
+      // But for one a save without an answer may have taken away (#1522, below):
+      // what the box says goes out then, whatever it says.
+      const noticeUnsure = client.unanswered(form).has('objectionNoticeAddress')
       const noticeChanged =
         noticeTouched &&
         written.objectionNoticeAddress !== openedFor &&
         !objectionNoticeConfirmedFor(written.objectionNoticeAddress, openedFor)
-      // The client leaves out what is as the form opened with it, but for what
-      // a save without an answer asked for (#1522).
       const result: EditResult = editing
         ? await client.update(
             'customers',
             customerId,
-            noticeChanged ? written : { ...written, objectionNoticeAddress: openedFor },
+            noticeChanged || noticeUnsure
+              ? written
+              : { ...written, objectionNoticeAddress: openedFor },
             { ...opened, objectionNoticeAddress: openedFor },
+            undefined,
+            form,
           )
         : await client.create('customers', written)
 
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))
         setWrong(result.fields)
+
+        const left = client.unanswered(form)
+
+        // The route takes the confirmation away with another address or ground,
+        // and nobody knows whether it did (#1522). The box is empty, as it is
+        // after such a save that was answered, unless somebody used it.
+        if (openedFor !== null && (left.has('email') || left.has('reminderGround'))) {
+          client.doubt(form, ['objectionNoticeAddress'])
+
+          if (!noticeTouched) {
+            setDraft((current) =>
+              current.noticeUses === usesAtStart
+                ? { ...current, objectionNoticeAddress: '' }
+                : current,
+            )
+          }
+        }
 
         return
       }

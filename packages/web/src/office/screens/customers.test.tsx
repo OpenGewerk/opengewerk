@@ -758,6 +758,53 @@ describe('the reminders of a customer (#316)', () => {
     })
   })
 
+  /**
+   * The route takes the confirmation away with the address it was for (#1026).
+   * Set back after a lost answer, the address alone would leave the customer
+   * without one while the form still shows it.
+   */
+  it.each([
+    ['as it is, empty', false, null],
+    ['as somebody ticked it again', true, 'lorenz@example.com'],
+  ])(
+    'send the confirmation %s, with an address set back after a lost answer',
+    async (_, again, notice) => {
+      server.put('customers', {
+        ...customer('c-6', 'Familie Lorenz', 'private', 'Hamburg'),
+        email: 'lorenz@example.com',
+        reminderGround: 'existing_customer',
+        reminderGroundOn: '2024-03-12',
+        objectionNoticeAddress: 'lorenz@example.com',
+      })
+      const sent = recording()
+      const through = server.patch
+
+      await mount('/kunden/c-6/bearbeiten')
+      const user = userEvent.setup()
+      const email = await screen.findByLabelText('E-Mail')
+      const box = () => screen.getByLabelText<HTMLInputElement>(/Widerspruchsrecht hingewiesen/)
+      const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+      await user.type(email, 'x')
+      server.patch = () => Promise.reject(new TypeError('Failed to fetch'))
+      await save()
+      expect(await screen.findByRole('alert')).toBeTruthy()
+
+      server.patch = through
+      await user.type(email, '{Backspace}')
+      expect(box().checked).toBe(false)
+
+      if (again) {
+        await user.click(box())
+      }
+
+      await save()
+      await waitFor(() => {
+        expect(sent).toEqual([{ email: 'lorenz@example.com', objectionNoticeAddress: notice }])
+      })
+    },
+  )
+
   it('send a ground with its day, today until somebody says otherwise', async () => {
     await mount('/kunden/neu')
     const user = userEvent.setup()

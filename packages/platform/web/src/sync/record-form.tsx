@@ -169,11 +169,13 @@ export function RecordForm({
   /**
    * Saves the values. `opened` is what the form handed when it was opened, or
    * last when what it handed was taken, for `update` to write only what
-   * changed in the form (opengewerk#1057).
+   * changed in the form (opengewerk#1057). `form` is for `update` as well, to
+   * know this form again after a save without an answer (opengewerk#1522).
    */
   readonly onSubmit: (
     values: Record<string, string>,
     opened: Record<string, string>,
+    form: object,
   ) => Promise<EditResult>
   readonly onCancel?: () => void
   /** Set when the rules say this cannot be written at all right now. */
@@ -219,6 +221,7 @@ export function RecordForm({
   )
   // What the form started with, or what it handed back last and was taken.
   const [kept, setKept] = useState(values)
+  const [form] = useState(() => ({}))
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [wrongFields, setWrongFields] = useState<readonly string[]>([])
@@ -242,7 +245,7 @@ export function RecordForm({
     setWorking(true)
 
     try {
-      const result = await onSubmit(handed, settled(fields, kept))
+      const result = await onSubmit(handed, settled(fields, kept), form)
 
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))

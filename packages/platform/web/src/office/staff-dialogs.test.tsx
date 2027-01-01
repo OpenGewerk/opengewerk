@@ -987,6 +987,125 @@ describe('the access of somebody', () => {
     })
   })
 
+  /**
+   * The answer to a save got lost, and it may have come through
+   * (opengewerk#1522): what is set back goes out again.
+   */
+  describe('after the answer to a save got lost (opengewerk#1522)', () => {
+    /** Max in the dialog after a change of his account or his role that ended in `status`. */
+    async function afterLosing(
+      path: string,
+      status: number,
+      change: (dialog: HTMLElement) => Promise<void>,
+    ) {
+      server.answer('PATCH', path, null, status)
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+
+      await change(dialog)
+      await save(person, dialog)
+      await within(dialog).findByRole('alert')
+      server.answer('PATCH', path, {})
+
+      return { person, dialog }
+    }
+
+    const typed = (label: string | RegExp, value: string) => async (dialog: HTMLElement) => {
+      await userEvent.clear(within(dialog).getByLabelText(label))
+      await userEvent.type(within(dialog).getByLabelText(label), value)
+    }
+
+    it('sends a name set back', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      await typed('Name', max.name)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+    })
+
+    it('sends nothing set back where the server refused it', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 409, typed('Name', 'Mo'))
+
+      await typed('Name', max.name)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }])
+    })
+
+    it('takes back an address set back, which may wait for its link by now', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written()).toEqual([
+        'PATCH /staff/u-2/account',
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+      expect(sent('PATCH', '/staff/u-2/account')[1]).toEqual({ email: max.email })
+    })
+
+    it('sends a last day set back, and not once more after the answer', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2',
+        502,
+        typed(/^Letzter Tag/, '2999-10-31'),
+      )
+
+      await person.clear(within(dialog).getByLabelText(/^Letzter Tag/))
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([
+        { lastDay: '2999-10-31' },
+        { lastDay: null },
+      ])
+    })
+
+    it('sends a role set back', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2', 502, async (shown) => {
+        await userEvent.click(within(shown).getByRole('radio', { name: 'Leitung' }))
+      })
+
+      await person.click(within(dialog).getByRole('radio', { name: 'Mitglied' }))
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([
+        { roles: ['lead'] },
+        { roles: ['member'] },
+      ])
+    })
+
+    it('reads the accounts again, as the change may stand there', async () => {
+      const { dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [
+          lea,
+          {
+            ...max,
+            pendingEmail: 'm.neu@nord.example.de',
+            pendingUntil: '2026-10-31T09:14:00.000Z',
+          },
+        ])
+      })
+
+      expect((await within(dialog).findByText('m.neu@nord.example.de')).tagName).toBe('STRONG')
+    })
+  })
+
   it('sends a new role as the one role, with what the application keeps beside it', async () => {
     server.answer('PATCH', '/staff/u-2', {})
 
