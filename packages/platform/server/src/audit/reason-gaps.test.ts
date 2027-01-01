@@ -116,6 +116,7 @@ describe('the reasons the code hands to a transaction', () => {
     "database.forInstance<void>(async () => {}, undefined, 'first.way')",
     "database.forInstance<Map<string, (at: Date) => Id[]>>(work, undefined, 'first.way')",
     "database.forInstance<{ a: string; b: number }>(work, undefined, 'first.way')",
+    "if (a<b && c) { database.forInstance<A<B<C<{ d: E<F>; g: () => H }>>>>(work, undefined, 'first.way') }",
     "database?.forInstance?.(work, undefined, 'first.way')",
     "database.forInstance(keep(new Map<string, number>()), undefined, 'first.way')",
     "const database = { forInstance: async <Kept,>(reason: string) => {} }\ndatabase.forInstance('first.way')",

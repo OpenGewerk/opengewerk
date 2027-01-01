@@ -54,9 +54,55 @@ function actorsIn(text: string): string[] {
   })
 }
 
-/** The types a call names before its arguments, up to two within each other. */
-const types =
-  /(?<=\w)<(?:=>|\{[^{}]*\}|[^<>;{}]|<(?:=>|\{[^{}]*\}|[^<>;{}]|<(?:=>|\{[^{}]*\}|[^<>;{}])*>)*>)*>(?=\()/g
+/** Longer than any list of types is, so that a comparison is not read to the end of the file. */
+const longestTypes = 2_000
+
+/** Where a list of types that begins here ends, or null where none does. */
+function endOfTypes(text: string, start: number): number | null {
+  const last = Math.min(text.length, start + longestTypes)
+  let depth = 0
+  let braces = 0
+
+  for (let at = start; at < last; at += 1) {
+    const sign = text[at]
+
+    if (sign === '{' || sign === '}') {
+      braces += sign === '{' ? 1 : -1
+    } else if (sign === '<') {
+      depth += 1
+    } else if (sign === '>' && text[at - 1] !== '=') {
+      depth -= 1
+    }
+
+    if (depth === 0) {
+      return at + 1
+    }
+
+    if (braces < 0 || (sign === ';' && braces === 0)) {
+      return null
+    }
+  }
+
+  return null
+}
+
+/** Takes out the types a call or a function names before its arguments. */
+function withoutTypes(text: string): string {
+  const kept: string[] = []
+  let from = 0
+
+  for (const { index } of text.matchAll(/(?<=\w)</g)) {
+    const end = index < from ? null : endOfTypes(text, index)
+
+    if (end !== null && text[end] === '(') {
+      kept.push(text.slice(from, index))
+      from = end
+    }
+  }
+
+  return [...kept, text.slice(from)].join('')
+}
+
 /** A parameter that takes a reason, with what it is where nobody says one. */
 const parameter = /\breason\??(?::\s*string\b|\s*=(?![=>]))/g
 const itself = /^\s*reason\??(?::\s*string\b|\s*=(?![=>]))/
@@ -152,9 +198,7 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     // A value set into a text has braces of its own.
     .map((path) => ({
       path,
-      text: code(readFileSync(path, 'utf8'))
-        .replace(/\$\{[^{}]*\}/g, '$$')
-        .replace(types, ''),
+      text: withoutTypes(code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, '$$')),
     }))
     .map((file) => ({ ...file, constants: [...file.text.matchAll(constant)] }))
 
