@@ -28,7 +28,12 @@
 -- record.
 --
 -- A second change to a record that never came to be names nothing by itself:
--- it goes with the first. Times of the staff go by the year of each.
+-- it goes with the first. Times of the staff go by the year of each, and one
+-- about a defect or a protocol that names an installation there is stays with
+-- it. So a conflict without a value about a record that never came to be says
+-- that a deletion emptied it: until 0.11.0 a refused deletion was written
+-- without one as well, and those get here what is written since
+-- (opengewerk#1397), a moment in the text a device sends.
 --
 -- The deletion asks the same function as the trigger, so that a conflict goes
 -- whether it comes before or after. The owner of the tables, as whom the
@@ -113,12 +118,6 @@ AS $$
 	)
 	SELECT public.record_erased(p_tenant, p_entity, p_record, true)
 	    OR public.record_erased(p_tenant, p_entity, p_record, false)
-	    OR p_entity NOT IN ('time_entries', 'on_call_shifts')
-	       AND NOT (SELECT itself.taken FROM itself)
-	       AND EXISTS (
-			SELECT 1 FROM public.sync_conflicts c
-			 WHERE c.tenant_id = p_tenant AND c.entity = p_entity AND c.record_id = p_record
-			   AND c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}')
 	    OR EXISTS (
 		SELECT 1 FROM named n
 		 WHERE public.record_erased(p_tenant, n.table_name, n.record_id, false)
@@ -133,7 +132,10 @@ AS $$
 				   AND public.record_erased(p_tenant, 'customers', s.customer_id, true))
 	) OR p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries') AND EXISTS (
 		SELECT 1
-		  FROM named n
+		  FROM (SELECT table_name, record_id FROM named
+		        UNION
+		        -- Times of the staff go by the year of each change.
+		        SELECT p_entity, p_record WHERE p_entity <> 'on_call_shifts') AS n
 		  JOIN public.sync_conflicts c
 		    ON c.tenant_id = p_tenant AND c.entity = n.table_name AND c.record_id = n.record_id
 		 WHERE c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
@@ -204,7 +206,23 @@ CREATE FUNCTION "conflicts_follow_an_emptied_one"() RETURNS trigger
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-	PERFORM public.empty_conflicts_after(new.tenant_id, ARRAY[new.record_id::text]);
+	-- Only the tables that can name the record are looked through: a device
+	-- that was away long may send many changes to what is gone.
+	IF EXISTS (
+		SELECT 1 FROM public.sync_conflicts c
+		 WHERE c.tenant_id = new.tenant_id AND c.entity = new.entity AND c.record_id = new.record_id
+		   AND c.wanted <> '{}'::jsonb
+	) OR EXISTS (
+		SELECT 1
+		  FROM pg_constraint k
+		  JOIN pg_class t ON t.oid = k.conrelid
+		  JOIN public.sync_conflicts c ON c.tenant_id = new.tenant_id AND c.entity = t.relname::text
+		 WHERE k.contype = 'f' AND k.confrelid = to_regclass(format('public.%I', new.entity))
+		   AND EXISTS (SELECT 1 FROM jsonb_each_text(c.wanted) AS v
+		                WHERE v.key LIKE '%Id' AND lower(v.value) = new.record_id::text)
+	) THEN
+		PERFORM public.empty_conflicts_after(new.tenant_id, ARRAY[new.record_id::text]);
+	END IF;
 
 	RETURN NULL;
 END;
@@ -217,6 +235,14 @@ CREATE TRIGGER "conflicts_follow_an_emptied_one" AFTER INSERT ON "sync_conflicts
 -- after it. An installation migrates as the owner of the tables, under FORCE,
 -- where the update would meet no row; everything it asks it may read.
 ALTER TABLE "sync_conflicts" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+-- Before 0222 a deletion emptied only conflicts about records of the log.
+UPDATE public.sync_conflicts c
+   SET wanted = jsonb_build_object('deletedAt',
+         to_char(c.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+ WHERE c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}'
+   AND NOT EXISTS (
+		SELECT 1 FROM public.audit_entries e
+		 WHERE e.tenant_id = c.tenant_id AND e.table_name = c.entity AND e.record_id = c.record_id);--> statement-breakpoint
 DO $$
 BEGIN
 	LOOP

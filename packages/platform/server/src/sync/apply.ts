@@ -758,6 +758,16 @@ export function serverSync<Sender>(application: SyncApplication<Sender>): Server
       })
     }
 
+    // Without a field there is nothing to do, and nothing to keep of it: a
+    // conflict without a value is one a deletion emptied (opengewerk#1520).
+    if (sent.kind !== 'delete' && sent.patches.length === 0) {
+      return await record(marksOf, tx, tenantId, sent, {
+        outcome: 'skipped',
+        reason: 'nothing_to_do',
+        fields: [],
+      })
+    }
+
     const columns = getTableColumns(table) as Record<string, PgColumn>
     const id = columns['id']
 

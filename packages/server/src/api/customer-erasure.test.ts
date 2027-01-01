@@ -2232,6 +2232,36 @@ describe('deleting a customer (#845)', () => {
     expect((await keptOf(neighbours, 'job_notes'))[0]?.kept).toContain('Nachbar')
   })
 
+  it('leaves the change of a protocol that names an installation there is, whatever another one names', async () => {
+    const { customer, site } = await vossberg()
+    const installation = (
+      await admin.query<{ id: string }>('select id from installations where site_id = $1', [site])
+    ).rows[0]?.id
+    const values = async () => {
+      const protocol = newId()
+      const job = await refused('jobs', { customerId: customer })
+
+      await refused(
+        'form_records',
+        { installationId: installation ?? '', note: 'Messwert' },
+        protocol,
+      )
+      await refused('form_records', { jobId: job }, protocol)
+
+      return protocol
+    }
+    const before = await values()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const protocol of [before, await values()]) {
+      const kept = (await keptOf(protocol, 'form_records')).map((conflict) => conflict.kept)
+
+      expect(kept.toSorted()).toEqual([expect.stringContaining('Messwert'), '{}{}{}'])
+    }
+  })
+
   it('empties the conflicts about records that never came to be and name what it empties, before and after it', async () => {
     const { family, customer, site, job } = await vossberg()
     const neighbour = newId<'customer'>()

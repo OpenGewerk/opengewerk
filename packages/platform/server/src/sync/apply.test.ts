@@ -490,6 +490,26 @@ describe('applying what a device queued up', () => {
     expect(kept?.found).toEqual({})
   })
 
+  it('does nothing about a change or a create without a field, and keeps no conflict of it', async () => {
+    const noteId = newId<'note'>()
+
+    for (const kind of ['update', 'create'] as const) {
+      const answer = await send(north.id, [
+        operation({ entity: 'notes', recordId: noteId, kind, patches: [] }),
+      ])
+
+      expect(outcomes(answer)).toEqual([
+        { outcome: 'skipped', reason: 'nothing_to_do', fields: [] },
+      ])
+    }
+
+    const listed = await inTenant(north.id, (tx) =>
+      openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync),
+    )
+
+    expect(listed.filter(({ recordId }) => recordId === noteId)).toEqual([])
+  })
+
   // A change or a deletion of a record the person may not see is answered as
   // one of a record that is not there (GHSA-qg23-8ww6-j93h): not applied,
   // nothing of the server in its conflict, and the same answer whatever the

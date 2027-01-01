@@ -4932,6 +4932,8 @@ describe('the conflicts about records that never came to be, from before 0222', 
     const protocolOfGone = newId()
     const goneSite = newId()
     const jobOfGone = newId()
+    const takenBack = newId()
+    const itsVersion = newId()
     const customerReason =
       'Gelöscht nach dem Löschkonzept: ein Kunde, mit dem nichts mehr läuft, oder einer, der um das Löschen gebeten hat.'
     const siteReason =
@@ -4983,6 +4985,9 @@ describe('the conflicts about records that never came to be, from before 0222', 
       ['time_entries', time, { jobId: job, note: 'Keller' }],
       ['form_records', protocol, { jobId: job }],
       ['form_records', protocolOfGone, { jobId: jobOfGone }],
+      // Taken back on the device before it was sent.
+      ['attachments', takenBack, { jobId: otherJob, title: 'Nachbar' }],
+      ['attachment_versions', itsVersion, { attachmentId: takenBack, fileName: 'nachbar.jpg' }],
     ] as const
 
     const seen = { note: 'Vossberg, vorher' }
@@ -5004,14 +5009,37 @@ describe('the conflicts about records that never came to be, from before 0222', 
       )
     }
 
+    // A refused deletion as 0.11.0 wrote it, which says nothing of a deletion under the concept.
+    await admin.query(
+      `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                   wanted, seen, found, device_id, recorded_at)
+         values ($1, gen_random_uuid(), 'attachments', $2, 'record_missing', '{}', '{}', '{}', '{}',
+                 'tablet-a', '2026-12-01T08:30:00.5+01:00')`,
+      [tenant.id, takenBack],
+    )
+
     await runMigrations(ownerDatabaseUrl())
+
+    const deletions = await admin.query(
+      `delete from sync_conflicts where wanted ? 'deletedAt' returning record_id, fields, wanted, seen, found`,
+    )
+
+    expect(deletions.rows).toEqual([
+      {
+        record_id: takenBack,
+        fields: [],
+        wanted: { deletedAt: '2026-12-01T07:30:00.500Z' },
+        seen: {},
+        found: {},
+      },
+    ])
 
     const { rows } = await admin.query<{ record_id: string }>(
       'select record_id, fields, wanted, seen, found from sync_conflicts',
     )
     const inOrder = <Row extends { readonly record_id: string }>(list: readonly Row[]) =>
       list.toSorted((one, two) => one.record_id.localeCompare(two.record_id))
-    const stay: readonly string[] = [atSite, other, time, protocol]
+    const stay: readonly string[] = [atSite, other, time, protocol, takenBack, itsVersion]
 
     expect(inOrder(rows)).toEqual(
       inOrder(
