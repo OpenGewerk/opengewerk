@@ -51,14 +51,19 @@ export interface TransferPayee {
 /** The limits of the guideline of the European Payments Council (EPC069-12). */
 const codeLimits = { nameLength: 70, referenceLength: 140, cents: 99_999_999_999, bytes: 331 }
 
-/**
- * The countries of the European Economic Area. An IBAN of any other one that
- * takes part in SEPA, as Switzerland does, is only good with its BIC.
- */
+/** What the IBANs of the European Economic Area begin with. They need no BIC. */
 const economicArea =
   'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(
     ' ',
   )
+
+/**
+ * What the IBANs of the others begin with that take part in SEPA (EPC409-09),
+ * as Switzerland does: good only with the BIC. Guernsey, Jersey and the Isle of
+ * Man have the ones of the United Kingdom. To any other country no such
+ * transfer goes, and a code for one would be refused by the app of the bank.
+ */
+const restOfSepa = 'AD AL CH GB GI MC MD ME MK RS SM VA'.split(' ')
 
 /** A value on one line and without what a bank would not take around it. */
 const onOneLine = (value: string) => value.replaceAll(/\s+/g, ' ').trim()
@@ -80,8 +85,9 @@ function bytesOf(value: string): number {
 /**
  * What the QR code of a document says, as the apps of the banks read it: the
  * EPC QR code, also called GiroCode. Null where there is none to print: the
- * business wants none, its letterhead has no account or lacks the BIC of one
- * that needs it, or what it would say goes beyond the guideline.
+ * business wants none, its letterhead has no account, has one outside of SEPA or
+ * lacks the BIC of one that needs it, or what it would say goes beyond the
+ * guideline.
  *
  * Eleven lines, and an empty one stays: without the BIC the fifth is empty,
  * and one line less would move every value behind it into the wrong field.
@@ -91,6 +97,7 @@ export function transferCodeOf(transfer: TransferContent, payee: TransferPayee):
   // One that is none would spoil the code, which most accounts need none for.
   const stated = withoutSpaces(payee.bic ?? '')
   const bic = isBic(stated) ? stated : ''
+  const country = iban.slice(0, 2)
   // By characters, not by the halves of one that needs two.
   const name = [...onOneLine(payee.name)].slice(0, codeLimits.nameLength).join('').trim()
 
@@ -98,7 +105,7 @@ export function transferCodeOf(transfer: TransferContent, payee: TransferPayee):
     !transfer.code ||
     iban === '' ||
     name === '' ||
-    (bic === '' && !economicArea.includes(iban.slice(0, 2))) ||
+    !(economicArea.includes(country) || (bic !== '' && restOfSepa.includes(country))) ||
     transfer.amountCents > codeLimits.cents ||
     transfer.reference.length > codeLimits.referenceLength
   ) {

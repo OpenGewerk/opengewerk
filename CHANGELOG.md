@@ -14,7 +14,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   eingetragen. Die E-Rechnung nennt dieselbe Nummer im Feld für den Verwendungszweck (BT-83). Warum: Steht die Nummer
   im Verwendungszweck, findet der Bankabgleich die Zahlung, und bisher sagte die Rechnung nur, bis wann zu zahlen ist.
   Zur Nummer einer Mahnung schlägt er jetzt ihre Rechnungen vor, mit Gebühr und Zinsen. Den QR-Code gibt es nur mit
-  einer IBAN im Briefkopf, bei einem Konto außerhalb des Europäischen Wirtschaftsraums nur mit der BIC; ausschalten
+  einer IBAN aus dem SEPA-Raum im Briefkopf, außerhalb des Europäischen Wirtschaftsraums nur mit der BIC; ausschalten
   lässt er sich unter „Einstellungen“, „Zahlungsziel“. Schon festgeschriebene Belege ändern sich nicht. Migration 0220.
 - Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
   Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,

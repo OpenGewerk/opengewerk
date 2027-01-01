@@ -86,6 +86,23 @@ describe('the QR code for the transfer', () => {
     )
   })
 
+  it('is not there for an account outside of SEPA, also with its BIC', () => {
+    const abroad = (iban: string, bic: string | null) =>
+      transferCodeOf(transfer, { ...payee, iban, bic })
+
+    // Neither the Emirates nor Turkey take part.
+    expect(abroad('AE07 0331 2345 6789 0123 456', 'BOMLAEAD')).toBeNull()
+    expect(abroad('TR33 0006 1005 1978 6457 8413 26', 'TCZBTR2A')).toBeNull()
+    for (const [iban, bic] of [
+      ['GB29 NWBK 6016 1331 9268 19', 'NWBKGB2L'],
+      ['GI75 NWBK 0000 0000 7099 453', 'NWBKGIGI'],
+      ['RS35 2600 0560 1001 6113 79', 'DBDBRSBG'],
+    ] as const) {
+      expect(abroad(iban, bic)?.split('\n')[4]).toBe(bic)
+      expect(abroad(iban, null)).toBeNull()
+    }
+  })
+
   it('is not there where the business wants none or has no account', () => {
     expect(transferCodeOf({ ...transfer, code: false }, payee)).toBeNull()
     expect(transferCodeOf(transfer, { ...payee, iban: null })).toBeNull()
