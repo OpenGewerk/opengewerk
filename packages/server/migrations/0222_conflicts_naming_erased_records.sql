@@ -213,11 +213,11 @@ BEGIN
 		 WHERE c.tenant_id = new.tenant_id AND c.entity = new.entity AND c.record_id = new.record_id
 		   AND c.wanted <> '{}'::jsonb
 	) OR EXISTS (
-		SELECT 1
-		  FROM pg_constraint k
-		  JOIN pg_class t ON t.oid = k.conrelid
-		  JOIN public.sync_conflicts c ON c.tenant_id = new.tenant_id AND c.entity = t.relname::text
-		 WHERE k.contype = 'f' AND k.confrelid = to_regclass(format('public.%I', new.entity))
+		SELECT 1 FROM public.sync_conflicts c
+		 WHERE c.tenant_id = new.tenant_id
+		   AND c.entity = ANY (ARRAY(
+				SELECT t.relname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+				 WHERE k.contype = 'f' AND k.confrelid = to_regclass(format('public.%I', new.entity))))
 		   AND EXISTS (SELECT 1 FROM jsonb_each_text(c.wanted) AS v
 		                WHERE v.key LIKE '%Id' AND lower(v.value) = new.record_id::text)
 	) THEN
