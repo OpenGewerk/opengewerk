@@ -2151,6 +2151,76 @@ describe('deleting a customer (#845)', () => {
     ).not.toContain(family)
   })
 
+  /** A conflict about a record the phone of Tom wanted to create and the server refused. */
+  async function refused(entity: string, wanted: Readonly<Record<string, string>>) {
+    const recordId = newId()
+
+    await asApplication(
+      `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                   wanted, seen, found, device_id, user_id, recorded_at)
+         values ('${north}', uuidv7(), '${entity}', '${recordId}', 'record_missing', '{name}',
+                 '${JSON.stringify(wanted)}', '{}', '{}', 'telefon-tom', 'tom', now())
+       returning id`,
+      'tom',
+    )
+
+    return recordId
+  }
+
+  // Such a record has no row the deletion could touch: what the device wanted to
+  // write names the customer, or another record that never came to be and does
+  // (GHSA-9fqg-2836-72wm).
+  it('empties the conflicts about records that never came to be and name what it empties, before and after it', async () => {
+    const { family, customer, site, job } = await vossberg()
+    const neighbour = newId<'customer'>()
+
+    await admin.query(
+      `begin;
+       set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name)
+         values ('${neighbour}', '${north}', 'private', 'Ingrid Nachbar');
+       commit;`,
+    )
+
+    const refusedOnes = async () => {
+      const photo = await refused('attachments', { jobId: job, name: `Keller ${family}` })
+
+      return {
+        gone: [
+          [photo, 'attachments'],
+          [
+            await refused('attachment_versions', {
+              attachmentId: photo,
+              fileName: `${family}.jpg`,
+            }),
+            'attachment_versions',
+          ],
+          [await refused('contacts', { customerId: customer, familyName: family }), 'contacts'],
+        ],
+        stay: [
+          // The site stands on, and may go to another customer.
+          [await refused('attachments', { siteId: site, name: 'Dach' }), 'attachments'],
+          [await refused('contacts', { customerId: neighbour, familyName: 'Nachbar' }), 'contacts'],
+        ],
+      } as const
+    }
+    const before = await refusedOnes()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const after = await refusedOnes()
+
+    for (const [recordId, entity] of [...before.gone, ...after.gone]) {
+      expect(await keptOf(recordId, entity), entity).toEqual([{ fields: [], kept: '{}{}{}' }])
+    }
+    for (const [recordId, entity] of [...before.stay, ...after.stay]) {
+      expect(await keptOf(recordId, entity), entity).toEqual([
+        { fields: ['name'], kept: expect.stringMatching(/Dach|Nachbar/) as string },
+      ])
+    }
+  })
+
   /** A conflict of the phone of Tom about a record, written as a transmission writes it. */
   function conflictOf(recordId: string, entity = 'customers', named = 'Ingrid Vossberg') {
     return asApplication(

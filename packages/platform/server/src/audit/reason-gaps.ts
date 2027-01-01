@@ -12,14 +12,16 @@ const given = /\breason:([^,}]*)/
 /**
  * The reasons the code under some folders hands to a transaction as text of
  * its own, each once. The right of a route is not among them: it comes with
- * the identity, and the vocabulary names every right.
+ * the identity, and the vocabulary names every right. Nor is one a function is
+ * handed as an argument of its own: it is not seen beside who acts.
  */
 export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   // The kits of the tests act as well, and no log of a tenant shows it.
   const texts = sourceFolders
     .flatMap(codeFiles)
     .filter((path) => !/^(?:probe|test)-/.test(basename(path)))
-    .map((path) => code(readFileSync(path, 'utf8')))
+    // A value set into a text has braces of its own.
+    .map((path) => code(readFileSync(path, 'utf8')).replace(/\$\{[^{}]*\}/g, ''))
   const constants = new Map<string, string[]>()
 
   for (const text of texts) {

@@ -615,6 +615,39 @@ describe('deleting a site (#848)', () => {
     ).toEqual([{ title: 'Stecker', sha256: sha }])
   })
 
+  // The server refused the photo, so there is no row the deletion could touch;
+  // what the device wanted to write names the site (GHSA-9fqg-2836-72wm).
+  it('empties the conflicts about records that never came to be at it, before and after it', async () => {
+    const { customer, site } = await hollberg()
+    const other = await bare(null)
+    const refused = async (at: string) => {
+      const recordId = uuid()
+
+      await admin.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, user_id, recorded_at)
+           values ($1, gen_random_uuid(), 'attachments', $2, 'record_missing', '{siteId}', $3, '{}', '{}',
+                   'telefon-tom', 'tom', now())`,
+        [north, recordId, JSON.stringify({ siteId: at, title: 'Haustür' })],
+      )
+
+      return recordId
+    }
+    const before = [await refused(site), await refused(other.site)] as const
+
+    await deleteCustomer(customer)
+    await pass()
+    await eraseSites([site]).expect(201)
+
+    const after = [await refused(site), await refused(other.site)] as const
+    const { rows } = await admin.query<{ record_id: string }>(
+      "select record_id from sync_conflicts where record_id = any($1) and wanted = '{}'",
+      [[...before, ...after]],
+    )
+
+    expect(rows.map((row) => row.record_id).toSorted()).toEqual([before[0], after[0]].toSorted())
+  })
+
   // A transmission that changes a task at the site locks it before its first
   // write (#1208); the deletion locks the tasks it empties before its own.
   it('locks the tasks it empties before it writes, beside a transmission that holds one (#1208)', async () => {

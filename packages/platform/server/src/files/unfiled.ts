@@ -30,7 +30,8 @@ export const unfiledBatch = 100
  * decision to `take_unfiled_files`: that asks the keys, the values and when the
  * file was stored last, under the lock a file is stored and named under. A
  * tenant with nothing to take is not locked, as long as the search sees every
- * row that names a file (`seesEveryRow`).
+ * row that names a file (`seesEveryRow`) and no open conflict names one: that
+ * alone `take_unfiled_files` asks.
  *
  * It works for every tenant and acts for no person. A tenant where it fails
  * does not keep the others waiting, and the first failure is the one reported.

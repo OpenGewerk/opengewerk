@@ -37,7 +37,7 @@ describe('the words of the change log', () => {
     expect(await auditVocabularyGaps(admin, auditVocabulary)).toEqual([])
   })
 
-  it('name every reason the server writes, its own and those of the foundation (#1519)', () => {
+  it('name every reason written beside who a transaction acts for, those of the foundation as well (#1519)', () => {
     const sources = ['..', '../../../platform/server/src'].map((folder) =>
       fileURLToPath(new URL(folder, import.meta.url)),
     )
@@ -46,6 +46,8 @@ describe('the words of the change log', () => {
     expect(auditReasonsIn(sources)).toEqual(
       expect.arrayContaining([
         'education-leave',
+        // Beside a value set into a text.
+        'incoming_invoice.write',
         'unfiled',
         'privacy.restrict',
         'membership',

@@ -4901,3 +4901,83 @@ describe('the records of time from before 0161', () => {
     expect(await chain()).toEqual(logged)
   })
 })
+
+/**
+ * 0222 empties the conflicts of earlier deletions about records that never
+ * came to be (GHSA-9fqg-2836-72wm): one that names a record a deletion
+ * emptied, and after it the version of a photo that names only the photo.
+ * Under FORCE, as an installation migrates.
+ */
+describe('the conflicts about records that never came to be, from before 0222', () => {
+  const before = () =>
+    readMigrationIndex().findIndex((entry) => entry.tag === '0222_conflicts_naming_erased_records')
+
+  it('keep no value of what a deletion emptied, and every other one keeps its own', async () => {
+    expect(before()).toBeGreaterThan(0)
+
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(before()))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const job = newId()
+    const otherJob = newId()
+    const site = newId()
+    const photo = newId()
+    const version = newId()
+    const note = newId()
+    const atSite = newId()
+    const other = newId()
+    const customerReason =
+      'Gelöscht nach dem Löschkonzept: ein Kunde, mit dem nichts mehr läuft, oder einer, der um das Löschen gebeten hat.'
+
+    // What a deletion left in the log: the job and the site blacked out with
+    // the customer, another job by hand.
+    for (const [index, [table, record, reason]] of (
+      [
+        ['jobs', job, customerReason],
+        ['sites', site, customerReason],
+        ['jobs', otherJob, 'Auskunft der Person'],
+      ] as const
+    ).entries()) {
+      const entry = newId()
+
+      await admin.query(
+        `begin;
+         set local session_replication_role = replica;
+         insert into audit_entries (id, tenant_id, change_id, table_name, record_id, operation, field,
+                                    new_value, sequence, hash, database_role)
+           values ('${entry}', '${tenant.id}', gen_random_uuid(), '${table}', '${record}', 'insert',
+                   'notes', '"Alt"', ${String(1000 + index)}, 'hash', 'opengewerk_app');
+         insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+           values ('${tenant.id}', '${entry}', 'new', '${reason}', 'lena');
+         commit;`,
+      )
+    }
+
+    // The version first, as its key may come before that of its photo.
+    for (const [entity, record, wanted] of [
+      ['attachment_versions', version, { attachmentId: photo, fileName: 'vossberg.jpg' }],
+      ['attachments', photo, { jobId: job, title: 'Vossberg' }],
+      ['job_notes', note, { jobId: job, text: 'Vossberg' }],
+      ['attachments', atSite, { siteId: site, title: 'Dach' }],
+      ['job_notes', other, { jobId: otherJob, text: 'Nachbar' }],
+    ] as const) {
+      await admin.query(
+        `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
+                                     wanted, seen, found, device_id, recorded_at)
+           values ($1, gen_random_uuid(), $2, $3, 'record_missing', '{name}', $4, '{}', '{}', 'tablet-a', now())`,
+        [tenant.id, entity, record, JSON.stringify(wanted)],
+      )
+    }
+
+    await runMigrations(ownerDatabaseUrl())
+
+    const { rows } = await admin.query<{ record_id: string; fields: string[] }>(
+      "select record_id, fields from sync_conflicts where wanted <> '{}'",
+    )
+
+    expect(rows.toSorted((one, two) => one.record_id.localeCompare(two.record_id))).toEqual(
+      [atSite, other].toSorted().map((record) => ({ record_id: record, fields: ['name'] })),
+    )
+  })
+})

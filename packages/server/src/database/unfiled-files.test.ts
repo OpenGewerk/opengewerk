@@ -262,6 +262,19 @@ describe('a file nobody filed (#1388)', () => {
     expect(await kept()).toEqual([])
   })
 
+  // Only the same person at the same device can decide it: with a lost phone
+  // nobody ever does.
+  it('goes half a year after the conflict came, by the clock of the server, also undecided (#1520)', async () => {
+    const waiting = await stored('wartet', 200, { anna: 200 })
+    const forgotten = await stored('vergessen', 200, { anna: 200 })
+
+    await conflictAbout({ sha256: waiting }, { days: 179 })
+    await conflictAbout({ sha256: forgotten }, { days: 181 })
+
+    expect(await takeUnfiledFiles(database)).toBe(1)
+    expect(await kept()).toEqual([waiting])
+  })
+
   it('is not even looked at where the application first opens the rows its own policies close (#1521)', async () => {
     const filed = await stored('abgelegt', 40, { anna: 40 })
 
@@ -519,15 +532,19 @@ describe('the columns that name a file', () => {
 /** A version of a file a device wanted to write, and the server handed back. */
 async function conflictAbout(
   wanted: Readonly<Record<string, string | null>>,
-  { of = tenant, resolved = false }: { readonly of?: TenantId; readonly resolved?: boolean } = {},
+  {
+    of = tenant,
+    resolved = false,
+    days = 0,
+  }: { readonly of?: TenantId; readonly resolved?: boolean; readonly days?: number } = {},
 ): Promise<void> {
   await admin.query(
     `insert into sync_conflicts
        (tenant_id, operation_id, entity, record_id, reason, fields, wanted, seen, found, device_id,
-        recorded_at, resolved_at)
+        recorded_at, resolved_at, created_at)
      values ($1, $2, 'attachment_versions', $3, 'record_missing', array['attachmentId'], $4, '{}', '{}',
-             'tablet-a', now(), $5)`,
-    [of, newId(), newId(), JSON.stringify(wanted), resolved ? new Date() : null],
+             'tablet-a', now(), $5, now() - make_interval(days => $6))`,
+    [of, newId(), newId(), JSON.stringify(wanted), resolved ? new Date() : null, days],
   )
 }
 

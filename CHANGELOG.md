@@ -88,8 +88,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein hochgeladenes Foto, über das beim Abgleich noch ein Konflikt offen ist, bleibt auf dem Server, bis ihn jemand
   entschieden hat (#1520). Warum: Seit 0.12.0 geht eine Datei, die niemand abgelegt hat, nach 30 Tagen, und ein offener
   Konflikt zählte dabei nicht. Hatte sich am selben Gerät inzwischen jemand anderes angemeldet, wäre das Foto damit
-  verloren gewesen. Für alles, was jemand vor dem Update auf 0.12.0 hochgeladen hat, laufen die 30 Tage noch. Beim
-  Löschen auf Verlangen ändert sich nichts. Migration 0221.
+  verloren gewesen. Für alles, was jemand vor dem Update auf 0.12.0 hochgeladen hat, laufen die 30 Tage noch.
+  Entscheidet den Konflikt niemand, etwa weil das Telefon verloren ging, geht das Foto nach einem halben Jahr. Gehört es
+  zu einem Kunden, der gelöscht wird, hält der Konflikt es nicht zurück. Migration 0221.
 - Im Änderungsprotokoll steht bei jeder Änderung auf Deutsch, auf welchem Weg sie kam (#1519). Sechs Wege standen dort als
   Schlüssel aus dem Code, etwa `dunning.automatic` oder `membership`: automatische Mahnungen, genehmigter Bildungsurlaub
   nach Ablauf der Frist, Funde des Virenscanners, nachgebuchte Zahlungen, gelöschte nicht abgelegte Dateien und was
@@ -159,6 +160,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das Löschen nach dem Löschkonzept leert auch Konflikte des Abgleichs zu Datensätzen, die nie entstanden sind
+  (GHSA-9fqg-2836-72wm), etwa ein Foto oder eine Notiz zu einem Auftrag, den das Büro inzwischen entfernt hatte. Ein
+  Konflikt, der erst nach dem Löschen ankommt, bekommt keine Werte, und das Update leert die aus früheren Löschungen.
+  Warum: Was jemand zu einem gelöschten Kunden geschrieben hatte, stand dort weiter und war auf dem Gerät noch zu lesen.
+  Migration 0222.
 - Eine präparierte E-Rechnung hält die Instanz nicht mehr an (#339). Jede E-Rechnung, ob PDF oder XML, wird jetzt in
   einem eigenen Prozess gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher; aus einer XML-Datei liest
   OpenGewerk höchstens 40 Millionen Zeichen aus. Warum: Eine eigens dafür gebaute Datei von wenigen Kilobyte

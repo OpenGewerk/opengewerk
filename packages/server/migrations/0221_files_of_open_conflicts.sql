@@ -4,6 +4,10 @@
 -- asked. Once somebody else is at the device, the server alone has the bytes,
 -- and deciding the conflict files them.
 --
+-- Half a year at most, by the clock of the server. Only the same person at the
+-- same device sees a conflict, and where the phone is lost or the person left,
+-- nobody ever decides it: the photo would stay for good.
+--
 -- `take_unfiled_files` asks for it, as the owner of the tables, who reads the
 -- conflicts for that (`readable_by_the_owner`). The function is the
 -- foundation's (block `attachments.sql`). A file that goes with its record
@@ -36,6 +40,7 @@ BEGIN
 		   AND NOT EXISTS (
 				SELECT 1 FROM public.sync_conflicts c
 				 WHERE c.tenant_id = f.tenant_id AND c.resolved_at IS NULL
+				   AND c.created_at >= now() - interval '180 days'
 				   AND jsonb_path_exists(c.wanted, '$.** ? (@ == $hash)', jsonb_build_object('hash', f.sha256)))
 		 ORDER BY f.sha256
 	LOOP

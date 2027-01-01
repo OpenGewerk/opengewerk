@@ -8,6 +8,7 @@ import {
   type CustomerKind,
   type DocumentKind,
   type DocumentStatus,
+  erasureKindWords,
   type ErasureRequestStatus,
   type IsoDate,
   shippedRules,
@@ -616,8 +617,20 @@ export const redactedAtOnce = 500
  * It stays, open or resolved, as a device gets one about a record it may not
  * see: without fields and values. The entity of a conflict is the name of its
  * table.
+ *
+ * A record the server refused to create has no row a deletion could touch, and
+ * what the device wanted to write names the customer's job all the same
+ * (GHSA-9fqg-2836-72wm). So the conflicts go that name a record that went, and
+ * after them those that name a record which never came to be and whose conflict
+ * went: the version of a photo names the photo, and only that names the job. A
+ * site stands on after its customer and counts with its own deletion alone. A
+ * conflict that comes later asks `conflict_of_an_erasure` the same.
  */
-async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]): Promise<void> {
+async function emptyConflicts(
+  tx: TenantTransaction,
+  touched: readonly Touched[],
+  reason: string,
+): Promise<void> {
   for (const { table, ids: recordIds } of touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
       await tx
@@ -633,6 +646,23 @@ async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]
           ),
         )
     }
+  }
+
+  let gone = touched
+    .filter(({ table }) => table !== 'sites' || reason === erasureKindWords.site.reason)
+    .flatMap(({ ids: recordIds }) => recordIds as readonly string[])
+
+  while (gone.length > 0) {
+    const { rows } = await tx.execute<{ record_id: string; never_was: boolean }>(sql`
+      update sync_conflicts c
+         set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
+       where exists (select 1 from jsonb_each_text(c.wanted) as v
+                      where v.value = any(${sql.param(gone)}::text[]))
+      returning c.record_id, not exists (select 1 from audit_entries e
+                                          where e.table_name = c.entity and e.record_id = c.record_id) as never_was`)
+
+    // Emptied, a conflict names nothing any more, so this comes to an end.
+    gone = rows.filter((row) => row.never_was).map((row) => row.record_id)
   }
 }
 
@@ -657,7 +687,7 @@ export async function redactRecords(
 ): Promise<number> {
   let count = 0
 
-  await emptyConflicts(tx, input.touched)
+  await emptyConflicts(tx, input.touched, input.reason)
 
   for (const { table, ids: recordIds } of input.touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
