@@ -63,6 +63,15 @@ beforeAll(() => {
   )
   write('mail/settings.ts', "import { readSecret } from '../secrets/store.js'\n")
   write('mail/words.ts', "export const secrets = 'a word, and no table'\n")
+  write(
+    'mail/trailing.ts',
+    "const count = 0 // import { secrets } from '../database/schema/index.js'\n",
+  )
+  // One behind the signs of a comment in another imports it.
+  write(
+    'jobs/behind.ts',
+    "const glob = 'x' // like /*\nimport { secrets } from '../database/schema/index.js'\n/* end */\n",
+  )
   // An import written out in a comment imports nothing.
   write(
     'mail/commented.ts',
@@ -81,6 +90,7 @@ describe('the files that touch the sealed credentials', () => {
   it('are found whichever way they import the table', () => {
     expect(secretsTouchedIn(source)).toEqual([
       'api/leaky.controller.ts',
+      'jobs/behind.ts',
       'jobs/direct.ts',
       'jobs/renamed.ts',
       'jobs/whole.ts',

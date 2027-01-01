@@ -2248,6 +2248,7 @@ describe('deleting a customer (#845)', () => {
       Promise.all(
         kinds.map(async ({ entity, names, field }) => ({
           entity,
+          named: names === 'jobs' ? job : customer,
           recordId: await refused(entity, {
             [field.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())]:
               names === 'jobs' ? job : customer,
@@ -2263,10 +2264,17 @@ describe('deleting a customer (#845)', () => {
       const stays = new Set<string>()
       const goes = new Set<string>()
 
-      for (const { entity, recordId } of conflicts) {
-        const [conflict] = await keptOf(recordId, entity)
+      for (const { entity, named, recordId } of conflicts) {
+        const rows = await keptOf(recordId, entity)
 
-        ;(conflict?.kept === '{}{}{}' ? goes : stays).add(entity)
+        expect(rows, entity).toHaveLength(1)
+
+        if (rows[0]?.kept === '{}{}{}') {
+          goes.add(entity)
+        } else {
+          expect(rows[0]?.kept, entity).toContain(named)
+          stays.add(entity)
+        }
       }
 
       expect([...stays].sort()).toEqual([

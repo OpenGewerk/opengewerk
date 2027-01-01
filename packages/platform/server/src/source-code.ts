@@ -17,8 +17,24 @@ export function codeFiles(directory: string): string[] {
 }
 
 /**
- * The text without its comments: what is written out in one does nothing.
+ * What can hold the signs of a comment without being one: a text in quotes, a
+ * template up to its next backtick, and a regular expression, which stands
+ * where a value can begin.
+ */
+const literal = [
+  String.raw`'(?:\\.|[^'\\\n])*'`,
+  String.raw`"(?:\\.|[^"\\\n])*"`,
+  '`(?:\\\\[\\s\\S]|[^`\\\\])*`',
+  String.raw`(?<=(?:^|[=(,:;!&|?{}[\]>]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/`,
+].join('|')
+const comment = String.raw`\/\*[\s\S]*?\*\/|\/\/.*`
+const literalOrComment = new RegExp(`(${literal})|${comment}`, 'g')
+
+/**
+ * The text without its comments, at the end of a line as well: what is written
+ * out in one does nothing. One inside the `${}` of a template stays, as a template
+ * is taken whole; what it writes out is then read as code.
  */
 export function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  return text.replace(literalOrComment, (_, kept: string | undefined) => kept ?? '')
 }

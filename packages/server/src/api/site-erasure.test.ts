@@ -674,6 +674,16 @@ describe('deleting a site (#848)', () => {
         await refused('time_entries', { jobId: await refused('jobs', { siteId: site }) }),
       ],
     })
+    // Each with its values, one row for each.
+    const kept = async (ids: readonly string[]) =>
+      (
+        await admin.query<{ record_id: string }>(
+          "select record_id from sync_conflicts where record_id = any($1) and wanted ->> 'title' = 'Haustür'",
+          [ids],
+        )
+      ).rows
+        .map((row) => row.record_id)
+        .toSorted()
     const before = await refusedOnes()
 
     await deleteCustomer(customer)
@@ -686,6 +696,9 @@ describe('deleting a site (#848)', () => {
 
     expect(await emptied([...before.gone, ...before.stay, ...after.gone, ...after.stay])).toEqual(
       [...before.gone, ...after.gone].toSorted(),
+    )
+    expect(await kept([...before.gone, ...before.stay, ...after.gone, ...after.stay])).toEqual(
+      [...before.stay, ...after.stay].toSorted(),
     )
   })
 
