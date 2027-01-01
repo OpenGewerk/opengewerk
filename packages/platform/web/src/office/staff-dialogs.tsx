@@ -36,6 +36,7 @@ import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
 import { readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
+import { missing } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
 import {
@@ -435,7 +436,7 @@ export function StaffDialogsScreen<Value = undefined>({
 
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : people.isLoadingError ? (
+      ) : people.data === undefined || missing(people) ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : known.isError ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
@@ -484,7 +485,7 @@ export function StaffDialogsScreen<Value = undefined>({
 
       {children}
 
-      {invitations.isPending ? null : invitations.isLoadingError ? (
+      {invitations.isPending ? null : invitations.data === undefined || missing(invitations) ? (
         <SettingsText muted>{saidWhy(invitations.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : invitations.data.length === 0 ? (
         <Panel title="Offene Einladungen">
@@ -1251,7 +1252,7 @@ function AccessDevices({
       <Trouble>{trouble}</Trouble>
       {list.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : list.isLoadingError ? (
+      ) : list.data === undefined || missing(list) ? (
         <SettingsText muted>{saidWhy(list.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : list.data.length === 0 ? (
         <SettingsText muted>{sentences.noDevices}</SettingsText>

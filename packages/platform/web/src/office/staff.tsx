@@ -31,6 +31,7 @@ import {
 import type { StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
 import { isRefusedForGood } from '../sync/transport.js'
+import { missing } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import {
   asksSecondFactor,
@@ -351,7 +352,7 @@ export function StaffScreen({
 
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : people.isLoadingError ? (
+      ) : people.data === undefined || missing(people) ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : known.isError ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
@@ -414,7 +415,7 @@ export function StaffScreen({
         />
       ) : null}
 
-      {invitations.isPending ? null : invitations.isLoadingError ? (
+      {invitations.isPending ? null : invitations.data === undefined || missing(invitations) ? (
         <SettingsText muted>{saidWhy(invitations.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : invitations.data.length === 0 ? (
         <Panel title="Offene Einladungen">
@@ -839,7 +840,7 @@ function Devices({
         <Panel title={`Geräte von ${name}`} action={close}>
           <SettingsText muted>Wird geladen.</SettingsText>
         </Panel>
-      ) : list.isLoadingError ? (
+      ) : list.data === undefined || missing(list) ? (
         <Panel title={`Geräte von ${name}`} action={close}>
           <SettingsText muted>{saidWhy(list.error, 'Die Liste kam nicht an.')}</SettingsText>
         </Panel>

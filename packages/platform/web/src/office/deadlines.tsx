@@ -34,6 +34,7 @@ import {
   markDeadlineDone,
   reopenDeadline,
 } from './deadline-requests.js'
+import { missing } from './from-before.js'
 import { Chip, Empty, FilterSelect, NoteBox, PageHead, Screen } from './kit.js'
 import { useTableExport } from './table-export.js'
 
@@ -383,7 +384,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
           {pages.isPending ? (
             <p className="text-[13px] text-ink-muted">Wird geladen.</p>
-          ) : pages.isLoadingError ? (
+          ) : missing(pages) ? (
             <p className="text-[13px] text-ink-muted">
               {saidWhy(pages.error, 'Die Fristen kamen nicht an.')}
             </p>
