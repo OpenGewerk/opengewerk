@@ -68,7 +68,7 @@ export interface RecordedOnBank {
   readonly numbers: readonly string[]
   /** The numbers of the reminders that ask for them. They tell which payment it is, and are no invoice of it. */
   readonly remindedBy?: readonly string[]
-  /** What of it is on each of its invoices, where it is on several. */
+  /** What of it is on each of these invoices, in their order. */
   readonly shares?: readonly number[]
   /** A booking by hand that has all of its money in transit, as cash on its way to the bank does. */
   readonly inTransit?: boolean
@@ -1057,7 +1057,18 @@ function recordedTogether(
     // Beside an invoice the fee its reminder is named for, and only of a reminder whatever it asks for.
     const told = [...(itself.length > 0 ? [all.filter(isByNumber)] : []), named].find(isAll)
     const ways = told
-      ? [told]
+      ? [
+          told,
+          // As much as its fee may be a payment of another invoice the reminder asks for.
+          ...(itself.length > 0 && told.length > itself.length
+            ? waysTo(
+                amountCents - sumOf(itself, (each) => each.amountCents),
+                all
+                  .filter((each) => isNamed(each) && !isNamedItself(each))
+                  .slice(0, mostPutTogether),
+              ).map((others) => [...itself, ...others])
+            : []),
+        ]
       : [
           ...(all.some(isOfNamed) ? waysTo(amountCents, tried) : []),
           // Of more than are put together in every way at least these.
@@ -1203,7 +1214,26 @@ function recordedFor(
    * may as well stand for some of the parts.
    */
   const isAskedForToo = (each: Booked) => {
-    const parts = each.parts.filter((part) => !isNamed(part))
+    // Of one payment for several invoices those the bank does not name.
+    const parts = each.parts.flatMap((part) => {
+      if (!isNamed(part)) {
+        return [part]
+      }
+
+      const isLeft = (at: number) => !meant.has(part.numbers[at] ?? '')
+      const shares = (part.shares ?? []).filter((_, at) => isLeft(at))
+
+      return shares.length === 0
+        ? []
+        : [
+            {
+              ...part,
+              numbers: part.numbers.filter((_, at) => isLeft(at)),
+              shares,
+              amountCents: sumOf(shares, (cents) => cents),
+            },
+          ]
+    })
     // Of a fee that is paid the number of the reminder is its own.
     const its = parts.flatMap(knownBy).filter((number) => meant.has(number))
     const left = open.filter((item) =>

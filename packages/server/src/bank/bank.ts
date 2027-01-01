@@ -460,10 +460,12 @@ async function recordedSince(
       partnerName: usableName,
       numbers: sql<string[]>`array(
         select d.number from payment_allocations a join documents d on d.id = a.document_id
-         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null)`,
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null
+         order by a.id)`,
       shares: sql<number[]>`array(
-        select a.amount_cents from payment_allocations a
-         where a.payment_id = ${payments.id} and a.kind = 'invoice')`,
+        select a.amount_cents from payment_allocations a join documents d on d.id = a.document_id
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null
+         order by a.id)`,
       // Who pays a reminder names that one, and its payment is for its invoices (#1466).
       remindedBy: sql<string[]>`array(
         select distinct n.number from payment_allocations a

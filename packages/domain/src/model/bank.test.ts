@@ -788,6 +788,17 @@ describe('money that came in', () => {
         fee,
       ]),
     ).toEqual([[['p-1', 'p-8', 'p-2'], true]])
+    // As much as its fee may be a payment of another invoice of the reminder.
+    expect(
+      told(10_550, 'RE-2026-0041 MA-2026-0007', [
+        invoice,
+        fee,
+        paid('p-9', 550, ['RE-2026-0042']),
+      ]).toSorted(),
+    ).toEqual([
+      [['p-1', 'p-2'], false],
+      [['p-1', 'p-9'], false],
+    ])
     // And with one on account it goes behind the invoices the reminder asks for.
     expect(
       told(20_000, 'MA-2026-0007', [
@@ -970,8 +981,8 @@ describe('money that came in', () => {
         ?.exact
     const remindedBy = ['MA-2026-0007']
     // One payment for both of them is as good as two, and what is on account counts.
-    const atOnce = (openCents: number, shares: readonly number[]) =>
-      bankProposals(came(119_000, 'MA-2026-0007'), {
+    const atOnce = (openCents: number, shares: readonly number[], purpose = 'MA-2026-0007') =>
+      bankProposals(came(119_000, purpose), {
         ...nothing,
         recorded: [
           recorded('p-1', {
@@ -988,6 +999,10 @@ describe('money that came in', () => {
     expect(atOnce(69_000, [50_000, 69_000])).toBe(false)
     expect(atOnce(68_000, [50_000, 69_000])).toBe(true)
     expect(atOnce(9_000, [50_000, 60_000])).toBe(false)
+    // Of one the bank names only the other share may be for what is open.
+    expect(atOnce(69_000, [50_000, 69_000], 'RE-2026-0041 MA-2026-0007')).toBe(false)
+    expect(atOnce(50_000, [50_000, 69_000], 'RE-2026-0041 MA-2026-0007')).toBe(true)
+    expect(atOnce(69_000, [50_000, 69_000], 'RE-2026-0041')).toBe(true)
     expect(beside(receivable('RE-2026-0043', 70_000, { remindedBy }))).toBe(true)
     expect(beside(receivable('RE-2026-0043', 70_000, { remindedBy, discount }))).toBe(false)
     expect(

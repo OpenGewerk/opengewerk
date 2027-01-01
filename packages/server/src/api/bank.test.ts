@@ -2834,8 +2834,18 @@ describe('money that came in for a reminder', () => {
         },
         elsewhere,
       )
+      const { rows: ofBoth } = await admin.query<{ id: string }>(
+        'select distinct payment_id as id from payment_allocations where document_id = any($1)',
+        [three],
+      )
+
+      expect(ofBoth).toHaveLength(1)
       await send([{ on: '2027-03-20', cents: 130_900, purpose: fourth }], elsewhere)
-      expect((await theirs(fourth))?.proposals[0]).toMatchObject({ kind: 'recorded', exact: false })
+      expect((await theirs(fourth))?.proposals[0]).toMatchObject({
+        kind: 'recorded',
+        exact: false,
+        recorded: { ids: ofBoth.map(({ id }) => id) },
+      })
     } finally {
       day('2026-11-25')
     }
