@@ -760,6 +760,30 @@ describe('the list of deadlines', () => {
     })
   })
 
+  it('opens the card again with what came through where the answer got lost (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+    const lead = () => screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen')
+    const open = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    }
+
+    await open()
+    await user.clear(lead())
+    await user.type(lead(), '7')
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 7 })]))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await open()
+    await waitFor(() => {
+      expect(lead().value).toBe('7')
+    })
+  })
+
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
     server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 4 })]))

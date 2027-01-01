@@ -134,7 +134,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   OpenGewerk nichts geändert. Das Formular ging zu, und auf dem Server blieb der Wert, den niemand mehr wollte. Das
   betraf Kunden, Objekte, Lieferanten, Ansprechpartner, Zugänge und einzelne Fristen. In einigen Einstellungen blieb in
   dem Fall „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen, beim Kontenrahmen, bei den eigenen Angaben
-  im Konto und in den Einstellungen der Instanz.
+  im Konto und in den Einstellungen der Instanz. Unter „Zugänge“ und bei den Fristen zeigt die Liste danach auch gleich,
+  was auf dem Server steht, etwa ob jemand wirklich gesperrt ist.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

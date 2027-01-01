@@ -15,6 +15,7 @@ import { Cell, Column } from '../components/table.js'
 import { date, moment } from '../format.js'
 import { deviceName } from '../session/device-name.js'
 import { accountQuery, useRight } from '../session/queries.js'
+import { readWhereLost } from '../session/read-anew.js'
 import {
   invite,
   openInvitations,
@@ -29,6 +30,7 @@ import {
 } from '../session/session.js'
 import type { StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
+import { isRefusedForGood } from '../sync/transport.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import {
   asksSecondFactor,
@@ -121,14 +123,25 @@ export function StaffScreen({
     void queries.invalidateQueries({ queryKey: ['invitations'] })
   }
 
+  /** Nobody answered: it may have come through, and the list then says so (opengewerk#1522). */
+  function refreshWhereLost(error: unknown) {
+    if (!isRefusedForGood(error)) {
+      refresh()
+    }
+  }
+
   const available = known.data ?? []
 
   const roles = useMutation({
     mutationFn: ({ userId, wanted }: { userId: string; wanted: readonly string[] }) =>
       setRoles(userId, wanted),
     onSuccess: refresh,
+    // Nobody ticks a box again before it is read what stands there: the next
+    // change sends all of the roles, by what the row shows (opengewerk#1522).
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Rollen ließen sich nicht ändern.'))
+
+      return readWhereLost(queries, error, ['staff'])
     },
   })
 
@@ -142,6 +155,7 @@ export function StaffScreen({
     onError: (error) => {
       setBlocking(null)
       setTrouble(saidWhy(error, 'Das ließ sich nicht ändern.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -154,6 +168,7 @@ export function StaffScreen({
     onError: (error) => {
       setResetting(null)
       setTrouble(saidWhy(error, 'Der zweite Faktor ließ sich nicht zurücksetzen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -166,6 +181,7 @@ export function StaffScreen({
     onError: (error) => {
       setWithdrawing(null)
       setTrouble(saidWhy(error, 'Die Einladung ließ sich nicht zurückziehen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -545,6 +561,7 @@ function InviteForm({
   readonly onCancel: () => void
   readonly onTrouble: (sentence: string | null) => void
 }) {
+  const queries = useQueryClient()
   const sentences = useStaffSentences()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -571,6 +588,8 @@ function InviteForm({
       onDone({ link, email: email.trim() })
     } catch (error) {
       onTrouble(saidWhy(error, 'Der Zugang ließ sich nicht anlegen.'))
+      // The invitation may be open all the same, and the list then says so (opengewerk#1522).
+      void readWhereLost(queries, error, ['invitations'])
     } finally {
       setWorking(null)
     }
@@ -770,6 +789,7 @@ function Devices({
     onError: (error) => {
       setSigningOut(null)
       onTrouble(saidWhy(error, 'Das Gerät ließ sich nicht abmelden.'))
+      void readWhereLost(queries, error, ['staff-devices', userId])
     },
   })
 

@@ -991,6 +991,124 @@ describe('the access of somebody', () => {
    * The answer to a save got lost, and it may have come through
    * (opengewerk#1522): what is set back goes out again.
    */
+  /**
+   * A request nobody answered may have come through (opengewerk#1522): what stands
+   * on the screen is read anew then, and left alone where the server refused.
+   */
+  describe.each([
+    ['reads anew where the answer got lost', 502, 1],
+    ['reads nothing where the server refused', 422, 0],
+  ])('%s', (_, status, more) => {
+    const reads = (path: string) =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === path).length
+
+    it.each<
+      [
+        string,
+        string,
+        string,
+        string,
+        (person: ReturnType<typeof userEvent.setup>) => Promise<void>,
+      ]
+    >([
+      [
+        'blocking somebody',
+        'PUT',
+        '/staff/u-2/block',
+        '/staff',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Max Mitglied sperren' }))
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+          )
+        },
+      ],
+      [
+        'taking a second factor',
+        'DELETE',
+        '/staff/u-2/second-factor',
+        '/staff',
+        async (person) => {
+          await person.click(
+            screen.getByRole('button', { name: 'Faktor zurücksetzen für Max Mitglied' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurücksetzen',
+            }),
+          )
+        },
+      ],
+      [
+        'withdrawing an invitation',
+        'DELETE',
+        '/staff/invitations/i-1',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(
+            await screen.findByRole('button', { name: /lina@nord.example.de zurückziehen$/ }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurückziehen',
+            }),
+          )
+        },
+      ],
+      [
+        'signing out a device',
+        'DELETE',
+        '/staff/u-2/devices/s-2',
+        '/staff/u-2/devices',
+        async (person) => {
+          await accessOfMax(person)
+          await person.click(
+            await screen.findByRole('button', { name: 'Chrome auf Android abmelden' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Abmelden',
+            }),
+          )
+        },
+      ],
+      [
+        'inviting somebody',
+        'POST',
+        '/staff',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Zugang anlegen' }))
+          await person.type(screen.getByLabelText('Name'), 'Nia Neu')
+          await person.type(screen.getByLabelText('E-Mail'), 'nia@nord.example.de')
+          await person.click(screen.getByRole('button', { name: 'Link erzeugen' }))
+        },
+      ],
+    ])('after %s', async (_action, method, path, list, act) => {
+      server.answer('GET', '/staff', [lea, { ...max, twoFactorEnabled: true }])
+      server.answer('GET', '/staff/invitations', [invitation])
+      server.answer('GET', '/staff/u-2/devices', devices)
+      server.answer(method, path, { message: 'Gerade nicht.' }, status)
+      staffScreen()
+      await screen.findByText('Max Mitglied')
+      await screen.findByRole('button', { name: 'Zugang anlegen' })
+      await screen.findByText('Lina Link')
+
+      const person = userEvent.setup()
+
+      // Read already, where the act does not open the list itself.
+      const before = Math.max(1, reads(list))
+
+      await act(person)
+      expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+      // Long enough for a reading that should not be.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await waitFor(() => {
+        expect(reads(list)).toBe(before + more)
+      })
+    })
+  })
+
   describe('after the answer to a save got lost (opengewerk#1522)', () => {
     /** Max in the dialog after a change of his account or his role that ended in `status`. */
     async function afterLosing(
@@ -1016,6 +1134,18 @@ describe('the access of somebody', () => {
       await userEvent.clear(within(dialog).getByLabelText(label))
       await userEvent.type(within(dialog).getByLabelText(label), value)
     }
+
+    it('reads the list anew where only what the application keeps was asked for', async () => {
+      const reads = () =>
+        server.heard.filter((call) => call.method === 'GET' && call.path === '/staff').length
+
+      await afterLosing('/staff/u-2', 502, async (dialog) => {
+        await typed('Regalname', 'B7')(dialog)
+      })
+      await waitFor(() => {
+        expect(reads()).toBe(2)
+      })
+    })
 
     it('sends a name set back', async () => {
       const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))

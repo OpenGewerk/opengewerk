@@ -803,6 +803,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     onError: (error, sent) => {
       if (!isRefusedForGood(error)) {
         setUnsure((before) => [...new Set([...before, ...Object.keys(sent)])])
+        // It may have come through, and the list behind the card then says so.
+        reread()
       }
 
       setTrouble(saidWhy(error, 'Die Frist ließ sich nicht speichern.'))

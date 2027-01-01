@@ -37,6 +37,7 @@ import {
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import {
   asTextOrNull,
   maybeText,
@@ -319,6 +320,8 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
       readonly basisPoints?: number | null
       readonly markupOnMetal: boolean | null
     }) => setSupplierMarkup(supplierId, said),
+    // Without a connection it would wait for one, with the form locked until then.
+    networkMode: 'always',
     onSuccess: () => {
       setTyped(null)
       setTrouble(null)
@@ -469,11 +472,9 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
               // Opened again, the form shows what stands there by then, and sends
               // only what is changed in it.
               if (unsure) {
-                void queries
-                  .invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
-                  .finally(() => {
-                    setUnsure(false)
-                  })
+                void readAnew(queries, ['supplier-markup', supplierId]).then(() => {
+                  setUnsure(false)
+                })
               }
             }}
           >

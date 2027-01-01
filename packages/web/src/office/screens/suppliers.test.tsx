@@ -437,6 +437,47 @@ describe('a supplier', () => {
     })
   })
 
+  it('opens no form again without a connection before it is read what stands there (#1522)', async () => {
+    const standing = (basisPoints: number) => {
+      serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+        basisPoints,
+        business: 2500,
+        pending: false,
+      })
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    standing(2200)
+    await mount('/lieferanten/s-1')
+
+    const through = globalThis.fetch
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    act(() => {
+      onlineManager.setOnline(false)
+    })
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    // It says so at once, and waits for no connection.
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+
+    vi.stubGlobal('fetch', through)
+    standing(3000)
+    act(() => {
+      onlineManager.setOnline(true)
+    })
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    })
+  })
+
   it('is not given up while it is being saved, as its answer may still get lost (#1522)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

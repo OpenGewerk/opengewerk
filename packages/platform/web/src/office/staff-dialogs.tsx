@@ -34,6 +34,7 @@ import {
 } from '../session/session.js'
 import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
+import { readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
@@ -195,6 +196,13 @@ export function StaffDialogsScreen<Value = undefined>({
     additions?.refresh()
   }
 
+  /** Nobody answered: it may have come through, and the list then says so (opengewerk#1522). */
+  function refreshWhereLost(error: unknown) {
+    if (!isRefusedForGood(error)) {
+      refresh()
+    }
+  }
+
   const available = known.data ?? []
   // Not before the roles of the tenant are known, and what the application
   // keeps: a dialog offers both.
@@ -210,6 +218,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setBlocking(null)
       setTrouble(saidWhy(error, 'Das ließ sich nicht ändern.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -224,6 +233,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setResetting(null)
       setTrouble(saidWhy(error, 'Der zweite Faktor ließ sich nicht zurücksetzen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -236,6 +246,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setWithdrawing(null)
       setTrouble(saidWhy(error, 'Die Einladung ließ sich nicht zurückziehen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -783,6 +794,7 @@ function NewAccess<Value>({
   readonly onDone: (made: { link: string | null; email: string }) => void
   readonly onClose: () => void
 }) {
+  const queries = useQueryClient()
   const sentences = useStaffSentences()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -832,6 +844,8 @@ function NewAccess<Value>({
       onDone({ link, email: email.trim() })
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht anlegen.'))
+      // The invitation may be open all the same, and the list then says so (opengewerk#1522).
+      void readWhereLost(queries, error, ['invitations'])
       setWorking(null)
     }
   }
@@ -1068,7 +1082,7 @@ function EditAccess<Value>({
         [...new Set([...before, ...unknown])].filter((field) => !settled.includes(field)),
       )
 
-      if (unknown.length > 0) {
+      if (!isRefusedForGood(error)) {
         // It may have come through, and the list behind the dialog then says so.
         onSaved()
       }
@@ -1222,6 +1236,7 @@ function AccessDevices({
     onError: (error) => {
       setSigningOut(null)
       setTrouble(saidWhy(error, 'Das Gerät ließ sich nicht abmelden.'))
+      void readWhereLost(queries, error, ['staff-devices', userId])
     },
   })
 
