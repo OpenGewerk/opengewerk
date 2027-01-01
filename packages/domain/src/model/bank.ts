@@ -1050,8 +1050,8 @@ function recordedTogether(
     const named = itself.length > 0 ? itself : all.filter(isNamed)
     // With the ones the bank names first, before there are more ways than are looked at.
     const tried = [...new Set([...named, ...all.filter(isNamed), ...all])].slice(0, mostPutTogether)
-    const byNumber = all.filter(isByNumber)
-    const told = [byNumber, named].find(isAll)
+    // Beside an invoice the fee its reminder is named for, and only of a reminder whatever it asks for.
+    const told = [...(itself.length > 0 ? [all.filter(isByNumber)] : []), named].find(isAll)
     const ways = told
       ? [told]
       : [
@@ -1200,19 +1200,26 @@ function recordedFor(
    */
   const isAskedForToo = (each: Booked) => {
     const parts = each.parts.filter((part) => !isNamed(part))
-    const its = parts
-      .flatMap(({ remindedBy = [] }) => remindedBy)
-      .filter((number) => meant.has(number))
+    // Of a fee that is paid the number of the reminder is its own.
+    const its = parts.flatMap(knownBy).filter((number) => meant.has(number))
     const left = open.filter((item) =>
       item.reminder ? its.includes(item.number) : item.remindedBy.some((one) => its.includes(one)),
     )
     const prices = left.map((item) => pricesOf([item]).map(({ amountCents }) => amountCents))
+
+    // Of more than are put together in every way nobody knows.
+    if (left.length > 0 && Math.max(prices.flat().length, parts.length) > mostPutTogether) {
+      return true
+    }
+
     const sums = sumsOf(prices)
 
     return (
-      // Of more than are put together in every way nobody knows.
-      (left.length > 0 && Math.max(left.length, parts.length) > mostPutTogether) ||
-      [...sumsOf(parts.map((part) => [part.amountCents]))].some((sum) => sums.has(sum))
+      // All of it may be for what is open as well, also where one of the parts is named.
+      invoices.some(
+        ({ spread, numbers: theirs }) =>
+          spread.exact && theirs.some((number) => its.includes(number)),
+      ) || [...sumsOf(parts.map((part) => [part.amountCents]))].some((sum) => sums.has(sum))
     )
   }
   /**

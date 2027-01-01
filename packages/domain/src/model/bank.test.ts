@@ -692,6 +692,23 @@ describe('money that came in', () => {
       ])
     }
 
+    // Where an invoice as large is open, it may be that one.
+    expect(
+      told(550, 'MA-2026-0007', [fee], [receivable('RE-2026-0042', 550, { remindedBy })])[0],
+    ).toEqual([['p-2'], false])
+    // Two fees are as good as two invoices that are together as much.
+    expect(
+      told(500, 'MA-2026-0007', [
+        paid('p-10', 200, ['MA-2026-0007']),
+        paid('p-11', 300, ['MA-2026-0007']),
+        paid('p-12', 100, ['RE-2026-0041']),
+        paid('p-13', 400, ['RE-2026-0042']),
+      ]),
+    ).toEqual([
+      [['p-10', 'p-11'], false],
+      [['p-12', 'p-13'], false],
+    ])
+
     // With the fee in it, it may be another open one of the same amount.
     expect(
       told(
@@ -906,6 +923,32 @@ describe('money that came in', () => {
         receivable('MA-2026-0008', 500, { reminder: true }),
       ),
     ).toBe(true)
+    // The rest of an invoice that is paid in part, as large as that part and another payment.
+    expect(
+      remindedOf(
+        15_000,
+        'RE-2026-0042 MA-2026-0007',
+        [
+          ['41', 10_000],
+          ['42', 5_000],
+        ],
+        [['RE-2026-0042', 15_000]],
+      ),
+    ).toEqual([
+      [['41', '42'], false],
+      [['RE-2026-0042'], true],
+    ])
+    // Two prices of each are twice as many ways.
+    expect(
+      beside(
+        ...Array.from({ length: 7 }, (_, at) =>
+          receivable(`RE-2026-01${String(at + 10)}`, 7, {
+            remindedBy,
+            discount: { ...discount, amountCents: 1 },
+          }),
+        ),
+      ),
+    ).toBe(false)
     // But not both prices of one invoice together.
     expect(
       bankProposals(came(19_800, 'MA-2026-0007'), {
@@ -936,6 +979,14 @@ describe('money that came in', () => {
         Array.from({ length: 13 }, (_, at) => [String(at + 10), 1_000] as const),
       )[0]?.[1],
     ).toBe(true)
+    expect(
+      remindedOf(
+        13_000,
+        'MA-2026-0007',
+        Array.from({ length: 13 }, (_, at) => [String(at + 10), 1_000] as const),
+        [['RE-2026-0043', 7]],
+      )[0]?.[1],
+    ).toBe(false)
     // The one named is paid, and what is open may be instead of the other.
     expect(told('RE-2026-0041 MA-2026-0007', 69_000)).toEqual([['41', '42'], false])
     expect(told('RE-2026-0042 MA-2026-0007', 69_000)).toEqual([['41', '42'], true])

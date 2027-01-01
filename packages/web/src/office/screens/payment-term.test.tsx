@@ -113,11 +113,12 @@ describe('the QR code for the transfer (#1468)', () => {
 
   it('is on before anything was set, and is switched off from today', async () => {
     signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [...periods])
     render(inQueries(<PaymentTermScreen />))
 
     expect(await screen.findByText('An, die Vorgabe von OpenGewerk.')).toBeTruthy()
 
-    serverSays('GET', '/settings/parameters', [codeSince('2026-09-22', 0)])
+    serverSays('GET', '/settings/parameters', [...periods, codeSince('2026-09-22', 0)])
     await userEvent.setup().click(screen.getByRole('button', { name: 'Ausschalten' }))
 
     await waitFor(() => {
@@ -130,8 +131,9 @@ describe('the QR code for the transfer (#1468)', () => {
       })
     })
     expect(await screen.findByText('Aus seit dem 22.09.2026.')).toBeTruthy()
-    // The payment term beside it stays what it was.
-    expect(screen.getByText('14 Tage, die Vorgabe von OpenGewerk.')).toBeTruthy()
+    // The payment term beside it stays what it was, and nobody sent one.
+    expect(screen.getByText(/^30 Tage/)).toBeTruthy()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('says that a second change on one day begins the day after', async () => {

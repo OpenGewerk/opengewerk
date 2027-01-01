@@ -4,6 +4,7 @@ import {
   PDFDocument,
   PDFName,
   type PDFObject,
+  type PDFPage,
   PDFRawStream,
   rgb,
 } from '@cantoo/pdf-lib'
@@ -360,7 +361,9 @@ const within = (one: Box, other: Box): Box => ({
 /**
  * The filled rectangles of a page as a picture, twenty points a millimetre: what
  * a QR code is made of, and what may lie over it. Reads the operators that fill
- * a shape or clip to one, and nothing else of a PDF.
+ * a shape or clip to one, and takes a picture for white: a code under one is
+ * gone. What lies in a group of its own, as Chromium makes one for what is
+ * partly transparent, it does not find at all.
  */
 function pictureOf(document: PDFDocument, index: number): Picture {
   const page = document.getPage(index)
@@ -381,6 +384,26 @@ function pictureOf(document: PDFDocument, index: number): Picture {
   let isClip = false
   let operands: number[] = []
   let shapes: [number, number][][] = []
+
+  const boxOf = (shape: readonly (readonly [number, number])[]): Box => {
+    const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
+    const across = placed.map((each) => each[4] * scale)
+    const down = placed.map((each) => (page.getHeight() - each[5]) * scale)
+
+    return {
+      left: Math.min(...across),
+      top: Math.min(...down),
+      right: Math.max(...across),
+      bottom: Math.max(...down),
+    }
+  }
+  const paint = (box: Box, dark: boolean) => {
+    const { left, top, right, bottom } = within(box, state.seen)
+
+    if (right > left && bottom > top) {
+      squares.push({ x: left, y: top, wide: right - left, high: bottom - top, dark })
+    }
+  }
 
   for (const word of words) {
     const value = Number(word)
@@ -411,34 +434,22 @@ function pictureOf(document: PDFDocument, index: number): Picture {
         [a, b],
         [a + c, b + d],
       ])
+    } else if (word === 'Do') {
+      // A picture fills the square of one by one, wherever that is placed.
+      paint(
+        boxOf([
+          [0, 0],
+          [1, 1],
+        ]),
+        false,
+      )
     } else if (word === 'W' || word === 'W*') {
       isClip = true
     } else if (['f', 'f*', 'n', 'S', 's', 'B'].includes(word)) {
-      const boxes = shapes.map((shape): Box => {
-        const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
-        const across = placed.map((each) => each[4] * scale)
-        const down = placed.map((each) => (page.getHeight() - each[5]) * scale)
-
-        return {
-          left: Math.min(...across),
-          top: Math.min(...down),
-          right: Math.max(...across),
-          bottom: Math.max(...down),
-        }
-      })
+      const boxes = shapes.map(boxOf)
 
       for (const box of word.startsWith('f') ? boxes : []) {
-        const { left, top, right, bottom } = within(box, state.seen)
-
-        if (right > left && bottom > top) {
-          squares.push({
-            x: left,
-            y: top,
-            wide: right - left,
-            high: bottom - top,
-            dark: state.dark,
-          })
-        }
+        paint(box, state.dark)
       }
 
       // Clips to the rectangle around all of the shapes: Chromium clips to rectangles.
@@ -462,6 +473,10 @@ function pictureOf(document: PDFDocument, index: number): Picture {
 
   return drawn(Math.round(page.getWidth() * scale), Math.round(page.getHeight() * scale), squares)
 }
+
+/** A picture of one point, as an upload has it. */
+const aPicture =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
 
 describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', () => {
   const render = rendererFor(readRendererConfiguration())
@@ -520,13 +535,31 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
     expect(readCode(pictureOf(pdf, 0))).toBeNull()
   })
 
-  it('is not read where something lies over it', async () => {
-    const pdf = await PDFDocument.load(
-      await render(printJob(invoice(), { logo: null, durabilityLabel: null })),
-    )
+  it('is not read where something lies over it, or where it is not to be seen', async () => {
+    const job = printJob(invoice(), { logo: null, durabilityLabel: null })
+    const made = await render(job)
 
-    expect(readCode(pictureOf(pdf, 0))).not.toBeNull()
-    pdf.getPage(0).drawRectangle({ width: 600, height: 850, color: rgb(1, 1, 1) })
-    expect(readCode(pictureOf(await PDFDocument.load(await pdf.save()), 0))).toBeNull()
+    expect(readCode(pictureOf(await PDFDocument.load(made), 0))).not.toBeNull()
+
+    for (const cover of [
+      (page: PDFPage) => {
+        page.drawRectangle({ width: 600, height: 850, color: rgb(1, 1, 1) })
+      },
+      async (page: PDFPage) => {
+        page.drawImage(await page.doc.embedPng(aPicture), { width: 600, height: 850 })
+      },
+    ]) {
+      const pdf = await PDFDocument.load(made)
+
+      await cover(pdf.getPage(0))
+      expect(readCode(pictureOf(await PDFDocument.load(await pdf.save()), 0))).toBeNull()
+    }
+
+    const hidden = await render({
+      ...job,
+      html: job.html.replace('</head>', '<style>.transfer { opacity: 0 }</style></head>'),
+    })
+
+    expect(readCode(pictureOf(await PDFDocument.load(hidden), 0))).toBeNull()
   })
 })
