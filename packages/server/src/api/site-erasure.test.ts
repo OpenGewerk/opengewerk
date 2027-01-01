@@ -668,13 +668,16 @@ describe('deleting a site (#848)', () => {
 
       return [rows[0]?.id ?? '', entity] as const
     }
-    const conflicts = async () => ({
+    const conflicts = async (photo = uuid()) => ({
       gone: [
         await conflict('attachments', { applianceId: appliance }),
         // The key as another device may write it.
         await conflict('attachments', { installationId: cabinet.toUpperCase() }),
         await conflict('attachments', { jobId: job, defectId: defect }),
         await conflict('tasks', { jobId: jobHere }),
+        // A second change names nothing by itself, and goes with the first.
+        await conflict('attachments', { siteId: site }, photo),
+        await conflict('attachments', {}, photo),
         // The way in itself went with the customer already.
         await conflict('site_access_reveals', { siteAccessId: access }),
         // Nothing of them comes up with their customer later.
@@ -691,6 +694,7 @@ describe('deleting a site (#848)', () => {
         await conflict('attachments', { installationId: elsewhere, applianceId: appliance }),
         await conflict('attachments', { jobId: jobThere, defectId: defect }),
         await conflict('installations', { siteId: other.site, pvSystemId: cabinet }),
+        await conflict('attachments', {}),
       ],
     })
     const before = await conflicts()

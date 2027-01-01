@@ -25,6 +25,9 @@ BEGIN
 	RETURN new;
 END;
 $$;--> statement-breakpoint
+DROP TRIGGER IF EXISTS "conflicts_follow_an_emptied_one" ON "sync_conflicts";--> statement-breakpoint
+DROP FUNCTION IF EXISTS "conflicts_follow_an_emptied_one"();--> statement-breakpoint
+DROP FUNCTION IF EXISTS "empty_conflicts_after"(uuid, text[]);--> statement-breakpoint
 DROP FUNCTION IF EXISTS "conflict_of_an_erasure"(uuid, text, uuid, jsonb);--> statement-breakpoint
 DROP FUNCTION IF EXISTS "record_erased"(uuid, text, uuid, boolean);--> statement-breakpoint
 DROP POLICY IF EXISTS "readable_by_the_owner" ON "appliances";--> statement-breakpoint

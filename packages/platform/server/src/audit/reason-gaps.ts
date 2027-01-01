@@ -5,8 +5,8 @@ import { applicationRoleName, auditWay, type AuditVocabulary } from '@opengewerk
 
 import { code, codeFiles } from '../source-code.js'
 
-/** `{ tenantId, ..., reason: ... }` or `{ ...identity, reason }`: who a transaction acts for, and why. */
-const acting = /\{[^{}]*\breason\b[^{}]*\}/g
+/** A reason as a part of an object: with a value, or under the name of what it is set to. */
+const part = /(?:^|,)\s*reason\s*(?::|,|$)/
 const given = /\breason:([^,}]*)/
 /** A constant with what it is set to, over the lines a condition is broken into. */
 const constant = /\bconst (\w+)(?:: [^=\n]+)? =\s*([^\n]*(?:\n\s+(?:[?:]|\|\||&&)[^\n]*)*)/g
@@ -18,6 +18,37 @@ const constant = /\bconst (\w+)(?:: [^=\n]+)? =\s*([^\n]*(?:\n\s+(?:[?:]|\|\||&&
 const quoted = /(?:^|[?:]|\|\||&&)\s*(['"`])([^'"`$]+)\1(?!\s*[=!]==?)/g
 /** A name in the same place. */
 const chosen = /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)\s*(?=$|:|\?\?|\|\||\n)/g
+
+/** Takes out what stands in brackets of its own, the innermost first. */
+function without(brackets: RegExp, text: string): string {
+  const shorter = text.replace(brackets, '$')
+
+  return shorter === text ? text : without(brackets, shorter)
+}
+
+/**
+ * The objects that say who a transaction acts for and why, as
+ * `{ tenantId, ..., reason: ... }` or `{ ...identity, reason }`, each without
+ * its own braces and those within it: a part may be there on a condition.
+ */
+function actorsIn(text: string): string[] {
+  return [...text.matchAll(/\breason\b/g)].flatMap(({ index }) => {
+    let [start, end] = [index, index]
+
+    for (let depth = 0; start > 0 && depth <= 0;) {
+      start -= 1
+      depth += text[start] === '{' ? 1 : text[start] === '}' ? -1 : 0
+    }
+
+    for (let depth = 0; end < text.length && depth <= 0; end += 1) {
+      depth += text[end] === '}' ? 1 : text[end] === '{' ? -1 : 0
+    }
+
+    const actor = without(/\{[^{}]*\}/g, text.slice(start + 1, end - 1))
+
+    return part.test(without(/\([^()]*\)/g, actor)) ? [actor] : []
+  })
+}
 
 /**
  * The reasons the code under some folders hands to a transaction as text of
@@ -80,13 +111,17 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   }
 
   const reasons = texts.flatMap((file) =>
-    [...file.text.matchAll(acting)].flatMap(([actor]) => {
-      // A conflict of the sync has a reason too, and acts for nobody.
-      if (!/\btenantId\b|\.\.\./.test(actor) || /\b(?:kind|fields):/.test(actor)) {
+    actorsIn(file.text).flatMap((actor) => {
+      // A conflict of the sync has a reason too, and so has a scan that failed:
+      // they act for nobody.
+      if (!/\btenantId\b|\.\.\./.test(actor) || /\b(?:kind|fields|state):/.test(actor)) {
         return []
       }
 
-      return textsOf(file, given.exec(actor)?.[1]?.trim() ?? 'reason')
+      // What a value is looked up by is no reason.
+      const reason = given.exec(without(/\[[^[\]]*\]/g, actor))?.[1]
+
+      return textsOf(file, reason?.trim() ?? 'reason')
     }),
   )
 

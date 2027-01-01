@@ -2172,6 +2172,66 @@ describe('deleting a customer (#845)', () => {
   // Such a record has no row the deletion could touch: what the device wanted to
   // write names the customer, or another record that never came to be and does
   // (GHSA-9fqg-2836-72wm).
+  it('empties a conflict that came before the one of what it names, over more than one step', async () => {
+    const { family, customer } = await vossberg()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    const [photo, job] = [newId(), newId()]
+    const version = await refused('attachment_versions', {
+      attachmentId: photo,
+      fileName: `${family}.jpg`,
+    })
+    const neighbours = await refused('attachment_versions', {
+      attachmentId: newId(),
+      fileName: 'Nachbar.jpg',
+    })
+
+    await refused('attachments', { jobId: job, name: family }, photo)
+    expect((await keptOf(version, 'attachment_versions'))[0]?.kept).toContain(family)
+
+    // Only the job names the customer, and came last.
+    await refused('jobs', { customerId: customer, name: family }, job)
+
+    for (const [recordId, entity] of [
+      [version, 'attachment_versions'],
+      [photo, 'attachments'],
+      [job, 'jobs'],
+    ] as const) {
+      expect(await keptOf(recordId, entity), entity).toEqual([{ fields: [], kept: '{}{}{}' }])
+    }
+    expect((await keptOf(neighbours, 'attachment_versions'))[0]?.kept).toContain('Nachbar')
+  })
+
+  it('empties every change to a record that never came to be, whichever came first', async () => {
+    const { family, customer, job } = await vossberg()
+    const changed = async () => {
+      const [note, later] = [newId(), newId()]
+
+      // The second change names nothing by itself.
+      await refused('job_notes', { jobId: job, text: family }, note)
+      await refused('job_notes', { text: `Dann ${family}` }, note)
+      await refused('job_notes', { text: `Dann ${family}` }, later)
+      await refused('job_notes', { jobId: job, text: family }, later)
+
+      return [note, later]
+    }
+    const neighbours = await refused('job_notes', { text: 'Nachbar' })
+    const before = await changed()
+
+    await record(customer).expect(201)
+    await erase(customer).expect(201)
+
+    for (const note of [...before, ...(await changed())]) {
+      expect(await keptOf(note, 'job_notes')).toEqual([
+        { fields: [], kept: '{}{}{}' },
+        { fields: [], kept: '{}{}{}' },
+      ])
+    }
+    expect((await keptOf(neighbours, 'job_notes'))[0]?.kept).toContain('Nachbar')
+  })
+
   it('empties the conflicts about records that never came to be and name what it empties, before and after it', async () => {
     const { family, customer, site, job } = await vossberg()
     const neighbour = newId<'customer'>()

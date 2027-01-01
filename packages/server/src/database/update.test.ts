@@ -4975,6 +4975,8 @@ describe('the conflicts about records that never came to be, from before 0222', 
       ['attachment_versions', version, { attachmentId: photo, fileName: 'vossberg.jpg' }],
       ['attachments', photo, { jobId: job, title: 'Vossberg' }],
       ['job_notes', note, { jobId: job, text: 'Vossberg' }],
+      // Its second change, which names nothing by itself.
+      ['job_notes', note, { text: 'Dann Vossberg' }],
       ['attachments', atSite, { siteId: site, title: 'Dach' }],
       ['job_notes', other, { jobId: otherJob, text: 'Nachbar' }],
       // The time stays with the staff, a protocol until the site of its job goes.

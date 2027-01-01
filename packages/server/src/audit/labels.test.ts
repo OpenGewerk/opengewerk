@@ -54,6 +54,8 @@ describe('the words of the change log', () => {
         'payment.pending',
         'account.own',
         'account.address',
+        // Beside a part that is there on a condition.
+        'session.expire',
       ]),
     )
     // A subscribed calendar is read and nothing is written.

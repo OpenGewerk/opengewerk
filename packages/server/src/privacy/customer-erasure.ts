@@ -620,12 +620,18 @@ export const redactedAtOnce = 500
  * A record the server refused to create has no row a deletion could touch, and
  * what the device wanted to write names the customer's job all the same
  * (GHSA-9fqg-2836-72wm). So the conflicts that name a record that went are
- * looked at, and after them those that name a record whose conflict went: the
- * version of a photo names the photo, and only that names the job. Which of
- * them go, `conflict_of_an_erasure` says, which a conflict that comes later is
- * asked as well. It reads the log, so the values are blacked out before.
+ * looked at, and after them those about a record whose conflict went: the
+ * version of a photo names the photo, and only that names the job; a second
+ * change to a note names nothing at all
+ * (`empty_conflicts_after`). Which of them go, `conflict_of_an_erasure` says,
+ * which a conflict that comes later is asked as well. It reads the log, so the
+ * values are blacked out before.
  */
-async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]): Promise<void> {
+async function emptyConflicts(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  touched: readonly Touched[],
+): Promise<void> {
   for (const { table, ids: recordIds } of touched) {
     for (let start = 0; start < recordIds.length; start += redactedAtOnce) {
       await tx
@@ -649,20 +655,11 @@ async function emptyConflicts(tx: TenantTransaction, touched: readonly Touched[]
     tx,
     sql`select id from jobs where site_id = any(${sql.param(sites)}::uuid[])`,
   )
-  let gone: readonly string[] = [...touched.flatMap((entry) => entry.ids), ...jobsThere]
 
-  // Emptied, a conflict names nothing any more, so this comes to an end.
-  while (gone.length > 0) {
-    gone = await ids(
-      tx,
-      sql`update sync_conflicts c
-             set fields = '{}', wanted = '{}', seen = '{}', found = '{}', updated_at = now()
-           where exists (select 1 from jsonb_each_text(c.wanted) as v
-                          where v.key like '%Id' and lower(v.value) = any(${sql.param(gone)}::text[]))
-             and conflict_of_an_erasure(c.tenant_id, c.entity, c.record_id, c.wanted)
-          returning c.record_id as id`,
-    )
-  }
+  await tx.execute(
+    sql`select empty_conflicts_after(
+      ${tenantId}, ${sql.param([...touched.flatMap((entry) => entry.ids), ...jobsThere])}::text[])`,
+  )
 }
 
 /**
@@ -718,7 +715,7 @@ export async function redactRecords(
     }
   }
 
-  await emptyConflicts(tx, input.touched)
+  await emptyConflicts(tx, input.tenantId, input.touched)
 
   return count
 }

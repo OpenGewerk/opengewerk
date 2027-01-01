@@ -23,13 +23,18 @@
 -- belongs to the site `site_of_row` finds, and one there is goes with its
 -- customer or its job. A defect, a protocol or a task goes with the site of the
 -- job it names, and who saw a way in with the site it leads into. A defect or
--- a protocol that never came to be itself and names
--- no installation and no appliance there is, only a record that never came to
--- be, goes with that record.
+-- a protocol that never came to be itself and names no installation and no
+-- appliance there is, only a record that never came to be, goes with that
+-- record.
+--
+-- A second change to a record that never came to be names nothing by itself:
+-- it goes with the first. Times of the staff go by the year of each.
 --
 -- The deletion asks the same function as the trigger, so that a conflict goes
 -- whether it comes before or after. The owner of the tables, as whom the
--- trigger asks, reads for it where a record belongs.
+-- trigger asks, reads for it where a record belongs. And those about a
+-- record whose conflict was emptied, or that name it, follow it, whichever of
+-- the two came first.
 --
 -- The index finds the conflicts about one record: every deletion and every
 -- new conflict asks for them, and the update below asks once for each.
@@ -108,6 +113,12 @@ AS $$
 	)
 	SELECT public.record_erased(p_tenant, p_entity, p_record, true)
 	    OR public.record_erased(p_tenant, p_entity, p_record, false)
+	    OR p_entity NOT IN ('time_entries', 'on_call_shifts')
+	       AND NOT (SELECT itself.taken FROM itself)
+	       AND EXISTS (
+			SELECT 1 FROM public.sync_conflicts c
+			 WHERE c.tenant_id = p_tenant AND c.entity = p_entity AND c.record_id = p_record
+			   AND c.wanted = '{}'::jsonb AND c.seen = '{}'::jsonb AND c.found = '{}'::jsonb AND c.fields = '{}')
 	    OR EXISTS (
 		SELECT 1 FROM named n
 		 WHERE public.record_erased(p_tenant, n.table_name, n.record_id, false)
@@ -161,6 +172,47 @@ BEGIN
 	RETURN new;
 END;
 $$;--> statement-breakpoint
+-- Empties those of the conflicts that are about one of some records or name it,
+-- and after them those about a record whose conflict went. An emptied one is
+-- not met again, so this comes to an end. It runs as whoever calls it, and
+-- meets the conflicts of its own tenant.
+CREATE FUNCTION "empty_conflicts_after"(p_tenant uuid, p_gone text[]) RETURNS void
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	gone text[] := p_gone;
+BEGIN
+	WHILE cardinality(gone) > 0 LOOP
+		WITH emptied AS (
+			UPDATE public.sync_conflicts c
+			   SET fields = '{}', wanted = '{}'::jsonb, seen = '{}'::jsonb, found = '{}'::jsonb, updated_at = now()
+			 WHERE c.tenant_id = p_tenant AND c.wanted <> '{}'::jsonb
+			   AND (c.record_id::text = ANY (gone)
+			        OR EXISTS (SELECT 1 FROM jsonb_each_text(c.wanted) AS v
+			                    WHERE v.key LIKE '%Id' AND lower(v.value) = ANY (gone)))
+			   AND public.conflict_of_an_erasure(c.tenant_id, c.entity, c.record_id, c.wanted)
+			RETURNING c.record_id::text AS id)
+		SELECT coalesce(array_agg(DISTINCT e.id), '{}') INTO gone FROM emptied e;
+	END LOOP;
+END;
+$$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "empty_conflicts_after"(uuid, text[]) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "empty_conflicts_after"(uuid, text[]) TO "opengewerk_app";--> statement-breakpoint
+CREATE FUNCTION "conflicts_follow_an_emptied_one"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	PERFORM public.empty_conflicts_after(new.tenant_id, ARRAY[new.record_id::text]);
+
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "conflicts_follow_an_emptied_one" AFTER INSERT ON "sync_conflicts"
+	FOR EACH ROW
+	WHEN (new.fields = '{}' AND new.wanted = '{}'::jsonb AND new.seen = '{}'::jsonb AND new.found = '{}'::jsonb)
+	EXECUTE FUNCTION "conflicts_follow_an_emptied_one"();--> statement-breakpoint
 -- Those of the deletions before, round by round: a photo first, its version
 -- after it. An installation migrates as the owner of the tables, under FORCE,
 -- where the update would meet no row; everything it asks it may read.

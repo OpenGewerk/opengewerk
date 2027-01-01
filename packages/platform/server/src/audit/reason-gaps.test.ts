@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { probeAuditVocabulary } from '@opengewerk/platform-domain/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { auditReasonsIn } from './reason-gaps.js'
+import { auditReasonGaps, auditReasonsIn } from './reason-gaps.js'
 
 let source: string
 
@@ -16,8 +17,8 @@ afterAll(() => {
   rmSync(source, { recursive: true })
 })
 
-/** What is found in some files, each in a folder of its own for the test. */
-function found(files: Readonly<Record<string, string>>): string[] {
+/** A folder of its own for the test, with some files. */
+function written(files: Readonly<Record<string, string>>): string {
   const folder = mkdtempSync(join(source, 'case-'))
 
   mkdirSync(folder, { recursive: true })
@@ -26,8 +27,10 @@ function found(files: Readonly<Record<string, string>>): string[] {
     writeFileSync(join(folder, name), text, 'utf8')
   }
 
-  return auditReasonsIn([folder])
+  return folder
 }
+
+const found = (files: Readonly<Record<string, string>>) => auditReasonsIn([written(files)])
 
 describe('the reasons the code hands to a transaction', () => {
   it.each(["'cleanup'", '"cleanup"', '`cleanup`'])('are found in the quotes of %s', (text) => {
@@ -45,6 +48,29 @@ describe('the reasons the code hands to a transaction', () => {
       )
     },
   )
+
+  it.each([
+    "{ tenantId, reason: 'first', ...(actor === undefined ? {} : { userId: actor }) }",
+    "{ ...(actor === undefined ? {} : { userId: actor }), tenantId, reason: 'first' }",
+    "{\n  tenantId,\n  on: { day: { of: [1, 2] } },\n  reason: 'first',\n}",
+  ])('are found beside parts with braces of their own, as in %s', (actor) => {
+    expect(found({ 'a.ts': `function pass() {\n  run(${actor}, () => {})\n}` })).toEqual(['first'])
+  })
+
+  it.each([
+    "{ ...scan, state: 'failed', reason: 'first' }",
+    "{ tenantId, reason: words[kind ?? 'first'].reason }",
+  ])('are none in %s', (actor) => {
+    expect(found({ 'a.ts': `run(${actor})` })).toEqual([])
+  })
+
+  it('are none where a block or a list only holds the word', () => {
+    expect(
+      found({
+        'a.ts': `function pass(tenantId) {\n  const reason = 'first'\n  log(tenantId, reason, {})\n}`,
+      }),
+    ).toEqual([])
+  })
 
   it.each(["mode === 'manual' ? why : last", 'why ?? last', "mode ? why : 'second'"])(
     'are what the names in %s stand for',
@@ -125,5 +151,18 @@ describe('the reasons the code hands to a transaction', () => {
         'index.ts': "export * from './b.js'",
       }),
     ).toEqual(['cleanup', 'diagnostic'])
+  })
+})
+
+describe('the reasons nobody gave words', () => {
+  it('are named, those of a transaction that only reads left out', () => {
+    const folder = written({
+      'a.ts':
+        "const why = ended ? 'session.expire' : 'stale.key'\nrun({ tenantId, reason: why, ...(by ? { userId: by } : {}) })",
+      'b.ts': "run({ tenantId, reason: 'calendar' })",
+    })
+
+    expect(auditReasonGaps(probeAuditVocabulary, [folder], ['calendar'])).toEqual(['stale.key'])
+    expect(auditReasonGaps(probeAuditVocabulary, [folder])).toEqual(['calendar', 'stale.key'])
   })
 })
