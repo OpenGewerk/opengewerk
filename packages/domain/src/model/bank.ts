@@ -1214,25 +1214,28 @@ function recordedFor(
    * may as well stand for some of the parts.
    */
   const isAskedForToo = (each: Booked) => {
-    // Of one payment for several invoices those the bank does not name.
+    // Of one payment for several invoices all but what is on those the bank names.
     const parts = each.parts.flatMap((part) => {
+      const { amountCents, numbers: its, shares } = part
+
       if (!isNamed(part)) {
         return [part]
       }
 
-      const isLeft = (at: number) => !meant.has(part.numbers[at] ?? '')
-      const shares = (part.shares ?? []).filter((_, at) => isLeft(at))
+      const isLeft = (at: number) => !meant.has(its[at] ?? '') || reminders.has(its[at] ?? '')
+      const onNamed = shares?.filter((_, at) => !isLeft(at)) ?? [amountCents]
+      const left = amountCents - sumOf(onNamed, (cents) => cents)
 
-      return shares.length === 0
-        ? []
-        : [
+      return left > 0
+        ? [
             {
               ...part,
-              numbers: part.numbers.filter((_, at) => isLeft(at)),
-              shares,
-              amountCents: sumOf(shares, (cents) => cents),
+              numbers: its.filter((_, at) => isLeft(at)),
+              shares: shares?.filter((_, at) => isLeft(at)) ?? [],
+              amountCents: left,
             },
           ]
+        : []
     })
     // Of a fee that is paid the number of the reminder is its own.
     const its = parts.flatMap(knownBy).filter((number) => meant.has(number))
