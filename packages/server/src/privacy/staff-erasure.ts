@@ -502,10 +502,11 @@ async function goneBefore(
  * Empties the conflicts of the sync about records of time and times on call
  * the server refused to create (GHSA-9fqg-2836-72wm): no row of them goes with
  * its year, and the conflict would keep the hours and the note for good. With
- * a year go those of it and of the years before nothing is kept of any more,
- * and with the name every one of the account. As for a record the server took,
- * the latest of its beginning, its end and its coming counts. The year ends in
- * Germany, an hour before it does in UTC, and a moment travels as text in UTC.
+ * a year go those of it and of the years before of which no working time stands
+ * any more, and with the name every one of the account. As for a record the
+ * server took, the latest of its beginning, its end and its coming counts. The
+ * year ends in Germany, an hour before it does in UTC, and a moment travels as
+ * text in UTC.
  */
 async function emptyRefusedTimes(
   tx: TenantTransaction,
