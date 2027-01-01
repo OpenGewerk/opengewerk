@@ -9,7 +9,7 @@ import { code, codeFiles } from '../source-code.js'
 const acting = /\{[^{}]*\breason\b[^{}]*\}/g
 const given = /\breason:([^,}]*)/
 /** A text written out, in whichever quotes; one a value is set into says nothing. */
-const constant = /\b(export )?const (\w+)(?:: \w+)? = (['"`])([^'"`$]+)\3/g
+const constant = /\bconst (\w+)(?:: \w+)? = (['"`])([^'"`$]+)\2/g
 const quoted = /([[(]?)(['"`])([^'"`$]+)\2/g
 
 /**
@@ -33,24 +33,24 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
   /** What a name stands for in a file: a constant of its own, or of the file it is imported from. */
   const named = ({ path, text, constants }: (typeof texts)[number], name: string): string[] => {
     const found = new RegExp(
-      `\\bimport\\s*\\{[^}]*?\\b(?:(\\w+)\\s+as\\s+)?${name}\\s*[,}][^;'"]*['"]([^'"]+)['"]`,
+      `\\bimport\\s*(?:\\w+\\s*,\\s*)?\\{[^}]*?\\b(?:(\\w+)\\s+as\\s+)?${name}\\s*[,}][^;'"]*['"]([^'"]+)['"]`,
     ).exec(text)
 
     if (!found) {
-      return constants.filter((match) => match[2] === name).map((match) => match[4] ?? '')
+      return constants.filter((match) => match[1] === name).map((match) => match[3] ?? '')
     }
 
     const [, original = name, from = ''] = found
-    const exported = texts.flatMap((file) =>
+    const everywhere = texts.flatMap((file) =>
       file.constants
-        .filter((match) => match[1] && match[2] === original)
-        .map((match) => ({ path: file.path, value: match[4] ?? '' })),
+        .filter((match) => match[1] === original)
+        .map((match) => ({ path: file.path, value: match[3] ?? '' })),
     )
     const source = join(dirname(path), from).replace(/\.js$/, '.ts')
-    const there = from.startsWith('.') ? exported.filter((match) => match.path === source) : []
+    const there = from.startsWith('.') ? everywhere.filter((match) => match.path === source) : []
 
     // Through a package or an index, the file that holds it is not said.
-    return (there.length > 0 ? there : exported).map((match) => match.value)
+    return (there.length > 0 ? there : everywhere).map((match) => match.value)
   }
 
   const reasons = texts.flatMap((file) =>
