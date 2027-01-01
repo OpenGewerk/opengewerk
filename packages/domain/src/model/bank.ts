@@ -1299,7 +1299,7 @@ function recordedFor(
     const isBesideNamed = named.length > 0 && !named.includes(each)
 
     return !isBesideNamed &&
-      each.isOneOfMore !== true &&
+      !alike.some((other) => other.isOneOfMore === true) &&
       standsOut(each, alike, transaction.bookedOn)
       ? proposed(each, fits(each), true)
       : proposed(each, `${fits(each)}, ${amongSeveral}`, false)

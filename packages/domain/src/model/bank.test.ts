@@ -864,6 +864,20 @@ describe('money that came in', () => {
         })),
       ]).map(([, exact]) => exact),
     ).toEqual([false, false, false, false, false])
+    // Nor is a single one of that day, beside the ways that are not shown.
+    for (const others of [4, 5]) {
+      expect(
+        told(1_200, 'MA-2026-0007', [
+          { ...paid('p-60', 1_200, ['RE-2026-0160']), on: day('2026-11-20') },
+          { ...paid('p-61', 1_199, ['RE-2026-0161']), on: day('2026-11-20') },
+          { ...paid('p-62', 1, ['RE-2026-0162']), on: day('2026-11-20') },
+          ...Array.from({ length: others }, (_, at) => ({
+            ...paid(`p-${String(at + 70)}`, 400, [`RE-2026-01${String(at + 70)}`]),
+            on: day('2026-11-19'),
+          })),
+        ]).some(([, exact]) => exact),
+      ).toBe(false)
+    }
     // Also where the invoice and the fee are one payment, and the other one is open.
     for (const openCents of [550, 560]) {
       expect(
