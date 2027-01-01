@@ -2678,6 +2678,23 @@ describe('money that came in for a reminder', () => {
 
       return { id: String(id), number: String(number) }
     }
+    /** The payment of an invoice, as somebody enters it by hand. */
+    const entered = async (invoiceId: string, amountCents: number) => {
+      await call(
+        'post',
+        `/documents/${invoiceId}/payments`,
+        201,
+        { amountCents, receivedOn: '2027-02-20' },
+        elsewhere,
+      )
+
+      const { rows } = await admin.query<{ id: string }>(
+        'select payment_id as id from payment_allocations where document_id = $1',
+        [invoiceId],
+      )
+
+      return rows.map(({ id }) => id)
+    }
     const theirs = async (text: string) =>
       (await bank('all', elsewhere)).transactions.find((each) => each.purpose.includes(text))
 
@@ -2748,33 +2765,23 @@ describe('money that came in for a reminder', () => {
       day('2027-02-20')
 
       const { number: second } = await reminded([later])
+      const ofLater = await entered(later, 35_700)
 
-      await call(
-        'post',
-        `/documents/${later}/payments`,
-        201,
-        { amountCents: 35_700, receivedOn: '2027-02-20' },
-        elsewhere,
-      )
       await send([{ on: '2027-02-20', cents: 35_700, purpose: second }], elsewhere)
       expect((await theirs(second))?.proposals[0]).toMatchObject({
         kind: 'recorded',
         exact: true,
+        recorded: { ids: ofLater },
       })
 
       // Of two alike on one reminder the one is paid, and the money may be for the other.
       const { number: third } = await reminded(alike)
+      const ofFirst = await entered(alike[0] ?? '', 47_600)
 
-      await call(
-        'post',
-        `/documents/${alike[0] ?? ''}/payments`,
-        201,
-        { amountCents: 47_600, receivedOn: '2027-02-20' },
-        elsewhere,
-      )
+      expect([ofLater.length, ofFirst.length]).toEqual([1, 1])
       await send([{ on: '2027-02-20', cents: 47_600, purpose: third }], elsewhere)
       expect((await theirs(third))?.proposals).toMatchObject([
-        { kind: 'recorded', exact: false },
+        { kind: 'recorded', exact: false, recorded: { ids: ofFirst } },
         { kind: 'receivables', exact: true, shares: [{ documentId: alike[1] }] },
       ])
     } finally {

@@ -709,14 +709,26 @@ function spreadOverNamed(
   const isNamed = (item: Open) => !item.reminder && meant.has(item.number)
   const named = items.filter(isNamed)
   const others = pricesOf(items.filter((item) => !isNamed(item)))
-  // Of more than are put together in every way nobody knows whether it is the only one.
-  const isLookedThrough = others.length <= mostPutTogether
-  const kept = [
-    named.map(inFull),
-    ...(named.some((item) => item.discountCents > 0)
-      ? [named.map(lessDiscount).filter(({ amountCents }) => amountCents > 0)]
-      : []),
+  const isReduced = (item: Open) => item.discountCents > 0
+  /** What one of them takes, in full and less its discount: that may be nothing. */
+  const choicesOf = (item: Open): readonly (readonly Price[])[] => [
+    [inFull(item)],
+    ...(isReduced(item) ? [pricesOf([item]).slice(1)] : []),
   ]
+  // Of more than are put together in every way nobody knows whether it is the only one.
+  const isLookedThrough =
+    others.length === 0 || others.length + named.filter(isReduced).length <= mostPutTogether
+  // By themselves they are paid in full, or all of them less their discounts.
+  const kept: readonly (readonly Price[])[] =
+    others.length > 0 && isLookedThrough
+      ? named.reduce<readonly (readonly Price[])[]>(
+          (all, item) => all.flatMap((way) => choicesOf(item).map((choice) => [...way, ...choice])),
+          [[]],
+        )
+      : [
+          named.map(inFull),
+          ...(named.some(isReduced) ? [named.flatMap((item) => choicesOf(item).at(-1) ?? [])] : []),
+        ]
   const ways = kept.flatMap((those) => {
     const left = amount - sumOf(those, ({ amountCents }) => amountCents)
     const beside =

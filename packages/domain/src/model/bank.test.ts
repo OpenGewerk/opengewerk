@@ -544,6 +544,39 @@ describe('money that came in', () => {
         'der Betrag passt mehrfach',
       ],
     ])
+    // So may one of two it names, and what is left over is for a third one.
+    const named = (amount: number, ...others: readonly number[]) =>
+      bankProposals(came(amount, 'RE-2026-0101 RE-2026-0102 MA-2026-0007'), {
+        ...nothing,
+        receivables: [
+          receivable('RE-2026-0101', 10_000, { remindedBy, discount }),
+          receivable('RE-2026-0102', 10_000, { remindedBy, discount }),
+          ...others.map((cents, at) =>
+            receivable(`RE-2026-01${String(at + 10)}`, cents, { remindedBy }),
+          ),
+        ],
+      }).map((proposal) => [
+        proposal.kind === 'receivables' && proposal.shares.map((share) => share.amountCents),
+        proposal.exact,
+      ])
+
+    expect(named(20_000, 200)).toEqual([[[10_000, 10_000], false]])
+    expect(named(20_000, 300)).toEqual([[[10_000, 10_000], true]])
+    expect(named(20_000, ...Array.from({ length: 11 }, () => 7))).toEqual([
+      [[10_000, 10_000], false],
+    ])
+    // By themselves they are paid in full, or both less their discounts.
+    expect(named(19_600)).toEqual([[[9_800, 9_800], true]])
+    expect(named(19_800)).toEqual([[[10_000, 9_800], false]])
+    expect(
+      bankProposals(came(19_800, 'RE-2026-0101 RE-2026-0102'), {
+        ...nothing,
+        receivables: [
+          receivable('RE-2026-0101', 10_000, { discount }),
+          receivable('RE-2026-0102', 10_000, { discount: { ...discount, amountCents: 300 } }),
+        ],
+      }),
+    ).toMatchObject([{ exact: false, restCents: 0 }])
     // All of so many less the discounts may be some of them as well.
     expect(
       bankProposals(came(11_100, 'MA-2026-0007'), {
