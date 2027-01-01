@@ -410,6 +410,24 @@ describe('money that came in', () => {
 
     expect(told({ receivables: open })).toEqual([false])
     expect(told({ recorded: both, everyNumber })).toEqual([false])
+    // A supplier may number an invoice as the business does a reminder.
+    expect(
+      bankProposals(came(-10_550, 'Sammelbuchung: MA-2026-0007 RG-2026-0041'), {
+        ...nothing,
+        recorded: [
+          ['p-3', -10_000, 'MA-2026-0007'] as const,
+          ['p-4', -550, 'RG-2026-0041'] as const,
+        ].map(([id, amountCents, number]) =>
+          recorded(id, {
+            kind: 'incoming_payment',
+            amountCents,
+            partner: 's-1',
+            numbers: [number],
+          }),
+        ),
+        everyNumber,
+      }).map(({ kind, exact }) => [kind, exact]),
+    ).toEqual([['recorded', true]])
     // By themselves they are all of it.
     expect(told({ receivables: open }, 'RE-2026-0042 MA-2026-0007')).toEqual([true])
     expect(told({ recorded: both, everyNumber }, 'RE-2026-0042 MA-2026-0007')).toEqual([true])
@@ -799,6 +817,28 @@ describe('money that came in', () => {
       [['p-1', 'p-2'], false],
       [['p-1', 'p-9'], false],
     ])
+    // Also where many others are paid: what is more than the fee takes no place, and of
+    // more than are put together in every way nobody knows.
+    const many = (amountCents: number) =>
+      Array.from({ length: 13 }, (_, at) =>
+        paid(`p-${String(at + 20)}`, amountCents, [`RE-2026-01${String(at + 10)}`]),
+      )
+    const beside = (...payments: readonly RecordedOnBank[]) =>
+      told(10_550, 'RE-2026-0041 MA-2026-0007', [invoice, fee, ...payments])
+
+    expect(beside(...many(600))).toEqual([[['p-1', 'p-2'], true]])
+    expect(beside(...many(600), paid('p-9', 550, ['RE-2026-0042'])).toSorted()).toEqual([
+      [['p-1', 'p-2'], false],
+      [['p-1', 'p-9'], false],
+    ])
+    expect(beside(...many(540))).toEqual([[['p-1', 'p-2'], false]])
+    // Nor where it names the reminder only.
+    expect(
+      told(10_550, 'MA-2026-0007', [invoice, paid('p-9', 550, ['RE-2026-0042']), ...many(7)]),
+    ).toEqual([[['p-1', 'p-9'], false]])
+    expect(
+      told(10_550, 'MA-2026-0007', [invoice, paid('p-9', 550, ['RE-2026-0042']), ...many(11_000)]),
+    ).toEqual([[['p-1', 'p-9'], true]])
     // Also where the invoice and the fee are one payment, and the other one is open.
     for (const openCents of [550, 560]) {
       expect(
@@ -916,7 +956,8 @@ describe('money that came in', () => {
         ['43', 15_000],
       ]),
     ).toEqual([[['41', '42'], false]])
-    // Named itself goes first where there are more than are put together in every way.
+    // Named itself goes first where there are more than are put together in every way,
+    // and as one of the others may be as much, it asks for a look.
     expect(
       remindedOf(10_000, 'RE-2026-0098 RE-2026-0099 MA-2026-0007', [
         ['10', 1_000],
@@ -924,7 +965,7 @@ describe('money that came in', () => {
         ['98', 4_000, '2026-11-18'],
         ['99', 5_000, '2026-11-18'],
       ])[0],
-    ).toEqual([['10', '98', '99'], true])
+    ).toEqual([['10', '98', '99'], false])
     // Of more ways than are shown those with the one it names.
     expect(
       remindedOf(20_000, 'RE-2026-0041 MA-2026-0007', [
