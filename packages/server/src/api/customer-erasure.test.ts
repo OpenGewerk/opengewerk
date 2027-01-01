@@ -2176,6 +2176,7 @@ describe('deleting a customer (#845)', () => {
     const { family, customer, site, job } = await vossberg()
     const neighbour = newId<'customer'>()
     const handedOn = newId<'site'>()
+    const access = newId()
 
     await admin.query(
       `begin;
@@ -2184,6 +2185,8 @@ describe('deleting a customer (#845)', () => {
          values ('${neighbour}', '${north}', 'private', 'Ingrid Nachbar');
        insert into sites (id, tenant_id, customer_id, designation)
          values ('${handedOn}', '${north}', '${customer}', 'Gartenhaus');
+       insert into site_accesses (id, tenant_id, site_id, designation)
+         values ('${access}', '${north}', '${site}', 'Kellertür');
        commit;`,
     )
 
@@ -2223,6 +2226,11 @@ describe('deleting a customer (#845)', () => {
           // The site stands on, and may go to another customer.
           [await refused('attachments', { siteId: site, name: 'Dach' }), 'attachments'],
           [await refused('contacts', { customerId: neighbour, familyName: 'Nachbar' }), 'contacts'],
+          // Who saw a way in stays until the site goes.
+          [
+            await refused('site_access_reveals', { siteAccessId: access, name: 'Dach' }),
+            'site_access_reveals',
+          ],
           // A text somebody wrote names nothing, whatever it reads.
           [
             await refused('contacts', {

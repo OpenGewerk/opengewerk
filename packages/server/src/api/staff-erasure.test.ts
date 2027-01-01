@@ -3505,33 +3505,53 @@ describe('a year of a person that is due', () => {
   it('empties the conflicts about time the server never took with its year, and the rest with the name', async () => {
     const dennis = await kraft(false)
     const then = `${String(oldYear)}-12-31T20:00:00.000Z`
+    const sent = new Map<string, object>()
     const refused = async (
       entity: string,
       wanted: object,
       { userId = 'kurt', came = then } = {},
     ) => {
       const recordId = newId()
+      const values = { ...wanted, note: 'Keller' }
 
       await admin.query(
         `insert into sync_conflicts (tenant_id, operation_id, entity, record_id, reason, fields,
                                      wanted, seen, found, device_id, user_id, recorded_at, created_at)
            values ($1, uuidv7(), $2, $3, 'record_missing', '{note}', $4, '{"note":"Vorher"}', '{"note":"Am Server"}',
                    'telefon-kurt', $5, now(), $6)`,
-        [north, entity, recordId, JSON.stringify({ ...wanted, note: 'Keller' }), userId, came],
+        [north, entity, recordId, JSON.stringify(values), userId, came],
       )
+
+      sent.set(recordId, JSON.parse(JSON.stringify(values)) as object)
 
       return recordId
     }
-    const emptied = async (ids: string[]) =>
-      (
-        await admin.query<{ record_id: string }>(
-          // Whole, or not at all: a value that stands on one side alone is found in neither list.
-          `select record_id from sync_conflicts
-            where record_id = any($1)
-              and (wanted, seen, found, fields) = ('{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::text[])`,
-          [ids],
-        )
-      ).rows.map((row) => row.record_id)
+    /** Those without a value left. Every other one still has all of its own. */
+    const emptied = async (ids: string[]) => {
+      const { rows } = await admin.query<{ record_id: string; wanted: object }>(
+        'select record_id, fields, wanted, seen, found from sync_conflicts where record_id = any($1)',
+        [ids],
+      )
+      const gone = rows.filter(({ wanted }) => Object.keys(wanted).length === 0)
+
+      expect(rows).toHaveLength(ids.length)
+
+      for (const row of rows) {
+        expect(row).toEqual({
+          record_id: row.record_id,
+          ...(gone.includes(row)
+            ? { fields: [], wanted: {}, seen: {}, found: {} }
+            : {
+                fields: ['note'],
+                wanted: sent.get(row.record_id),
+                seen: { note: 'Vorher' },
+                found: { note: 'Am Server' },
+              }),
+        })
+      }
+
+      return gone.map((row) => row.record_id)
+    }
     // Its last record came on New Year's Day after it, so its period counts from the
     // end of the next, and what came to be until then is as old.
     const ofTheYear = [

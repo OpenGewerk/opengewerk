@@ -22,7 +22,8 @@
 -- whatever it names, as no row of it comes up later. A photo at two places
 -- belongs to the site `site_of_row` finds, and one there is goes with its
 -- customer or its job. A defect, a protocol or a task goes with the site of the
--- job it names. A defect or a protocol that never came to be itself and names
+-- job it names, and who saw a way in with the site it leads into. A defect or
+-- a protocol that never came to be itself and names
 -- no installation and no appliance there is, only a record that never came to
 -- be, goes with that record.
 --
@@ -105,7 +106,7 @@ AS $$
 		 WHERE public.record_erased(p_tenant, n.table_name, n.record_id, false)
 		    OR n.table_name <> 'sites'
 		       AND p_entity NOT IN ('cash_notes', 'job_assignments', 'stock_movements', 'time_entries',
-		                            'defects', 'form_records')
+		                            'defects', 'form_records', 'site_access_reveals')
 		       AND public.record_erased(p_tenant, n.table_name, n.record_id, true)
 		    OR n.table_name = 'sites' AND n.of_its_own AND p_entity IN ('contacts', 'site_accesses', 'tasks')
 		       AND EXISTS (
