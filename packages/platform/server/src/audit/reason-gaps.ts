@@ -22,6 +22,11 @@ const constant =
 const quoted = /(?:^|[?:]|\|\||&&)\s*(['"`])([^'"`$]+)\1(?!\s*[=!]==?)/g
 /** A name in the same place. */
 const chosen = /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)\s*(?=$|:|\?\?|\|\||\n)/g
+/** A name in the same place that something is looked up in, its square brackets taken out. */
+const lookedUp = /(?:^|[?:]|\|\||&&)\s*([A-Za-z_]\w*)(?:\?\.)?\$\s*(?=$|:|\?\?|\|\||\n)/g
+const squareBrackets = /\[[^[\]]*\]/g
+/** What an entry of a table stands under. */
+const entryKey = /^\s*(?:\w+|'[^']*'|"[^"]*"|\$)\s*:/
 
 /** Takes out what stands in brackets of its own, the innermost first. */
 function without(brackets: RegExp, text: string): string {
@@ -204,14 +209,40 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
 
   type File = (typeof texts)[number]
 
-  /** The texts an expression of a file comes down to. */
-  const textsOf = (file: File, expression: string, asked: readonly string[] = []): string[] => [
-    ...[...expression.matchAll(quoted)].map((match) => match[2] ?? ''),
-    ...[...expression.matchAll(chosen)].flatMap(([, name = '']) => named(file, name, asked)),
-  ]
+  /** The texts an expression of a file comes down to. What a value is looked up by is none. */
+  const textsOf = (file: File, expression: string, asked: readonly string[] = []): string[] => {
+    const said = without(squareBrackets, expression)
+
+    return [
+      ...[...said.matchAll(quoted)].map((match) => match[2] ?? ''),
+      ...[...said.matchAll(chosen)].flatMap(([, name = '']) => named(file, name, asked, setTo)),
+      ...[...said.matchAll(lookedUp)].flatMap(([, name = '']) => named(file, name, asked, heldIn)),
+    ]
+  }
+
+  /** The texts of a constant, by what of it is asked for. */
+  type Reading = (file: File, constant: RegExpExecArray, asked: readonly string[]) => string[]
+
+  const setTo: Reading = (file, match, asked) => textsOf(file, match[2] ?? '', asked)
+
+  /** Of a table or a list, whatever it holds: which of it is looked up nobody knows here. */
+  const heldIn: Reading = (file, match, asked) => {
+    const start = match.index + match[0].length - (match[2] ?? '').length
+
+    return '{['.includes(file.text[start] ?? ' ')
+      ? partsFrom(file.text, start + 1).flatMap((each) =>
+          textsOf(file, without(squareBrackets, each).replace(entryKey, '').trim(), asked),
+        )
+      : []
+  }
 
   /** What a name stands for in a file: a constant of its own, or of the file it is imported from. */
-  const named = (file: File, name: string, asked: readonly string[]): string[] => {
+  const named = (
+    file: File,
+    name: string,
+    asked: readonly string[],
+    reading: Reading,
+  ): string[] => {
     const { path, text, constants } = file
     const key = `${path}:${name}`
 
@@ -227,14 +258,14 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
     if (!found) {
       return constants
         .filter((match) => match[1] === name)
-        .flatMap((match) => textsOf(file, match[2] ?? '', [...asked, key]))
+        .flatMap((match) => reading(file, match, [...asked, key]))
     }
 
     const [, original = name, from = ''] = found
     const everywhere = texts.flatMap((other) =>
       other.constants
         .filter((match) => match[1] === original)
-        .flatMap((match) => textsOf(other, match[2] ?? '', [...asked, key]))
+        .flatMap((match) => reading(other, match, [...asked, key]))
         .map((value) => ({ path: other.path, value })),
     )
     const source = join(dirname(path), from).replace(/\.js$/, '.ts')
@@ -252,8 +283,7 @@ export function auditReasonsIn(sourceFolders: readonly string[]): string[] {
         return []
       }
 
-      // What a value is looked up by is no reason.
-      const reason = given.exec(without(/\[[^[\]]*\]/g, actor))?.[1]
+      const reason = given.exec(without(squareBrackets, actor))?.[1]
       const found = textsOf(file, reason?.trim() ?? 'reason')
 
       // Where nothing says who acts, it may be the reason of anything.

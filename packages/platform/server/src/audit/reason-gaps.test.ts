@@ -66,6 +66,40 @@ describe('the reasons the code hands to a transaction', () => {
     expect(found({ 'a.ts': `run(${actor})` })).toEqual([])
   })
 
+  it.each([
+    "{ [first]: 'first.way', '/second': 'second.way', third: other }",
+    "{\n  [first]: 'first.way',\n  '/second': 'second.way',\n  third: other,\n}",
+    "['first.way', 'second.way', other]",
+  ])('are all a table holds that one is looked up in, as %s', (table) => {
+    const set = `const first = '/first'\nconst other = 'third.way'\nconst ways: Readonly<Record<string, string>> = ${table}\n`
+    const all = ['first.way', 'second.way', 'third.way']
+
+    expect(
+      found({
+        'a.ts': `${set}const reason = ways[path ?? 'none.at-all']\nrun({ tenantId, reason })`,
+      }),
+    ).toEqual(all)
+    expect(found({ 'a.ts': `${set}run({ tenantId, reason: ways[path] ?? 'last' })` })).toEqual([
+      'first.way',
+      'last',
+      'second.way',
+      'third.way',
+    ])
+    expect(
+      found({
+        'a.ts': `import { ways } from './b.js'\nrun({ tenantId, reason: ways[path] })`,
+        'b.ts': `${set}export { ways }`,
+      }),
+    ).toEqual(all)
+  })
+
+  it('are found through a function with types of any depth', () => {
+    const taking =
+      'function record<T extends { data: { id: string } }>(reason: string) {\n  run({ tenantId, reason }, work)\n}\n'
+
+    expect(found({ 'a.ts': `${taking}record('first.way')` })).toEqual(['first.way'])
+  })
+
   it('are none where a block or a list only holds the word', () => {
     expect(
       found({
