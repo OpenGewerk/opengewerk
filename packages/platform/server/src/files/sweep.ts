@@ -4,7 +4,7 @@ import { eachInTurn } from '../authentication/each-in-turn.js'
 import type { Database } from '../database/database.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 import type { FileStorage } from './store.js'
-import { takeUnfiledFiles } from './unfiled.js'
+import { type SeesEveryRow, takeUnfiledFiles } from './unfiled.js'
 
 /**
  * How long a file stays in the store with no row naming it (#657). A route
@@ -57,8 +57,15 @@ export async function sweepFileStore(
  * rows failed: what lost its row before does not wait for it. Where both fail,
  * both are said.
  */
-export async function sweepFiles(database: Database, store: FileStorage): Promise<void> {
-  await eachInTurn([() => takeUnfiledFiles(database), () => sweepFileStore(database, store)])
+export async function sweepFiles(
+  database: Database,
+  store: FileStorage,
+  seesEveryRow?: SeesEveryRow,
+): Promise<void> {
+  await eachInTurn([
+    () => takeUnfiledFiles(database, undefined, undefined, seesEveryRow),
+    () => sweepFileStore(database, store),
+  ])
 }
 
 /**
@@ -70,11 +77,14 @@ export async function sweepFiles(database: Database, store: FileStorage): Promis
  * whatever else the start does, and the first run waits for that
  * (opengewerk#1438). Stopping waits for it as for a run; cut off itself, it is
  * taken up by the next start.
+ *
+ * `seesEveryRow` is for an application with policies beside those of the tenant.
  */
 export function startFileSweep(
   database: Database,
   store: FileStorage,
   complain: (line: string, error: unknown) => void = console.error,
+  seesEveryRow?: SeesEveryRow,
 ): RepeatingJob {
   const putBack = store.putBackMovedAside?.().catch((error: unknown) => {
     complain('Beiseitegelegte Dateien ließen sich beim Start nicht alle zurücklegen.', error)
@@ -83,7 +93,7 @@ export function startFileSweep(
   const job = startRepeating({
     run: async () => {
       await putBack
-      await sweepFiles(database, store)
+      await sweepFiles(database, store, seesEveryRow)
     },
     intervalMs: 24 * 60 * 60 * 1000,
     firstAfterMs: 60 * 60 * 1000,

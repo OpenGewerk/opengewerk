@@ -9,6 +9,8 @@ import {
   fileRowFor,
   FileStore,
   newId,
+  noFileStorage,
+  type SeesEveryRow,
   StoredFileMissingError,
   sweepFiles,
   takeUnfiledFiles,
@@ -16,7 +18,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Pool, PoolClient } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { waitingFor } from '../api/test-hold.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from './test-database.js'
@@ -258,6 +260,45 @@ describe('a file nobody filed (#1388)', () => {
     ])
     expect(await takeUnfiledFiles(database)).toBe(2)
     expect(await kept()).toEqual([])
+  })
+
+  it('is not even looked at where the application first opens the rows its own policies close (#1521)', async () => {
+    const filed = await stored('abgelegt', 40, { anna: 40 })
+
+    await naming(filed)
+    // Like the areas of an application: closed to whoever does not say which.
+    await admin.query(
+      `create policy "probe_within" on bank_statements as restrictive for select to opengewerk_app
+         using (current_setting('app.probe_within', true) = 'on')`,
+    )
+
+    const lookedAt = async (seesEveryRow?: SeesEveryRow) => {
+      const asked = vi.spyOn(database, 'forTenant')
+
+      try {
+        await sweepFiles(database, noFileStorage, seesEveryRow)
+
+        const answers = (await Promise.all(
+          asked.mock.results.map((result) => result.value as unknown),
+        )) as readonly { readonly hashes: readonly string[] }[]
+
+        // The tests before this one left files of other businesses there.
+        return answers.flatMap((answer) => answer.hashes).filter((hash) => hash === filed)
+      } finally {
+        asked.mockRestore()
+      }
+    }
+
+    try {
+      expect(await lookedAt()).toEqual([filed])
+      expect(
+        await lookedAt((tx) => tx.execute(sql`select set_config('app.probe_within', 'on', true)`)),
+      ).toEqual([])
+    } finally {
+      await admin.query('drop policy "probe_within" on bank_statements')
+    }
+
+    expect(await kept()).toEqual([filed])
   })
 
   it('stays when a key names it, by its hash or by its id, and is not even looked at', async () => {
