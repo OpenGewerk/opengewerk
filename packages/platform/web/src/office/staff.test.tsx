@@ -1,6 +1,5 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { focusManager } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
