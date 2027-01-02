@@ -1045,7 +1045,9 @@ function EditAccess<Value>({
 
         // Set back to the one in force: the one that may wait for its link must
         // not take effect any more, and a correction that changes nothing leaves it.
+        // Not along with a name alone: what waits by then is from somebody else.
         if (
+          emailChanged &&
           (unsure.includes('email') || taken.email !== undefined) &&
           email.trim().toLowerCase() === person.email.toLowerCase()
         ) {

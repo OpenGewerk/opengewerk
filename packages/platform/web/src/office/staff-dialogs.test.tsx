@@ -1402,6 +1402,26 @@ describe('the access of somebody', () => {
         ])
       })
 
+      it('takes back no address with a name alone, once its own was taken back', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 409)
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await within(dialog).findByText('Gerade nicht.')
+        // A colleague enters another address meanwhile, which waits for its link.
+        server.answer('PATCH', '/staff/u-2', {})
+        await typed('Name', 'Mo')(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account').at(-1)).toEqual({ name: 'Mo' })
+        expect(written().filter((each) => each.startsWith('DELETE'))).toHaveLength(1)
+      })
+
       it('sends a name set back, also where the list does not say the new one', async () => {
         const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
 
