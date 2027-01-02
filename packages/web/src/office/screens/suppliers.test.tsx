@@ -880,8 +880,27 @@ describe('a supplier', () => {
     await screen.findByText('1.395,10 €')
     // Cards, and no table a message could stand in.
     expect(screen.queryByRole('table', { name: 'Metallpreise des Lieferanten' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /^Kupfer ab .* entfernen$/ }))
-    expect((await screen.findByRole('alert')).textContent).toBe('Gerade nicht.')
+
+    // Far down in the cards somebody would otherwise not see that there is a message.
+    const shown: (string | null)[] = []
+
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this.textContent)
+    }
+
+    try {
+      for (const times of [1, 2]) {
+        await userEvent.click(screen.getByRole('button', { name: /^Kupfer ab .* entfernen$/ }))
+        await waitFor(() => {
+          expect(shown).toHaveLength(times)
+        })
+        expect(screen.getByRole('alert').textContent).toBe('Gerade nicht.')
+      }
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+
+    expect(shown).toEqual(['Gerade nicht.', 'Gerade nicht.'])
   })
 
   it('keeps its articles where reading them again after a lost answer fails (#1522)', async () => {

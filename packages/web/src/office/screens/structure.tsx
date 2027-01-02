@@ -223,6 +223,23 @@ export function useScrollToDetail(making: unknown) {
   return narrow
 }
 
+/**
+ * What is being made on the page of a structure. The page stays from part to part, so
+ * that the focus stays in the tree, and another part chosen there closes the form: it
+ * would otherwise cover what was chosen, and take what was typed along (#1530).
+ */
+export function useMaking<Made>(chosen: string) {
+  const [making, setMaking] = useState<Made | null>(null)
+  const [beside, setBeside] = useState(chosen)
+
+  if (beside !== chosen) {
+    setBeside(chosen)
+    setMaking(null)
+  }
+
+  return [making, setMaking] as const
+}
+
 function StructureScreen({
   installationId,
   boardId,
@@ -234,7 +251,7 @@ function StructureScreen({
 }) {
   const installation = useRecord('installations', installationId)
   const writes = useMay('installation.write')
-  const [making, setMaking] = useState<Making | null>(null)
+  const [making, setMaking] = useMaking<Making>(circuitId ?? boardId)
   const narrow = useScrollToDetail(making)
 
   const detail =

@@ -60,6 +60,7 @@ import {
   RemoveButton,
   StructurePath,
   TreeItem,
+  useMaking,
   useScrollToDetail,
 } from './structure.js'
 
@@ -124,7 +125,7 @@ function PvStructureScreen({
 }) {
   const installation = useRecord('installations', installationId)
   const writes = useMay('installation.write')
-  const [making, setMaking] = useState<Making | null>(null)
+  const [making, setMaking] = useMaking<Making>(stringId ?? inverterId)
   const narrow = useScrollToDetail(making)
   const done = () => {
     setMaking(null)

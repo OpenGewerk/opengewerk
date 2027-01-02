@@ -6,7 +6,7 @@ import {
   lazyRouteComponent,
 } from '@tanstack/react-router'
 
-import { anewForEachRecord } from '../app/anew.js'
+import { anewForEachRecord, staysForEachRecord } from '../app/anew.js'
 import { SiteJobList, SiteJobsLayout } from './screens/jobs.js'
 import { SiteTimeEntryScreen, SiteTimeScreen } from './screens/time.js'
 import { SiteShell } from './shell.js'
@@ -238,7 +238,7 @@ const routes = [
     component: SiteTimeScreen,
     // Stays from day to day: it is leafed through, and the focus stays on the arrow.
     // What can be typed there belongs to one entry and goes with it.
-    remountDeps: () => ({}),
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => root,

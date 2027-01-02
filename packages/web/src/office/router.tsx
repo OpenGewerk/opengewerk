@@ -16,7 +16,7 @@ import {
   Outlet,
 } from '@tanstack/react-router'
 
-import { anewForEachRecord } from '../app/anew.js'
+import { anewForEachRecord, staysForEachRecord } from '../app/anew.js'
 import { InstanceShell } from './instance/shell.js'
 import { OfficeShell } from './shell.js'
 import { BackupScreen } from './screens/backup.js'
@@ -363,25 +363,31 @@ const routes = [
   }),
   // The address on a QR label (#308), which a phone's camera opens here.
   createRoute({ getParentRoute: () => office, path: '/a/$code', component: LabelLandingScreen }),
+  // The structure of an installation stays beside its tree, which is gone through
+  // part by part.
   createRoute({
     getParentRoute: () => office,
     path: '/verteiler/$boardId',
     component: BoardScreen,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/stromkreise/$circuitId',
     component: CircuitScreen,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/wechselrichter/$inverterId',
     component: InverterScreen,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/strings/$stringId',
     component: PvStringScreen,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,

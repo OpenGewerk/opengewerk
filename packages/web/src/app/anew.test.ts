@@ -20,6 +20,23 @@ describe('a screen', () => {
     expect(key('s-1')).toBe(key('s-1'))
   })
 
+  it.each([
+    '/verteiler/$boardId',
+    '/stromkreise/$circuitId',
+    '/wechselrichter/$inverterId',
+    '/strings/$stringId',
+  ] as const)('stays at %s, with the focus in the tree (#1530)', (path) => {
+    const key = (id: string) =>
+      JSON.stringify(
+        officeRouter.routesByPath[path].options.remountDeps?.({
+          params: { boardId: id, circuitId: id, inverterId: id, stringId: id },
+        } as never),
+      )
+
+    expect(key('1')).toBe('{}')
+    expect(key('2')).toBe('{}')
+  })
+
   it('stays where the days of the times are leafed through, with the focus on the arrow (#1530)', () => {
     const key = (day: string) =>
       JSON.stringify(

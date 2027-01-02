@@ -565,6 +565,11 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
  * price of its main supplier on its document date. Only for whoever reads
  * purchase prices; entered and removed by whoever keeps them.
  */
+/** Brings a message into sight when it comes up, above cards somebody has scrolled far down. */
+function intoSight(message: HTMLElement | null) {
+  message?.scrollIntoView?.({ block: 'nearest' })
+}
+
 function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   const keeps = useMay('purchase.write')
   const queries = useQueryClient()
@@ -589,9 +594,10 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   }
 
   async function remove(price: MetalPriceView) {
+    setTrouble(null)
+
     try {
       await removeMetalPrice(supplierId, price.id)
-      setTrouble(null)
       await refresh()
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'))
@@ -659,7 +665,11 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
             <div className="flex flex-col gap-3">
               {/* Above the list and not in it: a phone shows cards in place of the table (#1531). */}
               {trouble ? (
-                <p role="alert" className="text-[13px] font-semibold text-conflict">
+                <p
+                  ref={intoSight}
+                  role="alert"
+                  className="scroll-mt-20 text-[13px] font-semibold text-conflict"
+                >
                   {trouble}
                 </p>
               ) : null}
