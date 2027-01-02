@@ -1421,6 +1421,7 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
     // The uses of the box this write knows of; one made while it is on its
     // way still counts for the next.
     const usesAtStart = draft.noticeUses
+    const ticked = draft.objectionNoticeAddress !== ''
 
     try {
       const written = asCustomer(draft as unknown as Record<string, string>)
@@ -1479,7 +1480,8 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
         if (openedFor !== null && result.unsure === true && takesItAway) {
           client.doubt(form, ['objectionNoticeAddress'])
 
-          if (!noticeTouched) {
+          // Used for the address before, the box says nothing of the one that went out.
+          if (!noticeTouched || (written.objectionNoticeAddress === null && ticked)) {
             setTrouble(
               `${refusalFor(result)} Ob die Bestätigung zum Widerspruchsrecht noch gilt, ist offen. Soll sie gelten, setze den Haken neu.`,
             )

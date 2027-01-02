@@ -764,11 +764,12 @@ describe('the reminders of a customer (#316)', () => {
    * without one while the form still shows it.
    */
   it.each([
-    ['as it is, empty', false, null],
-    ['as somebody ticked it again', true, 'lorenz@example.com'],
+    ['as it is, empty', 0, false, null],
+    ['as somebody ticked it again', 0, true, 'lorenz@example.com'],
+    ['as it is, empty, also where the box was used for the address before', 2, false, null],
   ])(
     'send the confirmation %s, with an address set back after a lost answer',
-    async (_, again, notice) => {
+    async (_, uses, again, notice) => {
       server.put('customers', {
         ...customer('c-6', 'Familie Lorenz', 'private', 'Hamburg'),
         email: 'lorenz@example.com',
@@ -785,6 +786,11 @@ describe('the reminders of a customer (#316)', () => {
       const box = () => screen.getByLabelText<HTMLInputElement>(/Widerspruchsrecht hingewiesen/)
       const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
 
+      for (let use = 0; use < uses; use += 1) {
+        await user.click(box())
+      }
+
+      expect(box().checked).toBe(true)
       await user.type(email, 'x')
       server.patch = () => Promise.reject(new TypeError('Failed to fetch'))
       await save()

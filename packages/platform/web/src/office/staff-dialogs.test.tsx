@@ -997,6 +997,45 @@ describe('the access of somebody', () => {
     ])
   })
 
+  it('goes on following a name set back while a waiting address is taken back (opengewerk#1522)', async () => {
+    const waiting = {
+      ...max,
+      pendingEmail: 'm.neu@nord.example.de',
+      pendingUntil: '2026-10-31T09:14:00.000Z',
+    }
+
+    server.answer('GET', '/staff', [lea, waiting])
+    server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const name = within(dialog).getByLabelText<HTMLInputElement>('Name')
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        await held
+      }
+
+      return answered(path, init)
+    })
+    await person.type(name, 'x')
+    await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+    await person.type(name, '{Backspace}')
+    expect(name.value).toBe(max.name)
+    // A colleague has renamed them by the time the list is read anew.
+    server.answer('GET', '/staff', [lea, { ...max, name: 'Mia Mitglied' }])
+    release()
+    await waitFor(() => {
+      expect(name.value).toBe('Mia Mitglied')
+    })
+  })
+
   it.each([
     ['no longer shows it where the answer to taking it back got lost', 503, 1],
     ['leaves it there where the server refused to take it back', 409, 0],
@@ -1802,6 +1841,19 @@ describe('the access of somebody', () => {
           await userEvent.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
         })
       }
+
+      it.each([
+        ['Name', 'Mo', 'name'],
+        ['E-Mail', 'm.neu@nord.example.de', 'email'],
+      ])('sends a corrected %s once, and only the role again', async (label, value, field) => {
+        const { person, dialog } = await afterLosingTheRole(typed(label, value))
+
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ [field]: value }])
+        expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+      })
 
       it('takes back an address set back, which waits for its link', async () => {
         const { person, dialog } = await afterLosingTheRole(

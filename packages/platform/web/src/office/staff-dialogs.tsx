@@ -1005,14 +1005,17 @@ function EditAccess<Value>({
   const held = person.roles.filter((key) => roles.some((role) => role.key === key))
   // Followed where nobody typed: the last day a colleague sets while this is
   // open would otherwise be taken back by a save that changes the role alone.
-  const [working, setWorking] = useState(false)
+  const [saving, setSaving] = useState(false)
+  // Taking back the address that waits sends nothing of the draft, which goes on following.
+  const [discarding, setDiscarding] = useState(false)
+  const working = saving || discarding
   const [draft, setDraft, , , lost, follow] = useFollowingDraft(
     {
       name: person.name,
       email: person.email,
       lastDay: person.lastDay ?? '',
     },
-    working,
+    saving,
   )
   const { name, email, lastDay } = draft
   // The role somebody picked here. Until then the dialog shows the one held.
@@ -1057,12 +1060,10 @@ function EditAccess<Value>({
   // The addresses this dialog asked for. One that waits and is none of them is from
   // somebody else, and no save from here takes it back.
   const [addresses, setAddresses] = useState<readonly string[]>([])
-  const nameChanged =
-    name.trim() !== person.name || name.trim() !== (taken.name ?? person.name) || unsure.has('name')
-  const emailChanged =
-    email.trim() !== person.email ||
-    email.trim() !== (taken.email ?? person.email) ||
-    unsure.has('email')
+  const nameChanged = name.trim() !== (taken.name ?? person.name) || unsure.has('name')
+  // Taken already, it does not go out once more with a role that failed behind it: each
+  // time the link in the mail before would stop working.
+  const emailChanged = email.trim() !== (taken.email ?? person.email) || unsure.has('email')
   const roleChanged =
     picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.has('role'))
   const lastDayChanged =
@@ -1080,7 +1081,7 @@ function EditAccess<Value>({
       return
     }
 
-    setWorking(true)
+    setSaving(true)
     setTrouble(null)
     setLastDayProblem(null)
 
@@ -1201,7 +1202,7 @@ function EditAccess<Value>({
       }
 
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht ändern.'))
-      setWorking(false)
+      setSaving(false)
     }
   }
 
@@ -1265,7 +1266,7 @@ function EditAccess<Value>({
                   setTrouble(null)
                   // Nothing is saved meanwhile: the answer ends the doubt about the address,
                   // and must not meet that of a later change.
-                  setWorking(true)
+                  setDiscarding(true)
                   // Left in the field, it would be asked for once more with the next save.
                   if (email.trim().toLowerCase() === discarded) {
                     follow('email')
@@ -1273,7 +1274,7 @@ function EditAccess<Value>({
 
                   discardCorrectedAddress(person.userId, [discarded]).then(
                     () => {
-                      setWorking(false)
+                      setDiscarding(false)
                       // This one is given up, and the next save leaves it at that. Another
                       // one asked for here may have taken its place since.
                       setAnsweredFor((before) =>
@@ -1285,7 +1286,7 @@ function EditAccess<Value>({
                       onSaved()
                     },
                     (error: unknown) => {
-                      setWorking(false)
+                      setDiscarding(false)
                       setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
 
                       if (!isRefusedForGood(error)) {
