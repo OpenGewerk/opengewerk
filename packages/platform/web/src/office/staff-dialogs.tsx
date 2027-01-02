@@ -937,6 +937,12 @@ function NewAccess<Value>({
   )
 }
 
+/** What the server took for a field, and what the list said of it then. */
+interface Answered {
+  readonly value: string
+  readonly over: string
+}
+
 /**
  * The access of one person: name and address of the account, the role, what
  * the application keeps, and the devices.
@@ -999,8 +1005,26 @@ function EditAccess<Value>({
   // through, and set back it would look as if nothing had changed.
   const [unsure, setUnsure] = useState<readonly string[]>([])
   // What the server took while this is open. The list behind the dialog may not say
-  // so yet, and of an address it does not until the link to it is opened.
-  const [taken, setTaken] = useState<{ readonly name?: string; readonly email?: string }>({})
+  // so yet, and of an address it does not until the link to it is opened. Each with what the
+  // list said then: once it says something else, that holds, and a colleague may have set it.
+  const [answeredFor, setAnsweredFor] = useState<{
+    readonly name?: Answered
+    readonly email?: Answered
+  }>({})
+  const overtaken = (['name', 'email'] as const).filter((field) => {
+    const answer = answeredFor[field]
+
+    return answer !== undefined && answer.over !== person[field]
+  })
+
+  if (overtaken.length > 0) {
+    setAnsweredFor((before) => ({
+      ...before,
+      ...Object.fromEntries(overtaken.map((field) => [field, undefined])),
+    }))
+  }
+
+  const taken = { name: answeredFor.name?.value, email: answeredFor.email?.value }
   const nameChanged =
     name.trim() !== person.name ||
     name.trim() !== (taken.name ?? person.name) ||
@@ -1060,7 +1084,11 @@ function EditAccess<Value>({
         }
 
         await correctAccount(person.userId, sent)
-        setTaken((before) => ({ ...before, ...sent }))
+        setAnsweredFor((before) => ({
+          ...before,
+          ...(sent.name === undefined ? {} : { name: { value: sent.name, over: person.name } }),
+          ...(sent.email === undefined ? {} : { email: { value: sent.email, over: person.email } }),
+        }))
         answered()
       }
 
@@ -1097,7 +1125,7 @@ function EditAccess<Value>({
       const settled = [...(notFromHere ? ['name', 'email'] : []), ...(passed ? ['lastDay'] : [])]
 
       if (notFromHere) {
-        setTaken({})
+        setAnsweredFor({})
       }
 
       lost(error, draft)

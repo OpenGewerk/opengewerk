@@ -1,5 +1,10 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -1421,6 +1426,32 @@ describe('the access of somebody', () => {
         expect(sent('PATCH', '/staff/u-2/account').at(-1)).toEqual({ name: 'Mo' })
         expect(written().filter((each) => each.startsWith('DELETE'))).toHaveLength(1)
       })
+
+      it.each([
+        ['name', 'Name', 'Mo', 'Mia'],
+        ['email', 'E-Mail', 'm.neu@nord.example.de', 'mia@nord.example.de'],
+      ] as const)(
+        'sends no %s with the role that somebody else set after the list said this one',
+        async (field, label, own, later) => {
+          const { person, dialog } = await afterLosingTheRole(typed(label, own))
+          const reads = async (value: string) => {
+            server.answer('GET', '/staff', [lea, { ...max, [field]: value }])
+            focusManager.setFocused(false)
+            focusManager.setFocused(true)
+            await waitFor(() => {
+              expect(within(dialog).getByLabelText<HTMLInputElement>(label).value).toBe(value)
+              expect(within(accountsTable()).getByText(value)).toBeTruthy()
+            })
+          }
+
+          await reads(own)
+          await reads(later)
+          await save(person, dialog)
+          await untilClosed()
+          expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ [field]: own }])
+          expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+        },
+      )
 
       it('sends a name set back, also where the list does not say the new one', async () => {
         const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))

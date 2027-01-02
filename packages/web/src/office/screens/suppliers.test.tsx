@@ -635,6 +635,7 @@ describe('a supplier', () => {
     expect(await screen.findByText('Auch nicht.')).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(reads()).toBe(before + 2 * more)
+    expect(readsOfArticles()).toBe(articlesBefore + 2 * more)
   })
 
   it('keeps the metal prices and the form where reading them again fails as well (#1522)', async () => {
