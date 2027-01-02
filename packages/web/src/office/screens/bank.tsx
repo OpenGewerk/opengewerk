@@ -1,4 +1,15 @@
-import type { BankProposal, BankRule } from '@opengewerk/domain'
+import {
+  addDays,
+  bankFetchAdvice,
+  bankFetchBarred,
+  type BankFetchNote,
+  bankFetchNote,
+  bankFetchSentences,
+  type BankProposal,
+  type BankRule,
+  berlinDay,
+  type IsoDate,
+} from '@opengewerk/domain'
 import {
   Button,
   Dialog,
@@ -8,7 +19,7 @@ import {
   SelectField,
   Status,
 } from '@opengewerk/platform-web'
-import { date, euros } from '@opengewerk/platform-web/format'
+import { date, euros, today } from '@opengewerk/platform-web/format'
 import {
   Empty,
   FromBefore,
@@ -17,23 +28,43 @@ import {
   PageHead,
   Screen,
 } from '@opengewerk/platform-web/office'
-import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
+import {
+  accountTurn,
+  isRefusedForGood,
+  RequestRefused,
+  stillTurn,
+} from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Plus } from 'lucide-react'
-import { type FormEvent, useRef, useState } from 'react'
+import {
+  Check,
+  Clock,
+  Info,
+  Lock,
+  type LucideIcon,
+  Plus,
+  RefreshCw,
+  Smartphone,
+  TriangleAlert,
+} from 'lucide-react'
+import { type ComponentProps, type FormEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { clockOf } from '../../app/appointments.js'
 import { useMay } from '../../app/queries.js'
 import { sentenceOf } from '../../app/sentence-of.js'
 import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   bank,
+  type BankFetching,
   bankKey,
   bankPageSize,
   type BankTransactionRow,
   type BankView,
   bookOnAccount,
   bookProposal,
+  fetchFromBank,
   letGo,
+  type MissingDays,
+  missingDaysReadIn,
   readStatement,
   removeBankRule,
   renameBankAccount,
@@ -86,6 +117,132 @@ const linkText = {
 const whatOf = (row: BankTransactionRow): string =>
   `${row.partnerName ?? 'Ohne Namen'}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
 
+const newTransactions = (added: number): string =>
+  added === 1 ? '1 neuer Umsatz' : `${String(added)} neue Umsätze`
+
+/** "heute, 14:32 Uhr", by the clock of Germany. */
+export function fetchedAt(at: string, now: IsoDate): string {
+  const day = berlinDay(at)
+  const named = day === now ? 'heute' : day === addDays(now, -1) ? 'gestern' : date(day)
+
+  return `${named}, ${clockOf(at)} Uhr`
+}
+
+type NoteTone = NonNullable<ComponentProps<typeof NoteBox>['tone']>
+
+/** How each of `bankFetchSentences` looks, as the sketches of the page draw it. */
+const fetchLooks: Readonly<Record<BankFetchNote, readonly [NoteTone, LucideIcon]>> = {
+  running: ['neutral', Clock],
+  locked: ['conflict', Lock],
+  locked_unclear: ['conflict', Lock],
+  refused: ['waiting', TriangleAlert],
+  approval: ['waiting', Smartphone],
+  no_camt: ['waiting', Info],
+  no_account: ['waiting', TriangleAlert],
+  unreachable: ['waiting', TriangleAlert],
+  no_answer: ['waiting', TriangleAlert],
+  unreadable: ['waiting', TriangleAlert],
+  failed: ['waiting', TriangleAlert],
+}
+
+/**
+ * When the bank was asked last and what came of it, for everybody who reads
+ * the page (#1461). What to do now is told to whoever may do it.
+ */
+function Fetched({
+  fetching,
+  note,
+  noteId,
+  advised,
+}: {
+  readonly fetching: BankFetching
+  readonly note: BankFetchNote | null
+  readonly noteId: string
+  readonly advised: boolean
+}) {
+  const { last, running } = fetching
+  const [tone, icon] = note === null ? [] : fetchLooks[note]
+  const said = note === null ? null : bankFetchSentences[note].said
+
+  return (
+    <div aria-live="polite" className="flex flex-col gap-2.5">
+      <p className="m-0 text-[14px] text-ink">
+        {last === null ? (
+          'Noch nie abgerufen'
+        ) : (
+          <>
+            {`Zuletzt abgerufen: ${fetchedAt(last.at, today() as IsoDate)}, `}
+            <strong className="font-semibold">{newTransactions(last.added)}</strong>
+          </>
+        )}
+      </p>
+      {note === null ? null : (
+        <NoteBox tone={tone} icon={icon}>
+          <span id={noteId}>
+            {[said, advised ? bankFetchAdvice(note, fetching.lastTry) : null]
+              .filter(Boolean)
+              .join(' ')}
+          </span>
+        </NoteBox>
+      )}
+      {running || !fetching.balanceDiffers ? null : (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          Der Saldo der Bank passt nicht zu den Umsätzen. Vielleicht fehlt einer. Bitte vergleiche
+          mit deinem Kontoauszug.
+        </NoteBox>
+      )}
+      {fetching.missing === null ? null : <Missing days={fetching.missing} mayWrite={advised} />}
+    </div>
+  )
+}
+
+/**
+ * Days the bank gives no more, which no later fetch brings (#1461). It stays
+ * until somebody says that they are read in: not every statement says from
+ * when to when it goes, and a day without a transaction looks like one that
+ * is missing.
+ */
+function Missing({ days, mayWrite }: { readonly days: MissingDays; readonly mayWrite: boolean }) {
+  const { problem, busy, change } = useBankChange()
+  const told =
+    days.from === days.until
+      ? `Für den ${date(days.from)} hat die Bank keine Umsätze mehr geliefert.`
+      : `Vom ${date(days.from)} bis ${date(days.until)} hat die Bank nicht für alle Tage Umsätze geliefert.`
+
+  return (
+    <>
+      <NoteBox
+        tone="waiting"
+        icon={TriangleAlert}
+        action={
+          mayWrite ? (
+            <Button
+              size="small"
+              disabled={busy}
+              onClick={() => {
+                void change(() => missingDaysReadIn(days))
+              }}
+            >
+              Ist eingelesen
+            </Button>
+          ) : undefined
+        }
+      >
+        {told}
+        {mayWrite ? ' Bitte lies für diese Zeit einen Kontoauszug ein.' : null}
+      </NoteBox>
+      <Problem text={problem} />
+    </>
+  )
+}
+
+/**
+ * Longer than any fetch may take: two and a half minutes at the bank, ten to
+ * check the documents, and the last of them may begin within those and take
+ * nearly five more. After that only what the server says counts.
+ */
+const ownFetchMs = 20 * 60_000
+
 export function BankScreen() {
   const mayRead = useMay('journal.read')
   const mayWrite = useMay('journal.write')
@@ -97,6 +254,20 @@ export function BankScreen() {
   const [show, setShow] = useState<'open' | 'all'>('open')
   const [page, setPage] = useState(0)
   const [reading, setReading] = useState(false)
+  /** From the click until the server has answered it. */
+  const [starting, setStarting] = useState(false)
+  /**
+   * The fetch this page began: for whom, and from when on the server knows of
+   * it, by `performance.now()`. Whoever clicked is not told that somebody did,
+   * and until the server says that it is over it runs, also where the page
+   * cannot be read again.
+   */
+  const [own, setOwn] = useState<{
+    readonly turn: ReturnType<typeof accountTurn>
+    readonly since: number
+  } | null>(null)
+  const noteId = useId()
+  const [notStarted, setNotStarted] = useState<string | null>(null)
   const [told, setTold] = useState<readonly string[]>([])
   /** What the server last refused, and at which transaction. */
   const [refused, setRefused] = useState<{ readonly id: string; readonly text: string } | null>(
@@ -104,12 +275,92 @@ export function BankScreen() {
   )
   const asked = useQuery({
     queryKey: [...bankKey, show, page],
-    queryFn: () => bank(show, page),
+    // With when it was asked: an answer may be under way for longer than a click.
+    queryFn: async () => {
+      const askedAt = performance.now()
+
+      return { ...(await bank(show, page)), askedAt }
+    },
     enabled: mayRead,
     // Payments, the journal and the cash book change it from many a screen: read afresh with each visit.
     staleTime: 0,
+    // Not where nobody is signed in any more or the right is gone: asking again changes nothing.
+    refetchInterval: (query) =>
+      !isRefusedForGood(query.state.error) &&
+      (own !== null || query.state.data?.fetching?.running === true)
+        ? 2000
+        : false,
   })
   const view = mayRead && !missing(asked) ? asked.data : undefined
+
+  const fetching = view?.fetching
+  const running = starting || own !== null || fetching?.running === true
+
+  // Over once the server says so to a question asked after it took the click. What was known
+  // before says that none runs as well, and stays where the page cannot be read again.
+  if (
+    own !== null &&
+    (!stillTurn(own.turn) || (view?.fetching?.running === false && view.askedAt >= own.since))
+  ) {
+    setOwn(null)
+  }
+
+  // Lets go of it after all where the server says nothing of its end, one that stays away or a clock
+  // that was set. From then on what it said last counts, and where that is a fetch under way, the
+  // page goes on asking.
+  useEffect(() => {
+    if (own === null) {
+      return
+    }
+
+    const end = setTimeout(() => {
+      setOwn(null)
+    }, ownFetchMs)
+
+    return () => {
+      clearTimeout(end)
+    }
+  }, [own])
+
+  const note: BankFetchNote | null =
+    fetching === undefined
+      ? null
+      : running
+        ? starting || own !== null
+          ? null
+          : 'running'
+        : bankFetchNote(fetching.locked, fetching.failure)
+
+  async function fetchNow() {
+    const turn = accountTurn()
+
+    setStarting(true)
+    setNotStarted(null)
+    setTold([])
+
+    let problem: string | null = null
+
+    try {
+      await fetchFromBank()
+
+      // Of another tenant since, it is let go above.
+      setOwn({ turn, since: performance.now() })
+    } catch (error) {
+      // One that runs already or a bank that said no: the page says so by itself once it is read again.
+      problem = error instanceof RequestRefused && error.status === 409 ? null : sentenceOf(error)
+    }
+
+    // Before the page is read again, which may take for ever: from here on `own` says that it runs.
+    setStarting(false)
+
+    // Another tenant or another account since: the answer is about the one before.
+    if (stillTurn(turn)) {
+      setNotStarted(problem)
+      setShow('open')
+      setPage(0)
+      await queries.invalidateQueries({ queryKey: bankKey })
+    }
+  }
 
   async function takeIn(files: readonly File[]) {
     setReading(true)
@@ -123,7 +374,7 @@ export function BankScreen() {
         const { added, known } = await readStatement(file)
 
         said.push(
-          `„${file.name}“: ${added === 1 ? '1 neuer Umsatz' : `${String(added)} neue Umsätze`}${known === 0 ? '' : `, ${String(known)} waren schon da`}.`,
+          `„${file.name}“: ${newTransactions(added)}${known === 0 ? '' : `, ${String(known)} waren schon da`}.`,
         )
       } catch (error) {
         said.push(`„${file.name}“: ${sentenceOf(error)}`)
@@ -158,7 +409,11 @@ export function BankScreen() {
     <Screen>
       <PageHead
         title="Bank"
-        sub="Umsätze aus dem Kontoauszug, jeder mit einem Vorschlag zum Buchen"
+        sub={
+          fetching === undefined
+            ? 'Umsätze aus dem Kontoauszug, jeder mit einem Vorschlag zum Buchen'
+            : 'Umsätze vom Konto, jeder mit einem Vorschlag zum Buchen'
+        }
         actions={
           mayWrite ? (
             <>
@@ -180,8 +435,21 @@ export function BankScreen() {
                   }
                 }}
               />
+              {fetching === undefined ? null : (
+                <Button
+                  tone="primary"
+                  icon={RefreshCw}
+                  disabled={running || bankFetchBarred(note)}
+                  aria-describedby={bankFetchBarred(note) ? noteId : undefined}
+                  onClick={() => {
+                    void fetchNow()
+                  }}
+                >
+                  {running ? 'Wird abgerufen …' : 'Jetzt abrufen'}
+                </Button>
+              )}
               <Button
-                tone="primary"
+                tone={fetching === undefined ? 'primary' : 'secondary'}
                 icon={Plus}
                 disabled={reading}
                 onClick={() => {
@@ -194,6 +462,15 @@ export function BankScreen() {
           ) : null
         }
       />
+      {fetching === undefined ? null : (
+        <Fetched
+          fetching={{ ...fetching, running }}
+          note={note}
+          noteId={noteId}
+          advised={mayWrite}
+        />
+      )}
+      <Problem text={notStarted} />
       {mayWrite && view?.scanned === false ? (
         <p className="m-0 text-[13px] leading-[1.4] text-ink-muted">{uncheckedFiles}</p>
       ) : null}

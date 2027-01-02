@@ -306,6 +306,8 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   bank_transactions: ['booked_on', 'amount_cents'],
   bank_links: ['amount_cents'],
   bank_rules: ['contains'],
+  // The access to a bank by the name of the bank (#1461).
+  bank_accesses: ['bank_name'],
   // A store by its name, what it keeps by the article, a booking by its kind (#298).
   stores: ['name'],
   store_articles: ['article_id'],
@@ -440,8 +442,13 @@ export const auditVocabulary: AuditVocabulary = {
     },
   },
   // What a calendar is recognised by: a hash, which opens nothing, and
-  // still nothing to spell out to everybody who reads the log (#291).
-  secretFields: { calendar_feeds: ['token_hash'], tax_firms: ['invitation_hash'] },
+  // still nothing to spell out to everybody who reads the log (#291). And the
+  // login at the bank with the number the bank gave this installation (#1461).
+  secretFields: {
+    calendar_feeds: ['token_hash'],
+    tax_firms: ['invitation_hash'],
+    bank_accesses: ['login', 'system_id'],
+  },
   parts: auditParts,
   records: auditRecordTables,
   references: auditReferences,

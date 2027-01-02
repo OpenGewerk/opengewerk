@@ -70,9 +70,11 @@ const largestUnpacked = 100_000_000
 const mostTransactions = 50_000
 /** Fifty for each of them, for all files of an upload together: a ZIP packs empty ones to nothing. */
 const mostTags = 50 * mostTransactions
+/** What one upload may take to be read, for whoever reads a statement. Used up by reading, so it is made anew. */
+export const statementBudget = (): XmlBudget => ({ tags: mostTags, text: mostText })
 const mostFiles = 1_000
 
-const statementNamespace = /^urn:iso:std:iso:20022:tech:xsd:camt\.05[23]\.001\.\d{2}$/
+export const statementNamespace = /^urn:iso:std:iso:20022:tech:xsd:camt\.05[23]\.001\.\d{2}$/
 
 const noStatement =
   'Die Datei ist kein Kontoauszug im Format CAMT. Die Bank bietet ihn zum Herunterladen an, oft als „CAMT.053“ oder „CAMT.052“.'
@@ -137,7 +139,7 @@ function dayIn(text: string | null, kind: 'day' | 'moment'): IsoDate | null {
 }
 
 /** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */
-function centsOf(amount: Part, side: string | null): number | null {
+export function centsOf(amount: Part, side: string | null): number | null {
   const cents = centsOfAmount(amount.text() ?? '')
 
   return cents === null || cents < 0 || (side !== 'CRDT' && side !== 'DBIT')
@@ -491,7 +493,7 @@ export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
     string,
     { bank: string | null; madeOn: IsoDate | null; transactions: ReadTransaction[] }
   >()
-  const budget: XmlBudget = { tags: mostTags, text: mostText }
+  const budget = statementBudget()
   const room: Room = { transactions: mostTransactions }
   let read = 0
 

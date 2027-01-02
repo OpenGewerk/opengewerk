@@ -5,7 +5,8 @@ import { secretsSchema } from '@opengewerk/platform-server'
  * table and what keeps it are the foundation's (`secretsSchema`, ADR 0010);
  * what a secret opens is this application's list: the login to the mail
  * server of a business, once per business, the value of a way into a site
- * (#286), once per access, and the login to the mailbox for invoices (#339).
+ * (#286), once per access, the login to the mailbox for invoices (#339), and
+ * the PIN of its access to its bank (#1461).
  *
  * The one table of a business the audit log does not watch, and on purpose:
  * the log is written once and never touched again, and a sealed password in
@@ -18,4 +19,5 @@ export const { secretPurpose, secrets } = secretsSchema([
   'smtp_password',
   'site_access',
   'imap_password',
+  'bank_pin',
 ])

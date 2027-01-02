@@ -19,6 +19,7 @@ import {
   previewVersion,
   refuseProduction,
 } from './preview-database.js'
+import { plantBankAccess, previewBank, previewBankUrl } from './preview-bank.js'
 import { openPreview } from './preview-server.js'
 import { dunningSampleSubject, plantSampleData } from './sample-data.js'
 
@@ -44,6 +45,7 @@ async function start(): Promise<void> {
 
   const url = previewDatabaseUrl()
   const port = previewPort()
+  const bankUrl = previewBankUrl()
   // A new business on every start, and with it a new local copy in the
   // browser. The copy of the last start would otherwise sit ahead of a
   // database that was just emptied.
@@ -61,7 +63,11 @@ async function start(): Promise<void> {
 
   const identity = previewIdentity(tenant.id)
   const database = Database.connect(applicationDatabaseUrl(url))
-  const application = await openPreview(database, identity)
+  const application = await openPreview(
+    database,
+    identity,
+    bankUrl === null ? undefined : previewBank(bankUrl),
+  )
 
   // 127.0.0.1 and nothing else, whatever HOST says. A server that lets every
   // request through has no business on an interface somebody else can reach.
@@ -74,6 +80,17 @@ async function start(): Promise<void> {
     await dateSampleYears(admin, tenant.id)
     await plantInquiry(admin, tenant.id)
     await dateDunningSamples(admin, tenant.id, dunningSampleSubject)
+
+    if (bankUrl !== null) {
+      await plantBankAccess(database, tenant.id, address, bankUrl, today())
+    }
+  } catch (error) {
+    // It listens by now, and would keep the process and the port after the
+    // message. What fails here must not hide why the start did.
+    await application.close().catch(() => undefined)
+    await database.close().catch(() => undefined)
+
+    throw error
   } finally {
     await admin.end()
   }

@@ -9,6 +9,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Umsätze mit einem Knopf von der Bank holen, vorerst nur in der Vorschau (#1461). Unter „Buchhaltung“, „Bank“ holt
+  „Jetzt abrufen“ die gebuchten Umsätze über FinTS und nennt danach, wann abgerufen wurde und wie viele neu sind. Was
+  schon da ist, auch aus einem eingelesenen Kontoauszug, erkennt OpenGewerk an der Nummer der Bank und übernimmt es
+  nicht noch einmal. Ausnahme: Vergibt eine Bank bei jedem Abruf neue Nummern, kommen die Umsätze der letzten zehn Tage
+  vor dem vorigen Abruf jedes Mal noch einmal. Ob es solche Banken gibt, zeigt erst der Test mit einem echten Konto.
+  Vergibt eine Bank gar keine Nummern, kommt von zwei gleichen Umsätzen eines Tages nur einer an, wenn sie in zwei
+  Dokumenten stehen.
+  Lehnt die Bank die Anmeldung ab, versucht es OpenGewerk nicht noch einmal, damit die Bank den Zugang nicht sperrt.
+  Bleibt eine klare Antwort aus, nachdem die PIN hinausging, endet der Abruf, und die Seite warnt: Geht es beim nächsten
+  Mal wieder so aus, ist der Abruf gesperrt, bis eine neue PIN gespeichert ist. Bringt ein Abruf nichts, nennt die Seite
+  den Grund und was jetzt zu tun ist: Bank nicht erreichbar, keine Antwort, Anmeldung abgelehnt, Freigabe verlangt, kein
+  CAMT oder Antwort nicht lesbar. Läuft schon ein Abruf, sagt sie auch das. Gibt die Bank Umsätze nicht so weit zurück
+  heraus, wie es nötig wäre, nennt die Seite die fehlenden Tage und bittet um einen Kontoauszug dafür. Der Hinweis
+  bleibt auch nach weiteren Abrufen, bis jemand auf „Ist eingelesen“ klickt. Kein Umsatz ändert sich dabei.
+  Einschränkung: In einer Installation gibt es den Knopf noch nicht, denn es fehlen die Einrichtung des Zugangs und die
+  Freigabe in der App der Bank; die Vorschau fragt nur eine erfundene Übungsbank. Warum: Den Kontoauszug bei der Bank
+  herunterzuladen und hier einzulesen sind jeden Tag dieselben Handgriffe. Die Migration 0223 bringt eine Tabelle.
 - Rechnungen und Mahnungen sagen, welche Nummer der Kunde bei der Überweisung angeben soll (#1466), und tragen einen
   QR-Code dafür (#1468). Scannt der Kunde ihn mit der App seiner Bank, sind Empfänger, IBAN, Betrag und Nummer schon
   eingetragen. Die E-Rechnung nennt dieselbe Nummer im Feld für den Verwendungszweck (BT-83). Warum: Steht die Nummer

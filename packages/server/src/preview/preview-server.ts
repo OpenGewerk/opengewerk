@@ -15,13 +15,14 @@ import {
   httpsPost,
   type InstanceUpdates,
   rendererFor,
-  SecretKey,
   smtpTransport,
   vapidKeysFrom,
 } from '@opengewerk/platform-server'
 
 import { imapMailbox } from '../mailbox/client.js'
 import { ApiModule } from '../api/api.module.js'
+import type { BankFetching } from '../bank/fetching/fetch.js'
+import { previewKey } from './preview-bank.js'
 import { previewPort, previewUser, previewVersion } from './preview-database.js'
 import { PreviewIdentitySource, previewSession } from './preview-identity.js'
 
@@ -58,6 +59,7 @@ function previewUpdates(): InstanceUpdates {
 export async function openPreview(
   database: Database,
   identity: Identity,
+  bankFetching?: BankFetching,
 ): Promise<INestApplication> {
   const address = `http://127.0.0.1:${String(previewPort())}`
   // What stands in front of the routes and the interface are the
@@ -88,7 +90,7 @@ export async function openPreview(
       // nobody's and has no SESSION_SECRET to keep.
       mail: {
         origin: address,
-        key: SecretKey.from('opengewerk preview, sealed for this machine only'),
+        key: previewKey,
         // Held to the same rule as an instance. A mail server on this machine,
         // for trying things out, goes into MAIL_INTERNAL_HOSTS.
         connect: reachableOnly(smtpTransport, {
@@ -110,6 +112,8 @@ export async function openPreview(
         ),
         post: httpsPost(),
       },
+      // Only with PREVIEW_BANK_URL, the practice bank next to the preview (#1461).
+      ...(bankFetching && { bankFetching }),
       // The page of the update with nothing from the service, or with what
       // PREVIEW_UPDATES holds; PREVIEW_VERSION is the version it runs.
       updates: previewUpdates(),

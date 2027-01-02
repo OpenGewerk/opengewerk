@@ -74,18 +74,34 @@ function details(
   )
 }
 
+export interface CamtChange {
+  readonly version?: 2 | 8
+  readonly bank?: string
+  readonly report?: boolean
+  /** What was on the account before the entries and after them. */
+  readonly balances?: { readonly openingCents: number; readonly closingCents: number }
+  readonly messageId?: string
+  /** When the bank made the file, and the statement in it. */
+  readonly madeAt?: string
+  readonly statementMadeAt?: string
+  /** What the declaration of the XML puts around its values. */
+  readonly quote?: '"' | "'"
+}
+
+function balance(kind: 'OPBD' | 'CLBD', cents: number, on: string | undefined): string {
+  return (
+    `<Bal><Tp><CdOrPrtry><Cd>${kind}</Cd></CdOrPrtry></Tp>` +
+    `<Amt Ccy="EUR">${amountOf(cents)}</Amt>` +
+    `<CdtDbtInd>${cents < 0 ? 'DBIT' : 'CRDT'}</CdtDbtInd>` +
+    `${on === undefined ? '' : `<Dt><Dt>${on}</Dt></Dt>`}</Bal>`
+  )
+}
+
 /** The XML of one statement over an account. */
 export function camtStatement(
   iban: string,
   entries: readonly CamtEntry[],
-  change: {
-    readonly version?: 2 | 8
-    readonly bank?: string
-    readonly report?: boolean
-    /** When the bank made the file, and the statement in it. */
-    readonly madeAt?: string
-    readonly statementMadeAt?: string
-  } = {},
+  change: CamtChange = {},
 ): string {
   const version = change.version ?? 8
   const kind = change.report === true ? '052' : '053'
@@ -112,13 +128,20 @@ export function camtStatement(
     )
   })
 
+  const { balances, messageId = 'M-1', quote = '"' } = change
+  const days = entries.map(({ on }) => on).sort()
+
   return (
-    '<?xml version="1.0" encoding="UTF-8"?>' +
+    `<?xml version=${quote}1.0${quote} encoding=${quote}UTF-8${quote}?>` +
     `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.${kind}.001.0${String(version)}">` +
-    `<${outer}><GrpHdr><MsgId>M-1</MsgId>${made(change.madeAt)}</GrpHdr>` +
+    `<${outer}><GrpHdr><MsgId>${escaped(messageId)}</MsgId>${made(change.madeAt)}</GrpHdr>` +
     `<${inner}><Id>A-1</Id>${made(change.statementMadeAt)}` +
     `<Acct><Id><IBAN>${iban}</IBAN></Id><Ccy>EUR</Ccy>` +
     `<Svcr><FinInstnId><Nm>${escaped(change.bank ?? 'Volksbank Musterstadt')}</Nm></FinInstnId></Svcr></Acct>` +
+    (balances === undefined
+      ? ''
+      : balance('OPBD', balances.openingCents, days[0]) +
+        balance('CLBD', balances.closingCents, days.at(-1))) +
     `${rows.join('')}</${inner}></${outer}></Document>`
   )
 }

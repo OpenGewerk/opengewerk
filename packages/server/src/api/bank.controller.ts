@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  Optional,
   Param,
   Patch,
   Post,
@@ -37,6 +38,7 @@ import {
   setIgnored,
   unlink,
 } from '../bank/bank.js'
+import { BankFetches } from '../bank/fetching/fetch.js'
 import { readStatements, UnreadableStatement } from '../bank/read-camt.js'
 import { PaymentRefused } from '../payments/payments.js'
 import { IncomingInvoiceChanged, IncomingInvoiceRefused } from '../purchase/incoming-invoices.js'
@@ -66,6 +68,8 @@ export class BankController {
   constructor(
     private readonly database: Database,
     private readonly files: IncomingFiles,
+    /** There only where the module was handed what fetching from a bank takes (#1461). */
+    @Optional() private readonly fetches?: BankFetches,
   ) {}
 
   @Get()
@@ -79,17 +83,23 @@ export class BankController {
       throw new BadRequestException('Diese Seite der Liste gibt es nicht.')
     }
 
-    const view = await this.database.readingTenant(identity, (tx) =>
-      bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany(), {
+    // How the last fetch ended may still have to be written, and the page only reads. Where the
+    // database does not take it now either, the page says what stands there.
+    await this.fetches?.writeEnd(identity.tenantId).catch(() => undefined)
+
+    const [view, fetching] = await this.database.readingTenant(identity, async (tx) => [
+      await bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany(), {
         book: isAllowed(identity, 'journal.write'),
         payInvoices: isAllowed(identity, 'payment.write'),
         readCustomers: isAllowed(identity, 'payment.read'),
         readSuppliers: isAllowed(identity, 'incoming_invoice.read'),
       }),
-    )
+      (await this.fetches?.view(tx)) ?? null,
+    ])
 
     // Whether a statement is checked for viruses (#340), as with the invoices that come in.
-    return { ...view, scanned: this.files.scanned }
+    // How fetching stands is said only where there is an access to fetch over (#1461).
+    return { ...view, scanned: this.files.scanned, ...(fetching === null ? {} : { fetching }) }
   }
 
   /** Takes a statement in: the body is the file itself, its name in `X-File-Name`. */

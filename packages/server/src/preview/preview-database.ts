@@ -8,13 +8,9 @@ import {
   shipRoles,
 } from '../database/test-database.js'
 import { previewSessionId } from './preview-identity.js'
+import { PreviewRefused, refuseProduction } from './refuse-production.js'
 
-/**
- * A start of the preview that was refused, with the sentence why. Its own
- * class so that the entry point prints the sentence and not a stack trace
- * above it.
- */
-export class PreviewRefused extends Error {}
+export { PreviewRefused, refuseProduction }
 
 /**
  * Where the preview keeps its data unless told otherwise: a database of its
@@ -57,16 +53,6 @@ export function previewDatabaseUrl(environment: NodeJS.ProcessEnv = process.env)
   }
 
   return url.toString()
-}
-
-/** The preview lets everything through, so it does not start where that would matter. */
-export function refuseProduction(environment: NodeJS.ProcessEnv = process.env): void {
-  if (environment['NODE_ENV'] === 'production') {
-    throw new PreviewRefused(
-      'Die Vorschau lässt jede Anfrage ohne Anmeldung durch und startet deshalb nicht mit ' +
-        'NODE_ENV=production.',
-    )
-  }
 }
 
 /** The port, 23700 unless `PREVIEW_PORT` says otherwise: where vite's proxy looks. */

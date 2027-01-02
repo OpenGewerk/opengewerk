@@ -39,6 +39,7 @@
     "drizzle-orm": "0.45.2",
     "express": "5.2.1",
     "imapflow": "2.15.3",
+    "lib-fints": "1.7.0",
     "libxml2-wasm": "0.7.2",
     "pg": "8.23.0",
     "postal-mime": "4.3.1",

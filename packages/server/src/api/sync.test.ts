@@ -200,6 +200,7 @@ describe('the tables', () => {
       'procedure_versions',
       'payroll_exports',
       'payroll_lines',
+      'bank_accesses',
       'bank_accounts',
       'bank_links',
       'bank_rules',

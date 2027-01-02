@@ -1147,9 +1147,10 @@ describe('a file', () => {
       'read-received-child.ts',
       'receive-invoice.ts',
     ])
-    // The way to the elements of a file; a statement of the bank takes it as well.
+    // The way to the elements of a file; a statement of the bank takes it as well, and its balances.
     expect(naming(/\bwithInvoiceXml\b/)).toEqual([
       'invoice-xml.ts',
+      'read-balances.ts',
       'read-camt.ts',
       'receive-invoice.ts',
     ])

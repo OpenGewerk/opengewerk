@@ -156,6 +156,48 @@ export class IncomingFiles {
     }
   }
 
+  /**
+   * Takes files in that the server fetched itself (#1461): each goes the way
+   * of one somebody sends, and none is stored before all of them were
+   * accepted. Their names are given by whoever fetched them.
+   */
+  async takeFetched<Accepted>(
+    identity: RequestIdentity,
+    documents: readonly Uint8Array[],
+    declared: string,
+    accept: (file: Omit<IncomingFile, 'name'>, scanToo: ScanToo) => Promise<Accepted> | Accepted,
+  ): Promise<
+    readonly {
+      readonly file: Omit<IncomingFile, 'name'>
+      readonly blob: Awaited<ReturnType<FileStorage['put']>>
+      readonly accepted: Accepted
+    }[]
+  > {
+    const checked: (Omit<IncomingFile, 'name'> & { readonly accepted: Accepted })[] = []
+
+    // One after the other: each waits for a place on the scanner.
+    for (const bytes of documents) {
+      checked.push(await this.examined(identity, bytes, declared, accept))
+    }
+
+    // Each was let in against the same room, as if it were the only one. With
+    // nothing to store a full volume is no reason to refuse.
+    if (documents.length > 0) {
+      await this.limits.room(
+        identity,
+        documents.reduce((sum, { byteLength }) => sum + byteLength, 0),
+      )
+    }
+
+    const taken = []
+
+    for (const { accepted, ...file } of checked) {
+      taken.push({ file, blob: await this.store.put(file.bytes), accepted })
+    }
+
+    return taken
+  }
+
   /** Counts a file, sends it through the scanner and has it looked at. */
   private async examined<Accepted>(
     identity: RequestIdentity,

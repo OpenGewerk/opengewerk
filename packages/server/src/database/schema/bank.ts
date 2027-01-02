@@ -1,3 +1,4 @@
+import type { IsoDate } from '@opengewerk/domain'
 import {
   primaryId,
   reference,
@@ -16,6 +17,7 @@ import {
   integer,
   pgTable,
   text,
+  timestamp,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
@@ -225,5 +227,77 @@ export const bankRules = pgTable(
     check('bank_rules_direction', sql`${table.direction} in ('in', 'out')`),
     check('bank_rules_contains', sql`char_length(${table.contains}) between 3 and 100`),
     check('bank_rules_text', sql`char_length(${table.text}) between 1 and 200`),
+  ],
+)
+
+/** Why a fetch from a bank brought nothing. Never a sentence of the bank. */
+export const fetchFailures = [
+  'refused',
+  'approval',
+  'no_camt',
+  'no_account',
+  'unreachable',
+  'no_answer',
+  'unreadable',
+  'failed',
+] as const
+
+/**
+ * The access of a business to its bank over FinTS (#1461), one for each
+ * business so far: whom to ask and with which login, from which day on, and
+ * how the last fetch ended. The PIN is not here but sealed in `secrets`.
+ *
+ * `runningUntil` is the place of the one fetch that runs, and ends by itself.
+ * `lockedAt` stands from the moment the bank refused the login until another
+ * PIN is kept: asked again with the same one, a bank may lock the account.
+ * `loginOpen` stands from before a login is sent until its end is known. Where
+ * the place is over and it still stands, the access counts as locked.
+ * `unclearTries` counts the fetches in a row that sent the PIN and were not
+ * told what the bank made of it. With two of them the access counts as locked
+ * as well.
+ *
+ * Between `missingFrom` and `missingUntil` are days the bank did not give any
+ * more. They stand until somebody says that they are read in.
+ */
+export const bankAccesses = pgTable(
+  'bank_accesses',
+  {
+    id: primaryId<'bank-access'>(),
+    ...tenantColumn,
+    bankName: text('bank_name').notNull(),
+    iban: text('iban').notNull(),
+    url: text('url').notNull(),
+    bankCode: text('bank_code').notNull(),
+    login: text('login').notNull(),
+    startDay: date('start_day').$type<IsoDate>().notNull(),
+    systemId: text('system_id'),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    runningUntil: timestamp('running_until', { withTimezone: true }),
+    loginOpen: boolean('login_open').notNull().default(false),
+    unclearTries: integer('unclear_tries').notNull().default(0),
+    lastEndedAt: timestamp('last_ended_at', { withTimezone: true }),
+    lastFailure: text('last_failure').$type<(typeof fetchFailures)[number]>(),
+    lastSucceededAt: timestamp('last_succeeded_at', { withTimezone: true }),
+    lastAdded: integer('last_added'),
+    lastBalanceDiffers: boolean('last_balance_differs'),
+    missingFrom: date('missing_from').$type<IsoDate>(),
+    missingUntil: date('missing_until').$type<IsoDate>(),
+    ...timestamps,
+    ...syncColumns,
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('bank_accesses_tenant_id_key').on(table.tenantId, table.id),
+    unique('bank_accesses_one_per_business').on(table.tenantId),
+    check('bank_accesses_named', sql`char_length(${table.bankName}) between 1 and 100`),
+    check(
+      'bank_accesses_missing_days',
+      sql`(${table.missingFrom} is null and ${table.missingUntil} is null) or (${table.missingFrom} is not null and ${table.missingUntil} is not null and ${table.missingFrom} <= ${table.missingUntil})`,
+    ),
+    check('bank_accesses_tries_counted', sql`${table.unclearTries} between 0 and 2`),
+    check(
+      'bank_accesses_failure_known',
+      sql.raw(`"last_failure" in (${fetchFailures.map((each) => `'${each}'`).join(', ')})`),
+    ),
   ],
 )

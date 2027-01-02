@@ -1,4 +1,11 @@
-import type { BankProposal, BankRule, CashOnTheWay, Chart, IsoDate } from '@opengewerk/domain'
+import type {
+  BankFetchFailure,
+  BankProposal,
+  BankRule,
+  CashOnTheWay,
+  Chart,
+  IsoDate,
+} from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
 /** The bank account against the books (#333), as the server keeps it. */
@@ -29,6 +36,27 @@ export interface BankTransactionRow {
   readonly cashLines: readonly CashOnTheWay[]
 }
 
+export interface MissingDays {
+  readonly from: IsoDate
+  readonly until: IsoDate
+}
+
+/** How fetching from the bank stands (#1461), and how it went last. */
+export interface BankFetching {
+  readonly running: boolean
+  /** The bank refused the login or may have, and is not asked again until there is another PIN. */
+  readonly locked: boolean
+  /** The last fetch that worked. */
+  readonly last: { readonly at: string; readonly added: number } | null
+  /** How the last one ended, where it brought nothing. */
+  readonly failure: BankFetchFailure | null
+  /** The bank left one try without an answer, and is not asked again if it does so once more. */
+  readonly lastTry: boolean
+  readonly balanceDiffers: boolean
+  /** From when to when there are days the bank gives no more, until somebody has read them in. */
+  readonly missing: MissingDays | null
+}
+
 export interface BankView {
   readonly accounts: readonly {
     readonly id: string
@@ -44,6 +72,8 @@ export interface BankView {
   readonly transitAccount: string | null
   /** Whether a statement is checked for viruses on this instance (#340). */
   readonly scanned: boolean
+  /** Only where the business has an access to its bank. */
+  readonly fetching?: BankFetching
 }
 
 export const bankKey = ['bank'] as const
@@ -65,6 +95,19 @@ export function readStatement(
       'Content-Type': 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name),
     },
+  })
+}
+
+/** Starts a fetch from the bank. How it goes is in the next answer of `bank`. */
+export function fetchFromBank(): Promise<unknown> {
+  return request('/bank/fetch', { method: 'POST', body: '{}' })
+}
+
+/** Says that the days are read in which the bank did not give any more. */
+export function missingDaysReadIn({ from, until }: MissingDays): Promise<unknown> {
+  return request('/bank/missing-days/read-in', {
+    method: 'POST',
+    body: JSON.stringify({ from, until }),
   })
 }
 

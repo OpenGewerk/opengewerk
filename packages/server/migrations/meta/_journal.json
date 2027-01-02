@@ -1562,6 +1562,13 @@
       "when": 1798784338020,
       "tag": "0222_conflicts_naming_erased_records",
       "breakpoints": true
+    },
+    {
+      "idx": 223,
+      "version": "7",
+      "when": 1798847141050,
+      "tag": "0223_bank_access",
+      "breakpoints": true
     }
   ]
 }

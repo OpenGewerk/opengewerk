@@ -313,9 +313,11 @@ export class UploadLimits {
 
   /**
    * Refuses a file of this size with a 507 while the volume is too full for
-   * it or the tenant has used the budget the instance gives it.
+   * it or the tenant has used the budget the instance gives it. Counts
+   * nothing: for several files that were admitted one by one and are stored
+   * together, asked with the size of all of them.
    */
-  private async room(uploader: Uploader, sizeBytes: number): Promise<void> {
+  async room(uploader: Uploader, sizeBytes: number): Promise<void> {
     const free = this.store.freeBytes ? await this.store.freeBytes() : null
 
     if (free !== null && free - sizeBytes < this.allowance.keptFreeBytes) {

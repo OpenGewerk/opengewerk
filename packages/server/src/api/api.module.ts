@@ -48,6 +48,7 @@ import {
 import { bulkFirstValues } from '../audit/first-values.js'
 import { infectedFileTasks } from '../files/infected.js'
 import { access } from '../authentication/access.js'
+import { BANK_FETCHING, BankFetches, type BankFetching } from '../bank/fetching/fetch.js'
 import { ArticleImports } from '../datanorm/imports.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
 import { deadlineRules } from '../deadlines/routes.js'
@@ -87,6 +88,7 @@ import { MonthlyAnalysesController } from './monthly-analyses.controller.js'
 import { VatReturnsController } from './vat-returns.controller.js'
 import { AccessLogInterceptor } from '../books/access-log.js'
 import { BankController } from './bank.controller.js'
+import { BankFetchController } from './bank-fetch.controller.js'
 import { AccessLogController, BooksController, InquiriesController } from './books.controller.js'
 import { TaxAuditDataController, TaxAuditsController } from './tax-audits.controller.js'
 import { ProceduresController } from './procedures.controller.js'
@@ -240,6 +242,13 @@ export interface ApiOptions {
    * for updates and the route is not there.
    */
   readonly updates?: InstanceUpdates | null
+  /**
+   * What fetching transactions from a bank takes (#1461). Left out, the
+   * route for it is not there and the bank page says nothing of it, also
+   * where a business has an access. The preview alone hands it in: an
+   * instance has no way to set an access up, and no setting for this.
+   */
+  readonly bankFetching?: BankFetching
 }
 
 /**
@@ -458,6 +467,7 @@ export class ApiModule implements NestModule {
         WagesController,
         PayrollController,
         BankController,
+        ...(options.bankFetching ? [BankFetchController] : []),
         BooksController,
         InquiriesController,
         AccessLogController,
@@ -493,6 +503,9 @@ export class ApiModule implements NestModule {
               : { key: mail.key, open: invoiceMailbox },
         },
         ArticleImports,
+        ...(options.bankFetching
+          ? [BankFetches, { provide: BANK_FETCHING, useValue: options.bankFetching }]
+          : []),
         SellingPrices,
         ...signingIn.providers,
         ...syncing.providers,

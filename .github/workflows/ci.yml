@@ -1467,6 +1467,46 @@ jobs:
         working-directory: docker
         run: sh test-stack.sh answers
 
+      # Fetching transactions from a bank is in the preview alone (#1461). An
+      # instance has no route for it: a route that is there answers a request
+      # without a sign in with 401, as the step above sees. And nothing of the
+      # practice bank is in the image. The same search has to find the part of
+      # it that is shipped, or it looks in the wrong place.
+      - name: Der Bankabruf ist in einer Installation nicht erreichbar, die Übungsbank nicht im Abbild
+        working-directory: docker
+        run: |
+          set -eu
+          docker compose exec -T app node --input-type=module -e '
+            const { readdirSync, readFileSync } = await import("node:fs")
+            const answer = await fetch(`http://127.0.0.1:${process.env.PORT}/bank/fetch`, { method: "POST" })
+            console.log(`POST /bank/fetch: ${answer.status}`)
+            if (answer.status !== 404) process.exit(1)
+            const files = (folder) =>
+              readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+                const path = `${folder}/${entry.name}`
+                if (entry.isDirectory()) return entry.name === "node_modules" ? [] : files(path)
+                return entry.isFile() ? [path] : []
+              })
+            const all = files("/app")
+            const holding = (text) =>
+              all.filter((path) => path.includes(text) || readFileSync(path).includes(text))
+            const shipped = holding("bank/fetching")
+            console.log(`${all.length} Dateien durchsucht, bank/fetching in ${shipped.length}`)
+            if (shipped.length === 0) {
+              console.error("Die Suche findet nicht einmal den Teil, der ausgeliefert wird.")
+              process.exit(1)
+            }
+            // The package names the folder of the preview in a script, so that one goes by the path.
+            const foreign = [
+              ...holding("practice-bank"),
+              ...all.filter((path) => path.includes("preview-build")),
+            ]
+            if (foreign.length > 0) {
+              console.error(`Teile der Übungsbank im Abbild: ${foreign.join(", ")}`)
+              process.exit(1)
+            }
+          '
+
       - name: Die Ersteinrichtung verlangt den Einrichtungscode
         working-directory: docker
         run: sh test-stack.sh first-run

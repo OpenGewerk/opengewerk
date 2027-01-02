@@ -390,6 +390,8 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   bank_links: { about: ['customer'], columns: ['payment_id', 'allocation_id', 'amount_cents'] },
   bank_rules: business('contains', 'text'),
+  // The login of the business at its bank (#1461).
+  bank_accesses: business('bank_name', 'iban', 'login'),
   // What went to the payroll about somebody (#348), and the number there.
   payroll_settings: business('program', 'adviser_number', 'client_number'),
   payroll_people: ofPerson(

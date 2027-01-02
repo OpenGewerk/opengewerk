@@ -1,13 +1,19 @@
 import type { BankProposal } from '@opengewerk/domain'
+import { today } from '@opengewerk/platform-web/format'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
-import type { BankTransactionRow, BankView } from '../../session/bank.js'
+import {
+  type BankFetching,
+  bankKey,
+  type BankTransactionRow,
+  type BankView,
+} from '../../session/bank.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
-import { BankScreen, proposalText } from './bank.js'
+import { BankScreen, fetchedAt, proposalText } from './bank.js'
 
 /** The bank account of the business (#333), on the screen. */
 
@@ -76,8 +82,12 @@ let refused: Set<string>
 let failing: number | null
 /** What the server says to every change, where it takes none. */
 let declined: string | null
+/** With what it says so. */
+let refusedWith: number
 /** What the answer to a change waits for. */
 let held: Promise<void> | null
+/** What the answer to a question waits for, by its path. */
+let slow: Map<string, Promise<void>>
 
 const mayAll = [
   'journal.read',
@@ -111,7 +121,9 @@ beforeEach(() => {
   refused = new Set()
   failing = null
   declined = null
+  refusedWith = 422
   held = null
+  slow = new Map()
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
   signedInAs(mayAll)
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -137,14 +149,16 @@ beforeEach(() => {
     }
 
     if (declined !== null && method !== 'GET') {
-      const answer = new Response(JSON.stringify({ message: declined }), { status: 422 })
+      const answer = new Response(JSON.stringify({ message: declined }), {
+        status: refusedWith,
+      })
 
       return (held ?? Promise.resolve()).then(() => answer)
     }
 
     const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
 
-    return (method === 'GET' ? Promise.resolve() : (held ?? Promise.resolve())).then(() =>
+    return ((method === 'GET' ? slow.get(path) : held) ?? Promise.resolve()).then(() =>
       method !== 'GET' && answer === null
         ? new Response(null, { status: 204 })
         : new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 }),
@@ -1252,5 +1266,645 @@ describe('who may', () => {
     await act(() => new Promise((done) => setTimeout(done, 20)))
     expect(screen.getByText(/wer das Journal ansehen darf/)).toBeTruthy()
     expect(calls.filter((call) => call.path.startsWith('/bank'))).toEqual([])
+  })
+})
+
+describe('fetching from the bank', () => {
+  const path = '/bank?show=open&page=0'
+  const button = { name: 'Jetzt abrufen' }
+  const running = { name: 'Wird abgerufen …' }
+  const never: BankFetching = {
+    running: false,
+    locked: false,
+    last: null,
+    failure: null,
+    lastTry: false,
+    balanceDiffers: false,
+    missing: null,
+  }
+  /** Around noon in Germany today, whatever today is there. */
+  const at = `${today()}T11:00:00.000Z`
+  const stands = (change: Partial<BankFetching> = {}) => {
+    answers.set(path, view([row()], { fetching: { ...never, ...change } }))
+  }
+  const said = () => document.body.textContent ?? ''
+
+  it('has no button and no word where the business has no access', async () => {
+    shown()
+
+    const read = await screen.findByRole('button', { name: 'Kontoauszug einlesen' })
+
+    await screen.findByText('Umsätze')
+    expect(read).toBeTruthy()
+    expect(screen.queryByRole('button', button)).toBeNull()
+    expect(said()).not.toMatch(/abgerufen/)
+    expect(said()).toContain('Umsätze aus dem Kontoauszug, jeder mit einem Vorschlag zum Buchen')
+  })
+
+  it('starts with a click, waits until it is through and shows what came', async () => {
+    stands()
+    shown()
+    await screen.findByText('Noch nie abgerufen')
+    expect(said()).toContain('Umsätze vom Konto, jeder mit einem Vorschlag zum Buchen')
+    stands({ running: true })
+    await userEvent.click(screen.getByRole('button', button))
+
+    const waiting = await screen.findByRole('button', { name: 'Wird abgerufen …' })
+
+    // Locked while it is in focus: it says so, and lets no press through.
+    expect(waiting.getAttribute('aria-disabled')).toBe('true')
+    await userEvent.click(waiting)
+    expect(sent()).toEqual([['POST', '/bank/fetch', {}]])
+    answers.set(
+      path,
+      view([row(), row({ id: 't-2', partnerName: 'Neu Dabei' })], {
+        fetching: { ...never, last: { at, added: 5 } },
+      }),
+    )
+    // Asked again by itself, every two seconds.
+    await screen.findByText('Neu Dabei', {}, { timeout: 4000 })
+    expect(said()).toMatch(/Zuletzt abgerufen: heute, \d\d?:\d\d Uhr, 5 neue Umsätze/)
+    expect(screen.getByRole('button', button)).toBeTruthy()
+    expect(sent()).toHaveLength(1)
+  })
+
+  it.each([
+    [0, '0 neue Umsätze'],
+    [1, '1 neuer Umsatz'],
+    [5, '5 neue Umsätze'],
+  ])('says of %i that they are new', async (added, text) => {
+    stands({ last: { at, added } })
+    shown()
+    expect((await screen.findByText(text)).tagName).toBe('STRONG')
+  })
+
+  it('names the day and the hour as in Germany', () => {
+    const now = '2026-12-29' as never
+
+    expect(fetchedAt('2026-12-29T13:32:00Z', now)).toBe('heute, 14:32 Uhr')
+    expect(fetchedAt('2026-12-28T23:30:00Z', now)).toMatch(/^heute, 0?0:30 Uhr$/)
+    expect(fetchedAt('2026-12-28T13:32:00Z', now)).toBe('gestern, 14:32 Uhr')
+    expect(fetchedAt('2026-07-01T12:32:00Z', now)).toBe('01.07.2026, 14:32 Uhr')
+  })
+
+  const unchanged = 'Deine Umsätze sind unverändert.'
+  const notAgain = 'Zur Sicherheit versucht OpenGewerk es mit dieser PIN nicht noch einmal.'
+  const readInstead = 'Bitte lies solange einen Kontoauszug ein.'
+  const later = 'Bitte versuche es später noch einmal.'
+  const laterOrReadIn =
+    'Bitte versuche es später noch einmal oder lies solange einen Kontoauszug ein.'
+  const lastTry =
+    'Achtung: Kommt nach der nächsten Anmeldung keine klare Antwort, sperrt OpenGewerk den Abruf zur Sicherheit.'
+  const balance =
+    'Der Saldo der Bank passt nicht zu den Umsätzen. Vielleicht fehlt einer. Bitte vergleiche mit deinem Kontoauszug.'
+  const somebody =
+    'Es läuft schon ein Abruf. Jemand aus deinem Betrieb hat ihn gestartet. Bitte warte, bis er fertig ist. Danach siehst du hier die neuen Umsätze.'
+  /** The place that is read out when it changes, with what stands in it beside the last success. */
+  const told = () => {
+    const place = document.querySelector('[aria-live="polite"]')
+
+    return [...(place?.children ?? [])].slice(1).map((each) => each.textContent)
+  }
+  const refusal = `Die Bank hat die Anmeldung abgelehnt. ${notAgain} ${unchanged}`
+  const unclear = `Es ist unklar, ob die Bank deine PIN angenommen hat. ${notAgain} ${unchanged}`
+  const cache = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  /** What stands, the sentence, what to do now, and whether there is a click to make. */
+  const outcomes: readonly [string, Partial<BankFetching>, string, string, boolean][] = [
+    [
+      'nobody there',
+      { failure: 'unreachable' },
+      `Die Bank ist gerade nicht erreichbar. ${unchanged}`,
+      later,
+      true,
+    ],
+    [
+      'no answer',
+      { failure: 'no_answer', lastTry: true },
+      `Die Bank hat nicht geantwortet. ${unchanged}`,
+      `${laterOrReadIn} ${lastTry}`,
+      true,
+    ],
+    [
+      'nobody there, with one try left',
+      { failure: 'unreachable', lastTry: true },
+      `Die Bank ist gerade nicht erreichbar. ${unchanged}`,
+      `${laterOrReadIn} ${lastTry}`,
+      true,
+    ],
+    [
+      'an approval, with one try left',
+      { failure: 'approval', lastTry: true },
+      'Die Bank verlangt eine Freigabe. Das kann OpenGewerk noch nicht. Der Abruf ist beendet, deine Umsätze sind unverändert.',
+      `${readInstead} ${lastTry}`,
+      true,
+    ],
+    [
+      'any other fault, with one try left',
+      { failure: 'failed', lastTry: true },
+      `Der Abruf hat nicht geklappt. ${unchanged}`,
+      `${laterOrReadIn} ${lastTry}`,
+      true,
+    ],
+    [
+      'no answer once more',
+      { locked: true, failure: 'no_answer' },
+      `Es ist unklar, ob die Bank deine PIN angenommen hat. ${notAgain} ${unchanged}`,
+      readInstead,
+      false,
+    ],
+    [
+      'no CAMT',
+      { failure: 'no_camt' },
+      'Deine Bank bietet für dieses Konto kein CAMT an. Ein Abruf ist deshalb nicht möglich. „Kontoauszug einlesen“ geht weiter, wenn deine Bank im Online-Banking eine CAMT-Datei anbietet.',
+      '',
+      false,
+    ],
+    [
+      'an approval',
+      { failure: 'approval' },
+      'Die Bank verlangt eine Freigabe. Das kann OpenGewerk noch nicht. Der Abruf ist beendet, deine Umsätze sind unverändert.',
+      readInstead,
+      true,
+    ],
+    [
+      'the question refused',
+      { failure: 'refused' },
+      `Die Bank hat den Abruf abgelehnt. ${unchanged}`,
+      readInstead,
+      true,
+    ],
+    ['the login refused', { locked: true, failure: 'refused' }, refusal, readInstead, false],
+    [
+      'a login nobody knows of',
+      { locked: true, failure: 'unreadable' },
+      unclear,
+      readInstead,
+      false,
+    ],
+    ['a lock after a fault', { locked: true, failure: 'failed' }, unclear, readInstead, false],
+    ['a lock and nothing more', { locked: true }, unclear, readInstead, false],
+    [
+      'nonsense',
+      { failure: 'unreadable' },
+      `Die Antwort der Bank lässt sich nicht lesen. ${unchanged}`,
+      readInstead,
+      true,
+    ],
+    [
+      'another account',
+      { failure: 'no_account' },
+      `Die Bank kennt das Konto zu diesem Zugang nicht. ${unchanged}`,
+      readInstead,
+      true,
+    ],
+    [
+      'any other fault',
+      { failure: 'failed' },
+      `Der Abruf hat nicht geklappt. ${unchanged}`,
+      later,
+      true,
+    ],
+  ]
+
+  it.each(outcomes)(
+    'says after %s what it was and what to do, and that alone',
+    async (_, change, sentence, advice, open) => {
+      stands(change)
+      shown()
+
+      const click = await screen.findByRole('button', button)
+      const whole = [sentence, advice].filter(Boolean).join(' ')
+
+      expect(told()).toEqual([whole])
+      expect((click as HTMLButtonElement).disabled).toBe(!open)
+      // A button that is off says why to whoever hears the page.
+      expect(
+        document.getElementById(click.getAttribute('aria-describedby') ?? '')?.textContent,
+      ).toBe(open ? undefined : whole)
+      await userEvent.click(click)
+      expect(sent()).toEqual(open ? [['POST', '/bank/fetch', {}]] : [])
+      // Whatever the bank does, a statement can be read in.
+      expect(
+        (screen.getByRole('button', { name: 'Kontoauszug einlesen' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false)
+    },
+  )
+
+  it.each(outcomes)(
+    'tells who only reads after %s what it was, and nothing to do',
+    async (_, change, sentence) => {
+      signedInAs(['journal.read'])
+      stands(change)
+      shown()
+      await screen.findByText(sentence)
+      expect(told()).toEqual([sentence])
+      expect(screen.queryByRole('button', button)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Kontoauszug einlesen' })).toBeNull()
+    },
+  )
+
+  it('warns of the balance, behind what went wrong and not while a fetch runs', async () => {
+    const last = { at, added: 5 }
+
+    stands({ last, balanceDiffers: true })
+    shown()
+    await screen.findByText(balance)
+    expect(told()).toEqual([balance])
+    cleanup()
+
+    stands({ last, balanceDiffers: true, failure: 'unreachable' })
+    shown()
+    await screen.findByText(balance)
+    expect(told()).toEqual([`Die Bank ist gerade nicht erreichbar. ${unchanged} ${later}`, balance])
+    // The last success stays where it is.
+    expect(said()).toContain('5 neue Umsätze')
+    cleanup()
+
+    stands({ last, balanceDiffers: true, running: true })
+    shown()
+    await screen.findByText(somebody)
+    expect(told()).toEqual([somebody])
+  })
+
+  it('names the days that are missing until somebody says that they are read in', async () => {
+    const last = { at, added: 5 }
+    const missing = { from: '2026-01-01' as never, until: '2026-11-28' as never }
+    const sentence =
+      'Vom 01.01.2026 bis 28.11.2026 hat die Bank nicht für alle Tage Umsätze geliefert.'
+    const advice = 'Bitte lies für diese Zeit einen Kontoauszug ein.'
+    const readIn = { name: 'Ist eingelesen' }
+
+    // Also while another fetch runs, which does not bring them.
+    stands({ last, missing, running: true })
+    shown()
+    await screen.findByText(`${sentence} ${advice}`)
+    cleanup()
+
+    stands({ last, missing })
+    shown()
+
+    const click = await screen.findByRole('button', readIn)
+
+    declined = 'Das ging nicht.'
+    await userEvent.click(click)
+    expect((await screen.findByRole('alert')).textContent).toBe(declined)
+    expect(said()).toContain(sentence)
+
+    declined = null
+    stands({ last })
+    await userEvent.click(screen.getByRole('button', readIn))
+    await waitFor(() => {
+      expect(said()).not.toContain(sentence)
+    })
+    expect(sent().at(-1)).toEqual(['POST', '/bank/missing-days/read-in', missing])
+    cleanup()
+
+    signedInAs(['journal.read'])
+    stands({ last, missing: { from: missing.until, until: missing.until } })
+    shown()
+    await screen.findByText('Für den 28.11.2026 hat die Bank keine Umsätze mehr geliefert.')
+    expect(said()).not.toContain(advice)
+    expect(screen.queryByRole('button', readIn)).toBeNull()
+  })
+
+  it('says that somebody else fetches, until that is through', async () => {
+    stands({ running: true, failure: 'failed' })
+    shown()
+    await screen.findByText(somebody)
+    expect(told()).toEqual([somebody])
+    expect(screen.getByRole('button', { name: 'Wird abgerufen …' })).toBeTruthy()
+    stands({ last: { at, added: 5 } })
+    await screen.findByText('5 neue Umsätze', {}, { timeout: 4000 })
+    expect(told()).toEqual([])
+  })
+
+  it('says it to whoever clicked too late, and not to whoever began it', async () => {
+    stands()
+    shown()
+    await screen.findByText('Noch nie abgerufen')
+    refusedWith = 409
+    declined = 'Es läuft schon ein Abruf.'
+    stands({ running: true })
+    await userEvent.click(screen.getByRole('button', button))
+    await screen.findByText(somebody)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not tell whoever clicked that somebody did, before the answer or after', async () => {
+    const queries = cache()
+    let answer = () => {}
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    stands()
+    shown(queries)
+    await screen.findByText('Noch nie abgerufen')
+    stands({ running: true })
+    await userEvent.click(screen.getByRole('button', button))
+    await screen.findByRole('button', { name: 'Wird abgerufen …' })
+    expect(told()).toEqual([])
+    await act(async () => {
+      answer()
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    expect(screen.getByRole('button', { name: 'Wird abgerufen …' })).toBeTruthy()
+    expect(told()).toEqual([])
+
+    // Through, and the next one is not of this page.
+    stands({ failure: 'unreachable' })
+    await waitFor(
+      () => {
+        expect(told()).toEqual([`Die Bank ist gerade nicht erreichbar. ${unchanged} ${later}`])
+      },
+      { timeout: 4000 },
+    )
+    stands({ running: true })
+    await act(() => queries.invalidateQueries({ queryKey: bankKey }))
+    await screen.findByText(somebody)
+  })
+
+  it('still knows its own fetch where the page could not be read again at first', async () => {
+    const queries = cache()
+
+    stands()
+    shown(queries)
+    await screen.findByText('Noch nie abgerufen')
+
+    failing = 500
+    await userEvent.click(screen.getByRole('button', button))
+    await waitFor(() => {
+      expect(queries.getQueryState([...bankKey, 'open', 0])?.status).toBe('error')
+    })
+    expect(screen.getByRole('button', running)).toBeTruthy()
+    failing = null
+    stands({ running: true })
+    await act(() => queries.invalidateQueries({ queryKey: bankKey }))
+    await screen.findByRole('button', running)
+    expect(told()).toEqual([])
+  })
+
+  it('goes on with its own fetch where the page cannot be read, and ends it by itself', async () => {
+    const queries = cache()
+
+    stands({ failure: 'unreachable', balanceDiffers: true })
+    shown(queries)
+    await screen.findByText(balance)
+
+    failing = 500
+    await userEvent.click(screen.getByRole('button', button))
+    await waitFor(() => {
+      expect(queries.getQueryState([...bankKey, 'open', 0])?.status).toBe('error')
+    })
+    // What stood there is about the one before.
+    expect(screen.getByRole('button', running).getAttribute('aria-disabled')).toBe('true')
+    expect(told()).toEqual([])
+    await userEvent.click(screen.getByRole('button', running))
+    expect(sent()).toHaveLength(1)
+
+    // Nobody asks but the page itself.
+    failing = null
+    stands({ last: { at, added: 5 } })
+    await screen.findByText('5 neue Umsätze', {}, { timeout: 4000 })
+    expect((screen.getByRole('button', button) as HTMLButtonElement).disabled).toBe(false)
+    expect(told()).toEqual([])
+
+    // And no longer than it has to.
+    const asked = calls.length
+
+    await act(() => new Promise((done) => setTimeout(done, 2300)))
+    expect(calls).toHaveLength(asked)
+  }, 15_000)
+
+  it('takes no answer for the end of its fetch that was asked for before the click', async () => {
+    const all = '/bank?show=all&page=0'
+    const others = { name: /^Alle/ }
+    let answerAll = () => {}
+    let answerClick = () => {}
+
+    stands()
+    answers.set(all, view([row()], { fetching: never }))
+    shown(cache())
+    await screen.findByText('Noch nie abgerufen')
+    held = new Promise((resolve) => {
+      answerClick = resolve
+    })
+    slow.set(
+      all,
+      new Promise((resolve) => {
+        answerAll = resolve
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', button))
+    // The others for the first time, before the server has taken the click.
+    await userEvent.click(screen.getByRole('button', others))
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === all)).toBe(true)
+    })
+    stands({ running: true })
+    await act(async () => {
+      answerClick()
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    // Back at them while that answer is under way, which says that none runs.
+    await userEvent.click(screen.getByRole('button', others))
+    await act(async () => {
+      answerAll()
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    expect(screen.getByRole('button', running)).toBeTruthy()
+
+    // One asked for since says the same, and is right.
+    await screen.findByRole('button', button, { timeout: 4000 })
+  }, 15_000)
+
+  it('has its button back in the end where the page is never answered again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+
+    try {
+      stands()
+      shown(cache())
+
+      const click = await screen.findByRole('button', button)
+
+      slow.set(path, new Promise(() => {}))
+      fireEvent.click(click)
+      await act(() => vi.advanceTimersByTimeAsync(17.5 * 60_000))
+      expect(screen.getByRole('button', running)).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(3 * 60_000))
+      expect((screen.getByRole('button', button) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('goes on with its own fetch where somebody looks at the others meanwhile', async () => {
+    const all = '/bank?show=all&page=0'
+    const before = { ...never, failure: 'unreachable' as const }
+
+    stands(before)
+    answers.set(all, view([row()], { fetching: before }))
+    shown(cache())
+    await screen.findByText('Umsätze')
+    // Read once, so that it is known from before the click.
+    await userEvent.click(screen.getByRole('button', { name: /^Alle/ }))
+    await waitFor(() => {
+      expect(calls.some((call) => call.path === all)).toBe(true)
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /^Offen/ }))
+    stands({ running: true })
+    await userEvent.click(screen.getByRole('button', button))
+    await screen.findByRole('button', running)
+
+    failing = 500
+    await userEvent.click(screen.getByRole('button', { name: /^Alle/ }))
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    expect(screen.getByRole('button', running)).toBeTruthy()
+    expect(told()).toEqual([])
+
+    failing = null
+    answers.set(all, view([row()], { fetching: { ...never, last: { at, added: 5 } } }))
+    await screen.findByText('5 neue Umsätze', {}, { timeout: 4000 })
+    expect(screen.getByRole('button', button)).toBeTruthy()
+  }, 15_000)
+
+  it('gives its own fetch up in the end, whatever keeps the page from being read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+
+    try {
+      stands({ failure: 'unreachable' })
+      shown(cache())
+
+      const click = await screen.findByRole('button', button)
+
+      failing = 500
+      fireEvent.click(click)
+      // Two and a half minutes at the bank, ten for the documents and nearly five for the last.
+      await act(() => vi.advanceTimersByTimeAsync(17.5 * 60_000))
+      expect(screen.getByRole('button', running)).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(3 * 60_000))
+      expect((screen.getByRole('button', button) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    [401, 'nobody is signed in any more'],
+    [403, 'the right is gone'],
+  ])(
+    'asks no more after a %i, where %s, and goes on once it is answered',
+    async (status) => {
+      const queries = cache()
+      const asked = () => calls.filter((call) => call.path === path).length
+
+      stands()
+      shown(queries)
+      await screen.findByText('Noch nie abgerufen')
+      stands({ running: true })
+      await userEvent.click(screen.getByRole('button', button))
+      await screen.findByRole('button', running)
+
+      failing = status
+      await waitFor(
+        () => {
+          expect(queries.getQueryState([...bankKey, 'open', 0])?.status).toBe('error')
+        },
+        { timeout: 4000 },
+      )
+
+      const before = asked()
+
+      await act(() => new Promise((done) => setTimeout(done, 4500)))
+      expect(asked()).toBe(before)
+
+      // Asked anew, as a look at the page does, it follows its fetch again.
+      failing = null
+      await act(() => queries.invalidateQueries({ queryKey: bankKey }))
+      stands({ last: { at, added: 5 } })
+      await screen.findByText('5 neue Umsätze', {}, { timeout: 4000 })
+      expect((screen.getByRole('button', button) as HTMLButtonElement).disabled).toBe(false)
+    },
+    20_000,
+  )
+
+  it('lets its own fetch go where somebody changes the tenant while it runs', async () => {
+    const queries = cache()
+
+    stands()
+    shown(queries)
+    await screen.findByText('Noch nie abgerufen')
+    stands({ running: true })
+    await userEvent.click(screen.getByRole('button', button))
+    await screen.findByRole('button', running)
+    expect(told()).toEqual([])
+    page.turn += 1
+    // Something of the new one arrives.
+    stands({ running: true, last: { at, added: 1 } })
+    await act(() => queries.invalidateQueries({ queryKey: bankKey }))
+    await screen.findByText('1 neuer Umsatz')
+    expect(told()).toEqual([somebody])
+  })
+
+  it('keeps no fetch as its own that began for the tenant before', async () => {
+    let answer = () => {}
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    stands()
+    shown(cache())
+    await screen.findByText('Noch nie abgerufen')
+    await userEvent.click(screen.getByRole('button', button))
+    await screen.findByRole('button', running)
+    page.turn += 1
+    await act(async () => {
+      answer()
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    // None of this tenant runs, and its button is there for a click.
+    expect((screen.getByRole('button', button) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('says why it did not start', async () => {
+    stands()
+    shown()
+    declined = 'Der Tag, ab dem abgerufen wird, kommt erst noch.'
+    await userEvent.click(await screen.findByRole('button', button))
+    expect((await screen.findByRole('alert')).textContent).toBe(declined)
+    expect(screen.getByRole('button', button)).toBeTruthy()
+  })
+
+  it('tells who only reads how it went, without a button', async () => {
+    signedInAs(['journal.read'])
+    stands({ last: { at, added: 5 } })
+    shown()
+    await screen.findByText('5 neue Umsätze')
+    expect(screen.queryByRole('button', button)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Kontoauszug einlesen' })).toBeNull()
+  })
+
+  it('lets an answer go that comes after somebody changed the tenant', async () => {
+    let answer = () => {}
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    declined = 'Das war im anderen Betrieb.'
+    stands()
+    shown()
+    await userEvent.click(await screen.findByRole('button', button))
+    await screen.findByRole('button', { name: 'Wird abgerufen …' })
+
+    const asked = calls.length
+
+    page.turn += 1
+    await act(async () => {
+      answer()
+      await new Promise((done) => setTimeout(done, 50))
+    })
+    expect(said()).not.toContain('anderen Betrieb')
+    expect(calls).toHaveLength(asked)
   })
 })

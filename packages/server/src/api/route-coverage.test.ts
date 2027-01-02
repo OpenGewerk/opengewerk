@@ -42,6 +42,13 @@ const controllers = ApiModule.create(database, noIdentities, { authentication })
 /** The same module on a closed instance, where the setup is left out. */
 const whenClosed = ApiModule.create(database, noIdentities).controllers ?? []
 
+/** And with what fetching from a bank takes, which the preview alone hands in (#1461). */
+const withBank =
+  ApiModule.create(database, noIdentities, {
+    authentication,
+    bankFetching: { productId: 'TEST', addressProblem: () => null },
+  }).controllers ?? []
+
 describe('every route', () => {
   it('is registered in the first place', () => {
     // Without this the checks below would pass on an empty list, and an empty
@@ -54,6 +61,24 @@ describe('every route', () => {
 
   it('declares the right it needs, writing ones above all', () => {
     expect(undeclared(routesOf(controllers)).map((route) => route.name)).toEqual([])
+  })
+
+  it('for fetching from a bank is there only where that was handed in, and declares its right', () => {
+    const names = (of: typeof controllers) => routesOf(of).map((route) => route.name)
+
+    expect(names(withBank).filter((name) => !names(controllers).includes(name))).toEqual([
+      'POST /bank/fetch',
+      'POST /bank/missing-days/read-in',
+    ])
+    expect(undeclared(routesOf(withBank)).map((route) => route.name)).toEqual([])
+
+    for (const path of ['POST /bank/fetch', 'POST /bank/missing-days/read-in']) {
+      expect(routesOf(withBank).find(({ name }) => name === path)).toMatchObject({
+        permission: 'journal.write',
+        isPublic: false,
+        writes: true,
+      })
+    }
   })
 
   /**
