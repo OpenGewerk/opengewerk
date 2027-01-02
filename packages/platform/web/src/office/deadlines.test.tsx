@@ -895,54 +895,113 @@ describe('the list of deadlines', () => {
   it.each([
     ['its card was closed', 'Abbrechen'],
     ['another one was opened', 'Frist zu P-0043 ändern'],
+    ['its card was opened anew', 'Frist zu P-0043 ändern', 'Frist zu Paket P-0042 ändern'],
     ['it was ended by its own record', 'Unterschrift'],
-  ])('says nothing any more of a lost save once %s (opengewerk#1522)', async (_, button) => {
-    const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+  ])(
+    'says nothing any more of a lost save once %s (opengewerk#1522)',
+    async (_, button, then = '') => {
+      const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
 
-    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 }), other]))
-    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
-    list(undefined, {
-      applies: (deadline) => deadline.id === 'd-1',
-      label: 'Unterschrift',
-      dialog: (_deadline, on) => (
-        <button
-          type="button"
-          onClick={() => {
-            on.onDone()
-            on.onClose()
-          }}
-        >
-          Unterschrieben
-        </button>
-      ),
-    })
+      server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 }), other]))
+      server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+      list(undefined, {
+        applies: (deadline) => deadline.id === 'd-1',
+        label: 'Unterschrift',
+        dialog: (_deadline, on) => (
+          <button
+            type="button"
+            onClick={() => {
+              on.onDone()
+              on.onClose()
+            }}
+          >
+            Unterschrieben
+          </button>
+        ),
+      })
 
-    const user = userEvent.setup()
+      const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
-    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
-    await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await screen.findByText('Gerade nicht.')
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByText('Gerade nicht.')
 
-    // It leaves the list later, signed here or ended by a colleague.
-    const before = asked(firstPage)
+      // It leaves the list later, signed here or ended by a colleague.
+      const before = asked(firstPage)
 
-    server.answer('GET', firstPage, aPage([other]))
-    await user.click(screen.getAllByRole('button', { name: button })[0]!)
+      server.answer('GET', firstPage, aPage([other]))
+      await user.click(screen.getAllByRole('button', { name: button })[0]!)
 
-    if (button === 'Unterschrift') {
-      await user.click(screen.getByRole('button', { name: 'Unterschrieben' }))
-    } else {
-      focusManager.setFocused(false)
-      focusManager.setFocused(true)
-    }
+      if (then !== '') {
+        await user.click(screen.getByRole('button', { name: then }))
+      }
 
-    await waitFor(() => {
-      expect(asked(firstPage)).toBeGreaterThan(before)
-      expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
-    })
-    expect(screen.queryByText(/Gerade nicht/)).toBeNull()
-  })
+      if (button === 'Unterschrift') {
+        await user.click(screen.getByRole('button', { name: 'Unterschrieben' }))
+      } else {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+      }
+
+      await waitFor(() => {
+        expect(asked(firstPage)).toBeGreaterThan(before)
+        expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+      })
+      expect(screen.queryByText(/Gerade nicht/)).toBeNull()
+    },
+  )
+
+  it.each([
+    ['gets lost', 503],
+    ['comes', 200],
+  ])(
+    'leaves the card of another one alone where the answer to a closed one %s late (opengewerk#1522)',
+    async (_, status) => {
+      const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+
+      server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 }), other]))
+      server.answer(
+        'PATCH',
+        '/deadlines/d-1',
+        status === 200 ? aDeadline() : { message: 'Gerade nicht.' },
+        status,
+      )
+      list()
+
+      const user = userEvent.setup()
+
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+
+      const answered = globalThis.fetch
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          await held
+        }
+
+        return answered(path, init)
+      })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      await user.click(screen.getByRole('button', { name: 'Frist zu P-0043 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '9')
+
+      // By the time the answer is there, the first one is no longer in the list.
+      server.answer('GET', firstPage, aPage([other]))
+      release()
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+      })
+      expect(screen.queryByText(/Gerade nicht/)).toBeNull()
+      expect(screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen').value).toBe('9')
+    },
+  )
 
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
     server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])

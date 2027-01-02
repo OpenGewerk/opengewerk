@@ -249,11 +249,21 @@ export function SupplierScreen() {
         main={
           readsArticles || readsPurchase ? (
             <>
-              {readsPurchase ? <SupplierMarkupPanel supplierId={supplierId} /> : null}
-              {readsPurchase ? <MetalPricesPanel supplierId={supplierId} /> : null}
+              {readsPurchase ? (
+                <OwnNotice>
+                  <SupplierMarkupPanel supplierId={supplierId} />
+                </OwnNotice>
+              ) : null}
+              {readsPurchase ? (
+                <OwnNotice>
+                  <MetalPricesPanel supplierId={supplierId} />
+                </OwnNotice>
+              ) : null}
               {keepsPurchase ? <ImportsPanel supplierId={supplierId} /> : null}
               {readsArticles ? (
-                <SupplierArticles query={sold} page={page} onPage={setPage} />
+                <OwnNotice>
+                  <SupplierArticles query={sold} page={page} onPage={setPage} />
+                </OwnNotice>
               ) : null}
             </>
           ) : null
@@ -270,6 +280,11 @@ export function SupplierScreen() {
       />
     </Screen>
   )
+}
+
+/** Keeps what a part says of itself beside it: it stays in sight as long as the part does. */
+function OwnNotice({ children }: { readonly children: ReactNode }) {
+  return <div className="flex min-w-0 flex-col gap-3">{children}</div>
 }
 
 /** "Angaben": where the supplier is, how to reach it, the number it knows the business by. */
@@ -831,12 +846,15 @@ function SupplierArticles({
 
   if (total === 0) {
     return (
-      <Panel title="Artikel">
-        <p className="text-[13px] leading-[1.4] text-ink-muted">
-          Noch kein Artikel von diesem Lieferanten. Ein Lieferant kommt an der Seite eines Artikels
-          dazu, unter „Lieferant hinzufügen“.
-        </p>
-      </Panel>
+      <>
+        <FromBefore asked={together(query)} />
+        <Panel title="Artikel">
+          <p className="text-[13px] leading-[1.4] text-ink-muted">
+            Noch kein Artikel von diesem Lieferanten. Ein Lieferant kommt an der Seite eines
+            Artikels dazu, unter „Lieferant hinzufügen“.
+          </p>
+        </Panel>
+      </>
     )
   }
 

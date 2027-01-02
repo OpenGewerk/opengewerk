@@ -693,6 +693,35 @@ describe('a supplier', () => {
     expect(table.isConnected).toBe(true)
   })
 
+  it('says so too where it had no article before, once for each part that could not be read (#1522)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, { total: 0, rows: [] })
+    serverSays('POST', /^\/suppliers\/s-1\/metal-prices$/, { message: 'Gerade nicht.' }, 502)
+    serverSays('GET', /\/metal-prices\?/, { total: 0, current: [], rows: [] })
+    await mount('/lieferanten/s-1')
+    await screen.findByText(/^Noch kein Artikel von diesem Lieferanten/)
+    await userEvent.click(await screen.findByRole('button', { name: 'Metallpreis eintragen' }))
+    await userEvent.type(screen.getByLabelText('Preis in Euro je 100 kg'), '262,10')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, { message: 'Das Lesen nicht.' }, 502)
+    serverSays('GET', /\/metal-prices\?/, { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Preis anlegen' }))
+
+    await waitFor(
+      () => {
+        expect(screen.getAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(2)
+      },
+      { timeout: 4000 },
+    )
+    expect(screen.getByText(/^Noch kein Artikel von diesem Lieferanten/)).toBeTruthy()
+
+    // Each stays in sight with its own part alone, so that none covers another.
+    const parts = screen
+      .getAllByText(/^Der neue Stand ließ sich nicht laden/)
+      .map((each) => each.closest('[role="status"]')?.parentElement)
+
+    expect(parts[0]).not.toBe(parts[1])
+  })
+
   it('reads the markup again for whoever left the page after its answer got lost (#1522)', async () => {
     const path = /^\/suppliers\/s-1\/markup$/
     const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })

@@ -198,6 +198,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // moved to a later day, the deadline may be behind what is loaded, and the
   // refusal would go with it and look like a success.
   const [refusal, setRefusal] = useState<Refusal<View> | null>(null)
+  // The same from the card, which has something to say only while it is open.
+  const [cardRefusal, setCardRefusal] = useState<Refusal<View> | null>(null)
   const refresh = useRefresh(props.afterChange)
   const wanted = useDeferredValue(search.trim())
   const { people } = props.usePeople()
@@ -247,13 +249,12 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     setRefusal(null)
   }
 
-  /** Left or ended, a deadline has nothing to say any more of what went wrong with it before. */
-  const settled = (id: string | null) => {
-    setRefusal((before) => (before?.deadline.id === id ? null : before))
-  }
-
+  // From the card only of the deadline it is open for: left or ended, that has nothing to
+  // say any more, also where its answer gets lost only after that.
   const unseen =
-    refusal !== null && !rows.some((row) => row.id === refusal.deadline.id) ? refusal : null
+    [refusal, cardRefusal?.deadline.id === editing ? cardRefusal : null].find(
+      (each) => each !== null && !rows.some((row) => row.id === each.deadline.id),
+    ) ?? null
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
     opened && Array.isArray(kinds.data)
@@ -290,6 +291,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onChange={(event) => {
                 setSearch(event.target.value)
                 setRefusal(null)
+                setCardRefusal(null)
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -368,10 +370,16 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onEnd={() => {
                 setEnding(opened)
               }}
-              onRefused={setRefusal}
+              onRefused={(refused) => {
+                setCardRefusal(refused)
+
+                if (refused === null) {
+                  setRefusal(null)
+                }
+              }}
+              // Only itself: an answer that comes late finds another one open by then.
               onClose={() => {
-                settled(opened.id)
-                setEditing(null)
+                setEditing((id) => (id === opened.id ? null : id))
               }}
             />
           ) : null}
@@ -380,7 +388,6 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             : props.ownDone?.dialog(ending, {
                 onDone: () => {
                   refresh()
-                  settled(ending.id)
                   setEditing((id) => (id === ending.id ? null : id))
                 },
                 // Only itself: an answer that comes late finds another one open by then.
@@ -403,13 +410,19 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               selected={editing}
               onEdit={(id) => {
                 if (id !== editing) {
-                  settled(editing)
+                  setCardRefusal(null)
                 }
 
                 setEditing(id)
               }}
               onEnd={setEnding}
-              onRefused={setRefusal}
+              onRefused={(refused) => {
+                setRefusal(refused)
+
+                if (refused === null) {
+                  setCardRefusal(null)
+                }
+              }}
               props={props}
               footer={
                 first?.total === null && !pages.hasNextPage ? null : (
