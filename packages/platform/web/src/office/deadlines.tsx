@@ -7,6 +7,7 @@ import {
 import {
   keepPreviousData,
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -204,13 +205,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // was opened. Its dialog belongs to the screen: in a row it would take on
   // the look of its cell, and go with the row when the list is read again.
   const [ending, setEnding] = useState<View | null>(null)
-  // What the server refused, one per deadline. Its line says so as long as it is there:
-  // moved to a later day, the deadline may be behind what is loaded, and the
-  // refusal would go with it and look like a success.
-  const [refusals, setRefusals] = useState<readonly Refusal<View>[]>([])
-  // The saves on a card whose answer got lost, which say something only while that is open. One
-  // per deadline: the answer to one left before must not take away what the open one says.
-  const [lost, setLost] = useState<readonly Refusal<View>[]>([])
+  // What went wrong with a deadline, one per deadline: while one change of it is on its way
+  // no other goes out. Its card says it while that is open, and its line otherwise. Where the
+  // line is gone with it, moved to a later day for one, the list does: saying nothing would
+  // look like a success.
+  const [failures, setFailures] = useState<readonly Failure<View>[]>([])
   const refresh = useRefresh(props.afterChange)
   const wanted = useDeferredValue(search.trim())
   const { people } = props.usePeople()
@@ -257,38 +256,30 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   const narrow = (change: () => void) => {
     change()
     setOpening(null)
-    setRefusals([])
-    setLost([])
+    setFailures([])
   }
 
-  const onRefused = (id: string, refused: Refusal<View> | null) => {
-    setRefusals((before) => [
-      ...before.filter((each) => each.deadline.id !== id),
-      ...(refused === null ? [] : [refused]),
-    ])
-    // Only a new try at the same one is done with what is said of it. What got lost by the
-    // time of a refusal is from a later try, on the card opened again.
-    if (refused === null) {
-      setLost((before) => before.filter((each) => each.deadline.id !== id))
-    }
+  /** Done with what was said of a deadline: read and left, or tried again. */
+  const forget = (id: string | null) => {
+    setFailures((before) => before.filter((each) => each.deadline.id !== id))
   }
-  /** What the card said before it was left has been read. What comes after that has not. */
-  const readOn = (id: string | null) => {
-    setRefusals((before) => before.filter((each) => each.deadline.id !== id))
-    setLost((before) => before.filter((each) => each.deadline.id !== id))
+  const onFailed = (now: Failure<View>) => {
+    setFailures((before) => [...before.filter((each) => each.deadline.id !== now.deadline.id), now])
   }
+  const troubleOf = (id: string) => failures.find((each) => each.deadline.id === id)?.said ?? null
 
-  const unseen = [
-    ...refusals.map((each) => ({ ...each, key: `refused ${each.deadline.id}` })),
-    ...lost
-      .filter((each) => each.deadline.id === editing)
-      .map((each) => ({ ...each, key: `lost ${each.deadline.id}` })),
-  ].filter((each) => !rows.some((row) => row.id === each.deadline.id))
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
     opened && Array.isArray(kinds.data)
       ? (kinds.data.find((candidate) => candidate.key === opened.kind) ?? null)
       : null
+  const onCard = opened && openedKind ? opened.id : null
+  // A dropped one has no buttons, and with them no place for it in its line.
+  const unseen = failures.filter(
+    ({ deadline }) =>
+      deadline.id !== onCard &&
+      !rows.some((row) => row.id === deadline.id && row.status !== 'dropped'),
+  )
 
   return (
     <Screen>
@@ -319,8 +310,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               placeholder={props.words.searchPlaceholder}
               onChange={(event) => {
                 setSearch(event.target.value)
-                setRefusals([])
-                setLost([])
+                setFailures([])
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -329,9 +319,12 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 key={filter.value}
                 pressed={status === filter.value}
                 onPress={() => {
-                  narrow(() => {
-                    setStatus(filter.value)
-                  })
+                  // Pressed once more it narrows nothing, and an open card keeps what it holds.
+                  if (filter.value !== status) {
+                    narrow(() => {
+                      setStatus(filter.value)
+                    })
+                  }
                 }}
               >
                 {filter.label}
@@ -387,8 +380,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
           {pages.isFetching
             ? null
-            : unseen.map(({ deadline, said, key }) => (
-                <p key={key} role="alert" className="m-0 text-[13px] text-conflict">
+            : unseen.map(({ deadline, said }) => (
+                <p key={deadline.id} role="alert" className="m-0 text-[13px] text-conflict">
                   {`${deadline.kindTitle}, ${props.source.name(deadline)}: ${said}`}
                 </p>
               ))}
@@ -401,26 +394,16 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onEnd={() => {
                 setEnding(opened)
               }}
-              onRefused={onRefused}
-              onLost={(now) => {
-                // Opened again since, it says what came of its own saves.
-                if (shown.current !== opening) {
-                  return
-                }
-
-                // A refusal from before this save went with its start. One that stands by now
-                // is the answer to another try meanwhile, and stays beside it.
-                setLost((before) => [
-                  ...before.filter((each) => each.deadline.id !== now.deadline.id),
-                  now,
-                ])
+              trouble={troubleOf(opened.id)}
+              onTry={() => {
+                forget(opened.id)
               }}
+              onFailed={onFailed}
               onClose={() => {
-                readOn(opened.id)
+                forget(opened.id)
                 setOpening(null)
               }}
-              // Only itself: an answer that comes late finds another one open by then. What
-              // is said of it stays, which is the answer to another try meanwhile.
+              // Only itself: an answer that comes late finds another one open by then.
               onSaved={() => {
                 if (shown.current === opening) {
                   setOpening(null)
@@ -433,6 +416,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             : props.ownDone?.dialog(ending, {
                 onDone: () => {
                   refresh()
+                  forget(ending.id)
                   setOpening((now) => (now?.id === ending.id ? null : now))
                 },
                 // Only itself: an answer that comes late finds another one open by then.
@@ -455,12 +439,14 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               selected={editing}
               onEdit={(id) => {
                 if (id !== editing) {
-                  readOn(editing)
+                  forget(editing)
                   setOpening({ id })
                 }
               }}
               onEnd={setEnding}
-              onRefused={onRefused}
+              troubleOf={(id) => (id === onCard ? null : troubleOf(id))}
+              onTry={forget}
+              onFailed={onFailed}
               props={props}
               footer={
                 first?.total === null && !pages.hasNextPage ? null : (
@@ -540,7 +526,9 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   selected,
   onEdit,
   onEnd,
-  onRefused,
+  troubleOf,
+  onTry,
+  onFailed,
   props,
   footer,
 }: {
@@ -550,7 +538,10 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   readonly selected: string | null
   readonly onEdit: (id: string) => void
   readonly onEnd: (deadline: View) => void
-  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
+  /** What the line of a deadline says went wrong; null where its card says it. */
+  readonly troubleOf: (id: string) => string | null
+  readonly onTry: (id: string) => void
+  readonly onFailed: (failure: Failure<View>) => void
   readonly props: DeadlineListProps<View, Kind>
   /** How many of how many are shown, and the way to the next page; null for none. */
   readonly footer: ReactNode
@@ -575,7 +566,11 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
         deadline={deadline}
         onEdit={onEdit}
         onEnd={onEnd}
-        onRefused={onRefused}
+        trouble={troubleOf(deadline.id)}
+        onTry={() => {
+          onTry(deadline.id)
+        }}
+        onFailed={onFailed}
         props={props}
       />
     ) : null
@@ -685,10 +680,26 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   )
 }
 
-/** What the server refused, with the deadline it was about as the page showed it. */
-interface Refusal<View extends DeadlineView> {
+/** What went wrong, with the deadline it was about as the page showed it. */
+interface Failure<View extends DeadlineView> {
   readonly deadline: View
   readonly said: string
+}
+
+/** What goes for every change of a deadline, from its line and from its card. */
+const changeOf = (id: string) => ({
+  mutationKey: ['deadline-change', id],
+  // Without a connection it would wait for one, with the deadline locked until then.
+  networkMode: 'always' as const,
+})
+
+/**
+ * Whether a change of this deadline is on its way, from its line or its card, also from one
+ * left since. Nothing else goes out of it until then: the answers could come in any order, and
+ * the last one would stand for what came of the other (opengewerk#1522).
+ */
+function useBeingChanged(id: string): boolean {
+  return useIsMutating({ mutationKey: changeOf(id).mutationKey }) > 0
 }
 
 /** The buttons of a row: open it for a change, and done or back again. */
@@ -696,34 +707,31 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
   deadline,
   onEdit,
   onEnd,
-  onRefused,
+  trouble,
+  onTry,
+  onFailed,
   props,
 }: {
   readonly deadline: View
   readonly onEdit: (id: string) => void
   readonly onEnd: (deadline: View) => void
-  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
+  readonly trouble: string | null
+  readonly onTry: () => void
+  readonly onFailed: (failure: Failure<View>) => void
   readonly props: DeadlineListProps<View, Kind>
 }) {
   const refresh = useRefresh(props.afterChange)
   const reread = useRefresh(undefined)
-  const [trouble, setTrouble] = useState<string | null>(null)
   const own = ownDoneOf(deadline, props)
+  const busy = useBeingChanged(deadline.id)
   const settle = useMutation({
+    ...changeOf(deadline.id),
     mutationFn: () =>
       deadline.status === 'done' ? reopenDeadline(deadline.id) : markDeadlineDone(deadline),
-    onMutate: () => {
-      onRefused(deadline.id, null)
-    },
-    onSuccess: () => {
-      setTrouble(null)
-      refresh()
-    },
+    onMutate: onTry,
+    onSuccess: refresh,
     onError: (error) => {
-      const said = saidWhy(error, 'Das ließ sich nicht speichern.')
-
-      setTrouble(said)
-      onRefused(deadline.id, { deadline, said })
+      onFailed({ deadline, said: saidWhy(error, 'Das ließ sich nicht speichern.') })
       // Refused, the deadline is another one than the list shows. Without an answer
       // it may be done all the same, and with it what the application keeps beside it.
       ;(isRefusedForGood(error) ? reread : refresh)()
@@ -751,7 +759,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
         <Button
           size="small"
           icon={deadline.status === 'done' ? RotateCcw : undefined}
-          disabled={settle.isPending}
+          disabled={busy}
           onClick={() => {
             settle.mutate()
           }}
@@ -761,6 +769,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
       ) : own.label === null ? null : (
         <Button
           size="small"
+          disabled={busy}
           onClick={() => {
             onEnd(deadline)
           }}
@@ -818,8 +827,9 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   kind,
   props,
   onEnd,
-  onRefused,
-  onLost,
+  trouble,
+  onTry,
+  onFailed,
   onClose,
   onSaved,
 }: {
@@ -827,9 +837,9 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   readonly kind: Kind
   readonly props: DeadlineListProps<View, Kind>
   readonly onEnd: () => void
-  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
-  /** A save whose answer got lost, which is of no interest once the card is left. */
-  readonly onLost: (refusal: Refusal<View>) => void
+  readonly trouble: string | null
+  readonly onTry: () => void
+  readonly onFailed: (failure: Failure<View>) => void
   readonly onClose: () => void
   /** The change or the ending came through. */
   readonly onSaved: () => void
@@ -843,8 +853,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   const [ownResponsible, setOwnResponsible] = useState<string | null>(null)
   const lead = ownLead ?? (deadline.ownLeadDays === null ? '' : String(deadline.ownLeadDays))
   const responsible = ownResponsible ?? deadline.ownResponsibleUserId ?? ''
-  const [trouble, setTrouble] = useState<string | null>(null)
   const own = ownDoneOf(deadline, props)
+  const busy = useBeingChanged(deadline.id)
 
   const typed = lead.trim()
   const leadDays = typed === '' ? null : Number(typed)
@@ -871,47 +881,45 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   const changed = Object.keys(change).length > 0
 
   const save = useMutation({
+    ...changeOf(deadline.id),
     mutationFn: (sent: typeof change) => changeDeadline(deadline.id, sent),
-    onMutate: () => {
-      onRefused(deadline.id, null)
-    },
+    onMutate: onTry,
     onSuccess: () => {
       refresh()
       onSaved()
     },
     onError: (error) => {
-      const said = saidWhy(error, 'Die Frist ließ sich nicht speichern.')
-
-      setTrouble(said)
+      onFailed({ deadline, said: saidWhy(error, 'Die Frist ließ sich nicht speichern.') })
 
       if (!isRefusedForGood(error)) {
         // It may have come through, and the list behind the card then says so.
         // With another person it can leave a list of the one from before, and
         // the card with it: the list says then what went wrong.
-        onLost({ deadline, said })
         refresh()
       }
     },
   })
   const done = useMutation({
+    ...changeOf(deadline.id),
     mutationFn: () => markDeadlineDone(deadline),
-    onMutate: () => {
-      onRefused(deadline.id, null)
-    },
+    onMutate: onTry,
     onSuccess: () => {
       refresh()
       onSaved()
     },
     onError: (error) => {
-      const said = saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.')
-
-      setTrouble(said)
-      onRefused(deadline.id, { deadline, said })
+      onFailed({
+        deadline,
+        said: saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.'),
+      })
       // Due on another day by now: the card shows that day, and a second try
       // is for it and not for the old one again. Without an answer it may be done.
       ;(isRefusedForGood(error) ? reread : refresh)()
     },
   })
+
+  // With the answer the card closes, and what was typed meanwhile would go with it.
+  const closing = save.isPending || done.isPending
 
   const options = [
     { value: '', label: `Wie die Art vorgibt: ${label}` },
@@ -939,6 +947,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
             numeric
             inputMode="numeric"
             value={lead}
+            disabled={closing}
             placeholder={String(kindLead)}
             onChange={(event) => {
               setOwnLead(event.target.value)
@@ -950,6 +959,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         <SelectField
           label="Verantwortlich"
           value={responsible}
+          disabled={closing}
           onChange={setOwnResponsible}
           options={options}
           hint={`Die Vorgabe der Art: ${label.replace(/^\S/, (first) => first.toLocaleLowerCase('de'))}.`}
@@ -964,7 +974,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         {own === null ? (
           <Button
             icon={Check}
-            disabled={done.isPending}
+            disabled={busy}
             onClick={() => {
               done.mutate()
             }}
@@ -974,6 +984,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         ) : own.label === null ? null : (
           <Button
             icon={Check}
+            disabled={busy}
             onClick={() => {
               onEnd()
             }}
@@ -986,7 +997,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         <Button
           tone="primary"
           icon={Check}
-          disabled={!changed || problem !== null || save.isPending}
+          disabled={!changed || problem !== null || busy}
           onClick={() => {
             save.mutate(change, {
               // Here and not above, which would go by what the list says when the answer

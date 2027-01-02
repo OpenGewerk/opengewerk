@@ -142,6 +142,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   von vorher ist. Die Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt
   die Antwort zu einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt
   offen, samt dem, was darin eingetragen ist.
+- Ließ sich eine Frist nicht speichern oder nicht als erledigt markieren, steht das jetzt immer irgendwo (#1522): auf
+  ihrer Karte, in ihrer Zeile oder über der Liste. Solange eine Änderung unterwegs ist, geht zu derselben Frist keine
+  zweite hinaus. Warum: Bisher konnte die spätere Antwort verdecken, was aus der anderen Änderung geworden war, und die
+  Frist sah erledigt aus, obwohl sie es nicht war.
 - Wer unter „Zugänge“ zwei Rollen schnell hintereinander anhakte, verlor die erste wieder (#1522). Die Kästen warten
   jetzt, bis die Liste neu gelesen ist.
 - Nach „Verwerfen“ einer wartenden E-Mail-Adresse zeigt das Feld wieder die geltende (#1522). Die verworfene blieb

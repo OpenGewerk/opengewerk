@@ -385,17 +385,18 @@ describe('the own details on the account screen', () => {
     })
     await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
 
-    const question = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
-    const leave = question.getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+    // Looked for anew each time: one that closed too early would stay locked in the hand.
+    const question = () => within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+    const leave = () => question().getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
 
-    await userEvent.type(question.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
-    expect(leave.disabled).toBe(false)
-    await userEvent.click(question.getByRole('button', { name: 'Weiter' }))
+    await userEvent.type(question().getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    expect(leave().disabled).toBe(false)
+    await userEvent.click(question().getByRole('button', { name: 'Weiter' }))
     await waitFor(() => {
       expect(sent('POST', '/api/auth/reconfirm')).toHaveLength(1)
     })
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(leave.disabled).toBe(true)
+    expect(leave().disabled).toBe(true)
     letGo()
     await details.findByText('So nicht.')
     expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
