@@ -55,6 +55,7 @@ import {
 import type { EditResult } from '@opengewerk/platform-web/sync'
 import {
   keepPreviousData,
+  useIsMutating,
   type UseQueryResult,
   useMutation,
   useQuery,
@@ -251,7 +252,7 @@ export function SupplierScreen() {
             <>
               {readsPurchase ? (
                 <OwnNotice>
-                  <SupplierMarkupPanel supplierId={supplierId} />
+                  <SupplierMarkupPanel key={supplierId} supplierId={supplierId} />
                 </OwnNotice>
               ) : null}
               {readsPurchase ? (
@@ -314,6 +315,9 @@ function SupplierFacts({ supplier }: { readonly supplier: RecordState }) {
   )
 }
 
+/** The saves of the markup of one supplier, also from a page left by now. */
+const markupWrite = (supplierId: string) => ['supplier-markup', supplierId, 'save'] as const
+
 /**
  * "Aufschlag auf Material" (#463): the supplier's own markup on what it is
  * the main supplier of, or the business's. Changed here by whoever keeps
@@ -334,21 +338,25 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   const [unsure, setUnsure] = useState(false)
   // Whether any save got no answer, also one of the word on the metal alone: what is
   // shown may be from before it.
-  // Left that way and come back to, it is as well, until it is read.
-  const [left] = useState(
-    () => queries.getQueryState(['supplier-markup', supplierId])?.isInvalidated === true,
+  // Left that way and come back to, it is as well, until it is read. So it is where the
+  // answer is still to come: it may get lost with nobody left to say so.
+  const writing = useIsMutating({ mutationKey: markupWrite(supplierId) }) > 0
+  const [left, setLeft] = useState(
+    () => writing || queries.getQueryState(['supplier-markup', supplierId])?.isInvalidated === true,
   )
   const [stale, setStale] = useState(left)
 
   useEffect(() => {
-    if (left) {
+    if (left && !writing) {
       void readAnew(queries, ['supplier-markup', supplierId]).then(() => {
+        setLeft(false)
         setStale(false)
       })
     }
-  }, [left, queries, supplierId])
+  }, [left, writing, queries, supplierId])
 
   const save = useMutation({
+    mutationKey: markupWrite(supplierId),
     mutationFn: (said: {
       readonly basisPoints?: number | null
       readonly markupOnMetal: boolean | null

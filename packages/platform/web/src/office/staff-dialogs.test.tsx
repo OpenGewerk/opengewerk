@@ -1121,6 +1121,37 @@ describe('the access of somebody', () => {
     },
   )
 
+  it.each([200, 409])(
+    'saves nothing while a waiting address is being taken back, and does again after a %i',
+    async (status) => {
+      server.answer('GET', '/staff', [
+        lea,
+        {
+          ...max,
+          pendingEmail: 'm.neu@nord.example.de',
+          pendingUntil: '2026-10-31T09:14:00.000Z',
+        },
+      ])
+      server.answer('DELETE', '/staff/u-2/account/address', { message: 'So nicht.' }, status)
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+      const letGo = holdBack('DELETE', '/staff/u-2/account/address')
+
+      await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Einen Moment' }).disabled,
+      ).toBe(true)
+      letGo()
+      await waitFor(() => {
+        expect(
+          within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled,
+        ).toBe(false)
+      })
+    },
+  )
+
   it('saves nothing from an open dialog over a list that could not be read anew', async () => {
     staffScreen()
 

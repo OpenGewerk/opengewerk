@@ -324,6 +324,50 @@ describe('the own details on the account screen', () => {
     })
   })
 
+  it('send no change while a waiting address is being taken back (opengewerk#1522)', async () => {
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', { message: 'Gerade nicht.' }, 503)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const button = (name: string) => details.getByRole<HTMLButtonElement>('button', { name })
+    // One that has the focus keeps it while it is locked.
+    const locked = (name: string) =>
+      button(name).disabled || button(name).getAttribute('aria-disabled') === 'true'
+
+    await userEvent.type(await details.findByDisplayValue('Mia Mitglied'), 'x')
+    await details.findByRole('button', { name: 'Verwerfen' })
+
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        await held
+      }
+
+      return reached(path, init)
+    })
+    expect(locked('Ändern')).toBe(false)
+    await userEvent.click(button('Verwerfen'))
+    expect([locked('Verwerfen'), locked('Ändern')]).toEqual([true, true])
+    await userEvent.type(details.getByLabelText('Name'), '{Enter}')
+    expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
+    letGo()
+    await details.findByText('Gerade nicht.')
+    expect([locked('Verwerfen'), locked('Ändern')]).toEqual([false, false])
+
+    // Nor is it taken back while a change waits to be confirmed.
+    await userEvent.click(button('Ändern'))
+    expect(locked('Verwerfen')).toBe(true)
+  })
+
   it('leave an address alone that was set back and discarded with its button (opengewerk#1522)', async () => {
     const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
 
@@ -342,6 +386,9 @@ describe('the own details on the account screen', () => {
     })
     // The one that got lost never reached the server here, and no other went out.
     expect(sent('PATCH', '/auth/account')).toEqual([])
+    expect(sent('DELETE', '/auth/account/address')).toEqual([
+      { addresses: ['mia.neu@nord.example.de'] },
+    ])
   })
 
   it('are read again where the answer got lost, as the change may stand there (opengewerk#1522)', async () => {

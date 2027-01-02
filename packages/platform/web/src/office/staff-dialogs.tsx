@@ -1253,14 +1253,19 @@ function EditAccess<Value>({
                 disabled={working}
                 onClick={() => {
                   setTrouble(null)
+                  // Nothing is saved meanwhile: the answer ends the doubt about the address,
+                  // and must not meet that of a later change.
+                  setWorking(true)
                   discardCorrectedAddress(person.userId, [person.pendingEmail ?? '']).then(
                     () => {
+                      setWorking(false)
                       // What was asked for here is given up, and the next save leaves it at that.
                       setAnsweredFor((before) => ({ ...before, email: undefined }))
                       unsure.settle(['email'])
                       onSaved()
                     },
                     (error: unknown) => {
+                      setWorking(false)
                       setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
 
                       if (!isRefusedForGood(error)) {

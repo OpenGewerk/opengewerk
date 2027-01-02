@@ -190,7 +190,9 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   const [person, setPerson] = useState('')
   const [search, setSearch] = useState('')
   const [narrowing, setNarrowing] = useState<Readonly<Record<string, string>>>({})
-  const [editing, setEditing] = useState<string | null>(null)
+  // Each opening of a card is one of its own, also of the same deadline again.
+  const [opening, setOpening] = useState<{ readonly id: string } | null>(null)
+  const editing = opening?.id ?? null
   // The deadline whose own ending is asked for (`ownDone`), as it was when it
   // was opened. Its dialog belongs to the screen: in a row it would take on
   // the look of its cell, and go with the row when the list is read again.
@@ -247,7 +249,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   /** A filter set anew, with the card of a deadline that may no longer be in the list closed. */
   const narrow = (change: () => void) => {
     change()
-    setEditing(null)
+    setOpening(null)
     setRefusal(null)
     setLost([])
   }
@@ -386,6 +388,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               }}
               onRefused={onRefused}
               onLost={(now) => {
+                // What was said of it before is over, and only the newer is shown.
+                setRefusal((before) => (before?.deadline.id === now.deadline.id ? null : before))
                 setLost((before) => [
                   ...before.filter((each) => each.deadline.id !== now.deadline.id),
                   now,
@@ -394,7 +398,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               // Only itself: an answer that comes late finds another one open by then.
               onClose={() => {
                 readOn(opened.id)
-                setEditing((id) => (id === opened.id ? null : id))
+                setOpening((now) => (now === opening ? null : now))
               }}
             />
           ) : null}
@@ -403,7 +407,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             : props.ownDone?.dialog(ending, {
                 onDone: () => {
                   refresh()
-                  setEditing((id) => (id === ending.id ? null : id))
+                  setOpening((now) => (now?.id === ending.id ? null : now))
                 },
                 // Only itself: an answer that comes late finds another one open by then.
                 onClose: () => {
@@ -426,9 +430,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onEdit={(id) => {
                 if (id !== editing) {
                   readOn(editing)
+                  setOpening({ id })
                 }
-
-                setEditing(id)
               }}
               onEnd={setEnding}
               onRefused={onRefused}

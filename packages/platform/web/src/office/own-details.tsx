@@ -42,6 +42,9 @@ export function OwnDetails() {
   const [name, setName] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
+  // While a waiting address is taken back nothing else goes out: the answer ends the doubt
+  // about the address, and must not meet that of a later change.
+  const [discarding, setDiscarding] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   // What was asked for without an answer (opengewerk#1522): it may have come through,
@@ -146,6 +149,7 @@ export function OwnDetails() {
 
   async function discard(shown: string) {
     setTrouble(null)
+    setDiscarding(true)
 
     try {
       await discardWaitingAddress([shown])
@@ -156,6 +160,8 @@ export function OwnDetails() {
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')
       void readWhereLost(queries, error, ['waiting-address'])
+    } finally {
+      setDiscarding(false)
     }
   }
 
@@ -190,7 +196,7 @@ export function OwnDetails() {
         </div>
         {confirming ? null : (
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={!changed}>
+            <Button type="submit" disabled={!changed || discarding}>
               Ändern
             </Button>
             <span className="text-[12px] text-ink-muted">
@@ -213,6 +219,7 @@ export function OwnDetails() {
           <div className="flex flex-wrap gap-1.5">
             <Button
               size="small"
+              disabled={discarding}
               onClick={() => {
                 void again()
               }}
@@ -221,6 +228,7 @@ export function OwnDetails() {
             </Button>
             <Button
               size="small"
+              disabled={discarding || confirming}
               onClick={() => {
                 void discard(pending.email)
               }}

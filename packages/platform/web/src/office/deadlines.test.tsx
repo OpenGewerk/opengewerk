@@ -1187,6 +1187,50 @@ describe('the list of deadlines', () => {
     },
   )
 
+  it('leaves the card alone that was opened again before the answer to the first one came (opengewerk#1522)', async () => {
+    const first = aDeadline({ ownLeadDays: 2 })
+
+    server.answer('GET', firstPage, aPage([first]))
+    server.answer('PATCH', '/deadlines/d-1', first)
+    list()
+
+    const user = userEvent.setup()
+    const change = () => screen.getByRole('button', { name: 'Frist zu Paket P-0042 ändern' })
+    const days = () => screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen')
+
+    await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' })
+    await user.click(change())
+    await user.clear(days())
+    await user.type(days(), '7')
+
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let readAgain = false
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        await held
+        readAgain = true
+      }
+
+      return answered(path, init)
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await user.click(change())
+    await user.clear(days())
+    await user.type(days(), '9')
+    release()
+    await waitFor(() => {
+      expect(readAgain).toBe(true)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(days().value).toBe('9')
+  })
+
   it.each([
     ['the save of a card closed before got lost too', 'PATCH', '/deadlines/d-1', 503, 'Speichern'],
     ['ending one before is refused', 'POST', '/deadlines/d-1/done', 409, 'Als erledigt markieren'],

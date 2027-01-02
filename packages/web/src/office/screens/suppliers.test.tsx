@@ -873,6 +873,55 @@ describe('a supplier', () => {
     expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
   })
 
+  it('reads it again also where the answer gets lost only after coming back to the page (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/markup$/
+    const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, standing(2200))
+    serverSays('PUT', path, { message: 'Gerade nicht.' }, 502)
+    await mount('/lieferanten/s-1', 30_000)
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+
+    const through = globalThis.fetch
+    let lose = () => {}
+    const held = new Promise<void>((resolve) => {
+      lose = resolve
+    })
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        await held
+      }
+
+      return through(asked, init)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await act(() => router.navigate({ to: '/lieferanten' }))
+    await act(() => router.navigate({ to: '/lieferanten/s-1' }))
+    expect(await screen.findByText(/^22 %, ein eigener Aufschlag/)).toBeTruthy()
+
+    const change = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Ändern' })
+
+    expect(change().disabled).toBe(true)
+    serverSays('GET', path, { message: 'Das Lesen nicht.' }, 502)
+    lose()
+    // Where the reading fails as well, it stays locked and says why.
+    expect(
+      await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
+    ).toBeTruthy()
+    expect(change().disabled).toBe(true)
+    serverSays('GET', path, standing(3000))
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
+    await waitFor(() => {
+      expect(change().disabled).toBe(false)
+    })
+  })
+
   it('says why the markup stays locked where reading it again fails, and offers to (#1522)', async () => {
     const path = /^\/suppliers\/s-1\/markup$/
     const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
