@@ -1842,17 +1842,36 @@ describe('the access of somebody', () => {
         })
       }
 
-      it.each([
-        ['Name', 'Mo', 'name'],
-        ['E-Mail', 'm.neu@nord.example.de', 'email'],
-      ])('sends a corrected %s once, and only the role again', async (label, value, field) => {
-        const { person, dialog } = await afterLosingTheRole(typed(label, value))
+      it('sends its address again that is still in the field once the one of a colleague is discarded', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
 
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.kollege@nord.example.de')
+        server.answer('GET', '/staff', [lea, max])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByText('m.kollege@nord.example.de')).toBeNull()
+        })
         await save(person, dialog)
         await untilClosed()
 
-        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ [field]: value }])
-        expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([
+          { email: 'm.neu@nord.example.de' },
+          { email: 'm.neu@nord.example.de' },
+        ])
+      })
+
+      it('sends a name typed in again that a colleague set back since', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        await typed('Name', max.name)(dialog)
+        await typed('Name', 'Mo')(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: 'Mo' }])
       })
 
       it('takes back an address set back, which waits for its link', async () => {

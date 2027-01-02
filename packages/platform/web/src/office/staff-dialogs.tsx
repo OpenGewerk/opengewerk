@@ -1060,10 +1060,15 @@ function EditAccess<Value>({
   // The addresses this dialog asked for. One that waits and is none of them is from
   // somebody else, and no save from here takes it back.
   const [addresses, setAddresses] = useState<readonly string[]>([])
-  const nameChanged = name.trim() !== (taken.name ?? person.name) || unsure.has('name')
-  // Taken already, it does not go out once more with a role that failed behind it: each
-  // time the link in the mail before would stop working.
-  const emailChanged = email.trim() !== (taken.email ?? person.email) || unsure.has('email')
+  // Compared with both. What the server took may be discarded or replaced by now, and the
+  // list names that late or not at all: once too often costs a second mail, once too few
+  // would look saved without being it.
+  const nameChanged =
+    name.trim() !== person.name || name.trim() !== (taken.name ?? person.name) || unsure.has('name')
+  const emailChanged =
+    email.trim() !== person.email ||
+    email.trim() !== (taken.email ?? person.email) ||
+    unsure.has('email')
   const roleChanged =
     picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.has('role'))
   const lastDayChanged =
