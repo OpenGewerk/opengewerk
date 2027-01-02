@@ -625,17 +625,25 @@ describe('a change nobody answered', () => {
       expect(sent[1]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
     })
 
-    it('is given up as well where the answer begins and does not go on', async () => {
-      vi.stubGlobal('fetch', (_path: string, init?: RequestInit) =>
-        Promise.resolve({
-          ok: true,
-          status: 200,
-          headers: new Headers(),
-          text: () => silent(init),
-        }),
-      )
+    it('is given up as well where the answer begins and does not go on, with nothing to name', async () => {
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        sent.push(init?.headers as Record<string, string>)
+
+        return path === '/silent'
+          ? Promise.resolve({
+              ok: true,
+              status: 200,
+              headers: new Headers(),
+              text: () => silent(init),
+            })
+          : answer()
+      })
 
       expect(unreachable(await afterTheTime(request('/silent', { method: 'DELETE' })))).toBe(true)
+      // The server answers when it is through with a change, so this one overtakes nothing.
+      await request('/customers')
+      expect(sent[0]?.[changeHeader]).toBeDefined()
+      expect(sent[1]?.[givenUpHeader]).toBeUndefined()
     })
 
     it.each([

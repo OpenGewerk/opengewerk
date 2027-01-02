@@ -70,10 +70,12 @@ export class LostChanges {
     changing?: string,
   ): Promise<readonly string[]> {
     const running = changes.flatMap((change) => {
+      // Also one that is running: it may be sent a second time after it has ended.
+      this.refuse(account, change)
+
       const found = this.running.get(keyOf(account, change))
 
       if (found === undefined) {
-        this.refuse(account, change)
         return []
       }
 
@@ -123,7 +125,8 @@ export class LostChanges {
     }
   }
 
-  private refuse(account: string, change: string): void {
+  /** Takes this change no more should it arrive, for as long as that is kept. */
+  refuse(account: string, change: string): void {
     const now = this.now()
 
     for (const [other, kept] of this.refused) {
@@ -226,8 +229,14 @@ export class LostChangeInterceptor implements NestInterceptor {
       } catch (error) {
         // Refused before it began, so there is nothing open about this one. The page would
         // otherwise count it among those without an answer, and attempt after attempt would
-        // push out the one that still runs.
-        say(isUuid(change) ? [change] : [])
+        // push out the one that still runs. Sent a second time it must not begin either.
+        if (isUuid(change)) {
+          this.changes.refuse(account, change)
+          say([change])
+        } else {
+          say([])
+        }
+
         throw error
       }
     }

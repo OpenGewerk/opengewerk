@@ -1,6 +1,6 @@
 import { type CallHandler, type ExecutionContext, HttpException } from '@nestjs/common'
 import { changeHeader, givenUpHeader } from '@opengewerk/platform-domain'
-import { lastValueFrom, NEVER, type Observable, of, throwError } from 'rxjs'
+import { lastValueFrom, NEVER, type Observable, of, Subject, throwError } from 'rxjs'
 import { describe, expect, it } from 'vitest'
 
 import { newId } from '../database/identifier.js'
@@ -93,6 +93,17 @@ describe('the changes a page has given up', () => {
     expect(await changes.giveUp('mia', [twice], '/customers/1')).toEqual([twice])
   })
 
+  it('are not taken a second time, neither while they run nor after they have ended', async () => {
+    const { changes } = changesAt()
+    const slow = newId<'change'>()
+    const end = changes.begin('mia', slow, '/customers/1')
+
+    await changes.giveUp('mia', [slow])
+    expect(status(() => changes.begin('mia', slow, '/customers/1'))).toBe(409)
+    end()
+    expect(status(() => changes.begin('mia', slow, '/customers/1'))).toBe(409)
+  })
+
   it('are waited for once and not by every request anew', async () => {
     const { changes, clock } = changesAt(10 * minute)
     const slow = newId<'change'>()
@@ -161,18 +172,36 @@ describe('the interceptor of lost changes', () => {
       code: 200,
       settled: late,
     })
+    expect((await through(interceptor, { signedIn: 'mia', change: late })).code).toBe(409)
     expect((await through(interceptor, { userId: 'mia', change: late })).code).toBe(409)
   })
 
-  it('says of a change it held off that it never began', async () => {
+  it('says of a change it held off that it never began, and never lets it', async () => {
     const interceptor = made()
     const [slow, next] = [newId<'change'>(), newId<'change'>()]
-
-    void through(interceptor, { userId: 'mia', change: slow, answer: NEVER })
+    const answer = new Subject<unknown>()
+    const ended = through(interceptor, { userId: 'mia', change: slow, answer })
 
     expect(await through(interceptor, { userId: 'mia', change: next, givenUp: slow })).toEqual({
       code: 503,
       settled: next,
+    })
+
+    // Sent a second time, by a browser or a proxy, once nothing is in its way any more.
+    answer.next(null)
+    answer.complete()
+    expect((await ended).code).toBe(200)
+    expect((await through(interceptor, { userId: 'mia', change: next })).code).toBe(409)
+  })
+
+  it('has nothing settled to say where a request without a name is held off', async () => {
+    const interceptor = made()
+    const slow = newId<'change'>()
+
+    void through(interceptor, { userId: 'mia', change: slow, answer: NEVER })
+    expect(await through(interceptor, { userId: 'mia', givenUp: slow })).toEqual({
+      code: 503,
+      settled: '',
     })
   })
 

@@ -514,7 +514,9 @@ async function send(path: string, init: RequestInit, change?: string): Promise<R
  * How long a change waits for its answer (opengewerk#1537). A line that stands
  * and brings nothing would otherwise hold a dialog until the browser or a
  * proxy gives up, which takes minutes. Given up, it is one nobody answered, as
- * with a lost connection, and the next request names it.
+ * with a lost connection, and the next request names it. Not where the answer
+ * had begun: the server is through with the change by then, and it can
+ * overtake nothing.
  */
 export const answerWithinMs = 60_000
 
