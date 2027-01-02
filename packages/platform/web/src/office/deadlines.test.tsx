@@ -1582,6 +1582,40 @@ describe('the list of deadlines', () => {
     expect(server.heard.slice(before).filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
+  it('frees a deadline once the list is read, whatever else is still on its way (opengewerk#1522)', async () => {
+    const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+
+    server.answer('GET', firstPage, aPage([aDeadline(), other]))
+    server.answer('POST', '/deadlines/d-1/done', {})
+    list()
+
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table')
+    const end = within(table).getAllByRole('button', { name: 'Erledigt' })[0]!
+    const answered = globalThis.fetch
+    const waiting: string[] = []
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method !== 'POST' && path !== firstPage) {
+        waiting.push(path)
+        await new Promise(() => {})
+      }
+
+      return answered(path, init)
+    })
+
+    const before = asked(firstPage)
+
+    await user.click(end)
+    await waitFor(() => {
+      expect(asked(firstPage)).toBeGreaterThan(before)
+      expect(end.getAttribute('aria-disabled')).not.toBe('true')
+      expect(end.hasAttribute('disabled')).toBe(false)
+    })
+    // The kinds and the pass of the engine are asked for anew as well.
+    expect(waiting.length).toBeGreaterThan(0)
+  })
+
   it('keeps what an open card says while somebody searches (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
     server.answer('GET', '/deadlines?status=open&search=P&limit=50', aPage([aDeadline()]))

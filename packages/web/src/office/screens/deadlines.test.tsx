@@ -391,6 +391,33 @@ describe('the list "Fristen"', () => {
     })
 
     it.each([
+      ['reads the list anew where the answer got lost', 503, 1],
+      ['reads nothing anew after a refusal', 409, 0],
+    ])('%s (#1522)', async (_, status, readings) => {
+      serverSays(
+        'POST',
+        '/sites/s-1/state-duties/duty-7/inspections',
+        { message: 'Gerade nicht.' },
+        status,
+      )
+      render(inQueries(<DeadlineListScreen />))
+
+      const user = userEvent.setup()
+      const dialog = await opened('7')
+      const asked = () => calls.filter((call) => call.path.startsWith('/deadlines?')).length
+
+      await within(dialog).findByText('Zentrale 7')
+      await user.type(within(dialog).getByLabelText(/Geprüft am/), '2026-09-18')
+
+      const before = asked()
+
+      await user.click(within(dialog).getByRole('button', { name: 'Eintragen' }))
+      await within(dialog).findByText('Gerade nicht.')
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(asked() - before).toBe(readings)
+    })
+
+    it.each([
       ['says so once it is refused', 409],
       ['closes once it is recorded', 201],
     ])('cannot be left before its answer, and %s (#1522)', async (_, status) => {

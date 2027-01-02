@@ -1070,6 +1070,8 @@ export function RecordInspectionDialog({
     } catch (error) {
       setBusy(false)
       setProblem(problemOf(error))
+      // It may have come through, and the list behind the dialog then says so.
+      void readWhereLost(queries, error, dutiesKey(siteId), ['deadlines'])
     }
   }
 

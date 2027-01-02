@@ -160,13 +160,19 @@ export interface DeadlineListProps<View extends DeadlineView, Kind extends Deadl
 
 /**
  * Asks for the deadlines anew, then lets the application follow up. Waited for, it is done
- * with the reading, also where that failed or waits for a connection.
+ * once the list is read, also where that failed. A connection that goes while it is being read
+ * holds it until it is back, and without one nothing would go out anyway.
  */
 function useRefresh(afterChange: (() => void) | undefined): () => Promise<void> {
   const queries = useQueryClient()
 
   return () => {
-    const read = queries.invalidateQueries({ queryKey: ['deadlines'] })
+    const read = queries.invalidateQueries({ queryKey: ['deadlines', 'list'] })
+
+    void queries.invalidateQueries({
+      queryKey: ['deadlines'],
+      predicate: (query) => query.queryKey[1] !== 'list',
+    })
 
     afterChange?.()
 
