@@ -1132,60 +1132,69 @@ describe('the list of deadlines', () => {
     },
   )
 
-  it('still says that a save got lost once the one of a card closed before does too (opengewerk#1522)', async () => {
-    const first = aDeadline({ ownLeadDays: 2 })
+  it.each([
+    ['the save of a card closed before got lost too', 'PATCH', '/deadlines/d-1', 503, 'Speichern'],
+    ['ending one before is refused', 'POST', '/deadlines/d-1/done', 409, 'Als erledigt markieren'],
+  ])(
+    'still says that a save got lost once %s (opengewerk#1522)',
+    async (_, method, path, status, button) => {
+      const first = aDeadline({ ownLeadDays: 2 })
 
-    server.answer(
-      'GET',
-      firstPage,
-      aPage([first, aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })]),
-    )
-    server.answer('PATCH', '/deadlines/d-1', { message: 'Die erste nicht.' }, 503)
-    server.answer('PATCH', '/deadlines/d-2', { message: 'Die zweite nicht.' }, 503)
-    list()
+      server.answer(
+        'GET',
+        firstPage,
+        aPage([
+          first,
+          aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } }),
+        ]),
+      )
+      server.answer(method, path, { message: 'Die erste nicht.' }, status)
+      server.answer('PATCH', '/deadlines/d-2', { message: 'Die zweite nicht.' }, 503)
+      list()
 
-    const user = userEvent.setup()
-    const answered = globalThis.fetch
-    let release = () => {}
-    const held = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let came = false
+      const user = userEvent.setup()
+      const answered = globalThis.fetch
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let came = false
 
-    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
-      const late = init?.method === 'PATCH' && path.endsWith('/d-1')
+      vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+        const late = init?.method === method && asked.endsWith(path)
 
-      if (late) {
-        await held
-      }
+        if (late) {
+          await held
+        }
 
-      const answer = await answered(path, init)
+        const answer = await answered(asked, init)
 
-      came ||= late
+        came ||= late
 
-      return answer
-    })
-    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
-    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
-    await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
-    await user.click(screen.getByRole('button', { name: 'Frist zu P-0043 ändern' }))
-    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '9')
-    // With its save the second one leaves the list, and its card with it.
-    server.answer('GET', firstPage, aPage([first]))
-    await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Frist zu P-0043 ändern' })).toBeNull()
-    })
-    expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
+        return answer
+      })
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+      await user.click(screen.getByRole('button', { name: button }))
+      await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      await user.click(screen.getByRole('button', { name: 'Frist zu P-0043 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '9')
+      // With its save the second one leaves the list, and its card with it.
+      server.answer('GET', firstPage, aPage([first]))
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Frist zu P-0043 ändern' })).toBeNull()
+      })
+      expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
 
-    release()
-    await waitFor(() => {
-      expect(came).toBe(true)
-    })
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
-    expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
-  })
+      release()
+      await waitFor(() => {
+        expect(came).toBe(true)
+      })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
+    },
+  )
 
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
     server.answer('GET', '/deadlines/kinds', [{ ...pickup, waitsForTheDay: true }, doors])

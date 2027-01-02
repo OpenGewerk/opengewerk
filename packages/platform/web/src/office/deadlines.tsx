@@ -253,7 +253,10 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
   const onRefused = (refused: Refusal<View> | null) => {
     setRefusal(refused)
-    setLost([])
+    // An answer to one that comes late takes nothing away that is said of another one.
+    setLost((before) =>
+      refused === null ? [] : before.filter((each) => each.deadline.id !== refused.deadline.id),
+    )
   }
   /** What the card said before it was left has been read. What comes after that has not. */
   const readOn = (id: string | null) => {
@@ -261,10 +264,10 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     setLost((before) => before.filter((each) => each.deadline.id !== id))
   }
 
-  const unseen =
-    [refusal, lost.find((each) => each.deadline.id === editing) ?? null].find(
-      (each) => each !== null && !rows.some((row) => row.id === each.deadline.id),
-    ) ?? null
+  const unseen = [
+    ...(refusal === null ? [] : [refusal]),
+    ...lost.filter((each) => each.deadline.id === editing),
+  ].filter((each) => !rows.some((row) => row.id === each.deadline.id))
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
     opened && Array.isArray(kinds.data)
@@ -366,11 +369,13 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             />
           </div>
 
-          {unseen === null || pages.isFetching ? null : (
-            <p role="alert" className="m-0 text-[13px] text-conflict">
-              {`${unseen.deadline.kindTitle}, ${props.source.name(unseen.deadline)}: ${unseen.said}`}
-            </p>
-          )}
+          {pages.isFetching
+            ? null
+            : unseen.map(({ deadline, said }) => (
+                <p key={deadline.id} role="alert" className="m-0 text-[13px] text-conflict">
+                  {`${deadline.kindTitle}, ${props.source.name(deadline)}: ${said}`}
+                </p>
+              ))}
           {opened && openedKind ? (
             <DeadlineCard
               key={opened.id}

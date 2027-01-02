@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { probeClient, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InProbe } from '../probe-application.js'
+import { accountQuery } from '../session/queries.js'
 import { SyncProvider } from '../sync/provider.js'
 import { AccountScreen } from './account.js'
 
@@ -216,9 +217,9 @@ describe('the own details on the account screen', () => {
       await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
       await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
     }
-    const type = async (said: string) => {
-      await userEvent.clear(details.getByLabelText(field))
-      await userEvent.type(details.getByLabelText(field), said)
+    const type = async (said: string, into = field) => {
+      await userEvent.clear(details.getByLabelText(into))
+      await userEvent.type(details.getByLabelText(into), said)
     }
     const reached = globalThis.fetch
     let gone = false
@@ -284,6 +285,62 @@ describe('the own details on the account screen', () => {
       expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'mia@nord.example.de' }])
     })
     expect(sent('DELETE', '/auth/account/address')).toHaveLength(times)
+  })
+
+  it('send a name alone once the account has said the address that was asked for (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    // The link to it was opened.
+    server.answer('GET', '/api/auth/get-session', {
+      user: {
+        id: 'u-1',
+        email: 'mia.neu@nord.example.de',
+        name: 'Mia Mitglied',
+        twoFactorEnabled: false,
+      },
+      session: { activeTenantId: 't-1', signInMethod: 'password' },
+    })
+    void queries.invalidateQueries({ queryKey: accountQuery.queryKey })
+    await waitFor(() => {
+      expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    })
+    await type('Mia Neuname', 'Name')
+    await confirm()
+    await waitFor(() => {
+      expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname' }])
+    })
+  })
+
+  it('say no longer that an address waits which was taken back, where the rest is refused (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await details.findByText('mia.neu@nord.example.de')
+    await type('mia@nord.example.de')
+    server.answer('DELETE', '/auth/account/address', {})
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+
+    const reached = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await reached(path, init)
+
+      if (init?.method === 'DELETE') {
+        server.answer('GET', '/auth/account/address', undefined)
+      }
+
+      return answer
+    })
+    await confirm()
+    expect(await details.findByText('So nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(details.queryByText('mia.neu@nord.example.de')).toBeNull()
+    })
   })
 
   it('leave an address alone that was set back and discarded with its button (opengewerk#1522)', async () => {

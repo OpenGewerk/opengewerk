@@ -1128,17 +1128,16 @@ export class SyncClient {
   /** The fields a form sent to a route, and whether the last time was answered (opengewerk#1522). */
   private readonly sentFrom = new WeakMap<object, ReadonlyMap<string, boolean>>()
 
-  /** The record a form wrote to last. */
-  private readonly recordOf = new WeakMap<object, string>()
+  /** The record a form wrote to last, as an object of its own each time the form turns to one. */
+  private readonly recordOf = new WeakMap<object, { readonly record: string }>()
 
   /** A form that stays for another record asked for nothing there yet. */
   private noteRecord(form: object | undefined, record: string): void {
     if (form !== undefined) {
-      if (this.recordOf.get(form) !== record) {
+      if (this.recordOf.get(form)?.record !== record) {
         this.sentFrom.delete(form)
+        this.recordOf.set(form, { record })
       }
-
-      this.recordOf.set(form, record)
     }
   }
 
@@ -1268,9 +1267,11 @@ export class SyncClient {
           return { outcome: 'queued', id }
         }
 
-        // Not where the form stands for another record by the time the answer comes.
+        // Not where the form has turned to another record by the time the answer comes, also
+        // where it came back to this one since.
+        const turned = form === undefined ? undefined : this.recordOf.get(form)
         const noteSent = (answered: boolean) => {
-          if (form !== undefined && this.recordOf.get(form) === `${entity}/${id}`) {
+          if (form !== undefined && this.recordOf.get(form) === turned) {
             this.noteSent(form, sendable, answered)
           }
         }

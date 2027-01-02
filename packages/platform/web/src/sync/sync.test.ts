@@ -2347,7 +2347,10 @@ describe('an exchange with the server', () => {
       expect(sent()).toEqual([{ kind: 'steel' }])
     })
 
-    it('leaves it alone at another record also where the first one fails only then', async () => {
+    it.each([
+      ['another record', 's-2'],
+      ['the first one again after another', 's-1'],
+    ])('leaves it alone at %s also where the first save fails only then', async (_, last) => {
       const client = await start(transport)
 
       await holding(client, transport, {
@@ -2371,11 +2374,12 @@ describe('an exchange with the server', () => {
         expect(patching).toHaveBeenCalledOnce()
       })
       await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+      await client.update('shelves', last, { ...opened, kind: 'steel' }, opened, undefined, form)
       fail(lost)
       await first
-      await client.update('shelves', 's-2', { ...opened, kind: 'glass' }, opened, undefined, form)
+      await client.update('shelves', last, { ...opened, kind: 'glass' }, opened, undefined, form)
 
-      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'glass' }])
+      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'steel' }, { kind: 'glass' }])
     })
 
     it('sends a field in doubt beside it as the form shows it, also where the device holds the same', async () => {

@@ -1087,7 +1087,9 @@ describe('the access of somebody', () => {
       expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
       expect(screen.getByText('Max Mitglied')).toBeTruthy()
 
+      server.answer('GET', '/staff', [lea, { ...max, name: 'Max Neuname' }])
       onlineManager.setOnline(true)
+      expect(await screen.findByText('Max Neuname')).toBeTruthy()
       await waitFor(() => {
         expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
       })
@@ -1356,6 +1358,90 @@ describe('the access of somebody', () => {
         'DELETE /staff/u-2/account/address',
         'PATCH /staff/u-2/account',
       ])
+    })
+
+    it('sends a role alone once the list has said the name that was asked for', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      for (const name of ['Mo', 'Mia']) {
+        server.answer('GET', '/staff', [lea, { ...max, name }])
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await waitFor(() => {
+          expect(within(dialog).getByLabelText<HTMLInputElement>('Name').value).toBe(name)
+          expect(within(accountsTable()).getByText(name)).toBeTruthy()
+        })
+      }
+
+      server.answer('PATCH', '/staff/u-2', {})
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      await untilClosed()
+
+      // The one whose answer got lost, and no other after it.
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }])
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(1)
+    })
+
+    it('takes back the address that waits by now, also where the list still says another one', async () => {
+      const waits = (pendingEmail: string) => [
+        lea,
+        { ...max, pendingEmail, pendingUntil: '2026-10-31T09:14:00.000Z' },
+      ]
+
+      server.answer('GET', '/staff', waits('m.alt@nord.example.de'))
+
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('GET', '/staff', waits('m.neu@nord.example.de'))
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().slice(-2)).toEqual([
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+    })
+
+    it('says no longer that an address waits which it took back, where the rest is refused', async () => {
+      const waiting = {
+        ...max,
+        pendingEmail: 'm.neu@nord.example.de',
+        pendingUntil: '2026-10-31T09:14:00.000Z',
+      }
+
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [lea, waiting])
+      })
+
+      await within(dialog).findByText('m.neu@nord.example.de')
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      server.answer('PATCH', '/staff/u-2/account', { message: 'So nicht.' }, 400)
+      await typed('E-Mail', max.email)(dialog)
+
+      const reached = globalThis.fetch
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const answer = await reached(path, init)
+
+        if (init?.method === 'DELETE') {
+          server.answer('GET', '/staff', [lea, max])
+        }
+
+        return answer
+      })
+      await save(person, dialog)
+      expect(await within(dialog).findByText('So nicht.')).toBeTruthy()
+      await waitFor(() => {
+        expect(within(dialog).queryByText('m.neu@nord.example.de')).toBeNull()
+      })
     })
 
     it('leaves an address refused here that somebody else entered after it', async () => {

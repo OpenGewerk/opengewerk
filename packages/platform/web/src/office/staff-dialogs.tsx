@@ -36,6 +36,7 @@ import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
 import { readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
+import { useDoubts } from './doubts.js'
 import { FromBefore, missing, together } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
@@ -1005,7 +1006,12 @@ function EditAccess<Value>({
 
   // What a save without an answer asked for (opengewerk#1522): it may have come
   // through, and set back it would look as if nothing had changed.
-  const [unsure, setUnsure] = useState<readonly string[]>([])
+  const unsure = useDoubts({
+    name: person.name,
+    email: person.email.toLowerCase(),
+    role: held.join(),
+    lastDay: person.lastDay ?? '',
+  })
   // What the server took while this is open. The list behind the dialog may not say
   // so yet, and of an address it does not until the link to it is opened. Each with what the
   // list said then: once it says something else, that holds, and a colleague may have set it.
@@ -1030,20 +1036,16 @@ function EditAccess<Value>({
   // The addresses this dialog asked for. One the list says is waiting and that is none of
   // them is from somebody else, and no save from here takes it back.
   const [addresses, setAddresses] = useState<readonly string[]>([])
-  const waiting = person.pendingEmail?.toLowerCase()
-  const mayBeFromHere = waiting === undefined || addresses.includes(waiting)
   const nameChanged =
-    name.trim() !== person.name ||
-    name.trim() !== (taken.name ?? person.name) ||
-    unsure.includes('name')
+    name.trim() !== person.name || name.trim() !== (taken.name ?? person.name) || unsure.has('name')
   const emailChanged =
     email.trim() !== person.email ||
     email.trim() !== (taken.email ?? person.email) ||
-    unsure.includes('email')
+    unsure.has('email')
   const roleChanged =
-    picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.includes('role'))
+    picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.has('role'))
   const lastDayChanged =
-    (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null) || unsure.includes('lastDay')
+    (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null) || unsure.has('lastDay')
   const needsLastDay = (picked === null ? held : [picked]).some((key) => endingRoles.includes(key))
 
   async function save() {
@@ -1062,7 +1064,9 @@ function EditAccess<Value>({
     setLastDayProblem(null)
 
     // The fields of the request that is on its way.
-    let asked: readonly string[] = []
+    let asked: readonly ('name' | 'email' | 'role' | 'lastDay')[] = []
+    // Whether the address that waited is gone, whatever comes of the rest.
+    let discarded = false
     // Where it was taken or nobody answered: a refused one may be entered by somebody else.
     const addressAsked = () => {
       if (asked.includes('email')) {
@@ -1074,24 +1078,34 @@ function EditAccess<Value>({
 
       addressAsked()
 
-      setUnsure((before) => before.filter((field) => !known.includes(field)))
+      unsure.settle(known)
       onSaved()
     }
 
     try {
       if (nameChanged || emailChanged) {
-        asked = [...(nameChanged ? ['name'] : []), ...(emailChanged ? ['email'] : [])]
+        asked = [
+          ...(nameChanged ? (['name'] as const) : []),
+          ...(emailChanged ? (['email'] as const) : []),
+        ]
 
         // Set back to the one in force: the one that may wait for its link must
         // not take effect any more, and a correction that changes nothing leaves it.
         // Not along with a name alone: what waits by then is from somebody else.
         if (
           emailChanged &&
-          mayBeFromHere &&
-          (unsure.includes('email') || taken.email !== undefined) &&
+          (unsure.has('email') || taken.email !== undefined) &&
           email.trim().toLowerCase() === person.email.toLowerCase()
         ) {
-          await discardCorrectedAddress(person.userId)
+          // Read for it: the list may be from before, and not say what waits by now.
+          const waits = (await staff())
+            .find(({ userId }) => userId === person.userId)
+            ?.pendingEmail?.toLowerCase()
+
+          if (waits === undefined || addresses.includes(waits)) {
+            await discardCorrectedAddress(person.userId)
+            discarded = true
+          }
         }
 
         const sent = {
@@ -1109,7 +1123,10 @@ function EditAccess<Value>({
       }
 
       if (roleChanged || beside.touched || lastDayChanged) {
-        asked = [...(roleChanged ? ['role'] : []), ...(lastDayChanged ? ['lastDay'] : [])]
+        asked = [
+          ...(roleChanged ? (['role'] as const) : []),
+          ...(lastDayChanged ? (['lastDay'] as const) : []),
+        ]
         await setRoles(
           person.userId,
           picked === null ? held : [picked],
@@ -1145,12 +1162,26 @@ function EditAccess<Value>({
       }
 
       lost(error, draft)
-      setUnsure((before) =>
-        [...new Set([...before, ...unknown])].filter((field) => !settled.includes(field)),
+      unsure.add(
+        Object.fromEntries(
+          unknown.map((field) => [
+            field,
+            {
+              name: name.trim(),
+              email: email.trim().toLowerCase(),
+              role: (picked === null ? held : [picked]).join(),
+              lastDay,
+            }[field],
+          ]),
+        ),
       )
+      unsure.settle(settled)
 
       if (!isRefusedForGood(error)) {
         addressAsked()
+      }
+
+      if (discarded || !isRefusedForGood(error)) {
         // It may have come through, and the list behind the dialog then says so.
         onSaved()
       }
@@ -1219,7 +1250,7 @@ function EditAccess<Value>({
                     () => {
                       // Nothing asked for here waits any more, and the next save leaves it at that.
                       setAnsweredFor((before) => ({ ...before, email: undefined }))
-                      setUnsure((before) => before.filter((field) => field !== 'email'))
+                      unsure.settle(['email'])
                       onSaved()
                     },
                     (error: unknown) => {

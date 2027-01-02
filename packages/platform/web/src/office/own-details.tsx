@@ -15,6 +15,7 @@ import {
 } from '../session/session.js'
 import { readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
+import { useDoubts } from './doubts.js'
 import { Reconfirmation } from './passkeys.js'
 import { Saved } from './settings.js'
 
@@ -46,22 +47,23 @@ export function OwnDetails() {
   // What was asked for without an answer (opengewerk#1522): it may have come through,
   // and goes out again, also where it was set back to what the account said before.
   // The account read again does not tell: without a connection it is the one kept here.
-  const [unsure, setUnsure] = useState<readonly ('name' | 'email')[]>([])
+  const unsure = useDoubts({
+    name: account.data?.name ?? '',
+    email: account.data?.email.toLowerCase() ?? '',
+  })
   // The addresses among them. One that waits and is none of them was entered elsewhere, in
   // another tab, and stays.
   const [addresses, setAddresses] = useState<readonly string[]>([])
-  const waitsFor = waiting.data?.email.toLowerCase()
-  const mayBeFromHere = waitsFor === undefined || addresses.includes(waitsFor)
 
   // What stands in the fields: what was typed, or else what the account says.
   const shownName = name ?? account.data?.name ?? ''
   const shownEmail = email ?? account.data?.email ?? ''
   const anotherEmail = shownEmail.trim().toLowerCase() !== account.data?.email.toLowerCase()
   const change = {
-    ...(account.data && (shownName.trim() !== account.data.name || unsure.includes('name'))
+    ...(account.data && (shownName.trim() !== account.data.name || unsure.has('name'))
       ? { name: shownName }
       : {}),
-    ...(account.data && (anotherEmail || unsure.includes('email')) ? { email: shownEmail } : {}),
+    ...(account.data && (anotherEmail || unsure.has('email')) ? { email: shownEmail } : {}),
   }
   const changed = Object.keys(change).length > 0
   const problem =
@@ -82,11 +84,20 @@ export function OwnDetails() {
   }
 
   async function send() {
+    // Whether the address that waited is gone, whatever comes of the rest.
+    let discarded = false
+
     try {
       // Set back to the one in force: the one that may wait for its link must not
       // take effect any more, and a change that changes nothing leaves it.
-      if (unsure.includes('email') && !anotherEmail && mayBeFromHere) {
-        await discardWaitingAddress()
+      if (unsure.has('email') && !anotherEmail) {
+        // Read for it: what is shown may be from before, and not say what waits by now.
+        const waits = (await waitingAddress())?.email.toLowerCase()
+
+        if (waits === undefined || addresses.includes(waits)) {
+          await discardWaitingAddress()
+          discarded = true
+        }
       }
 
       const answer = await changeOwnAccount(change)
@@ -95,7 +106,7 @@ export function OwnDetails() {
 
       setName(null)
       setEmail(null)
-      setUnsure([])
+      unsure.settle(['name', 'email'])
       setSaved(!waits)
       setSent(waits)
       void queries.invalidateQueries({ queryKey: accountQuery.queryKey })
@@ -108,13 +119,14 @@ export function OwnDetails() {
           setAddresses((before) => [...before, shownEmail.trim().toLowerCase()])
         }
 
-        setUnsure((before) => [
-          ...new Set([
-            ...before,
-            ...(change.name === undefined ? [] : ['name' as const]),
-            ...(change.email === undefined ? [] : ['email' as const]),
-          ]),
-        ])
+        unsure.add({
+          ...(change.name === undefined ? {} : { name: change.name.trim() }),
+          ...(change.email === undefined ? {} : { email: change.email.trim().toLowerCase() }),
+        })
+      }
+
+      if (discarded) {
+        void queries.invalidateQueries({ queryKey: ['waiting-address'] })
       }
 
       void readWhereLost(queries, error, accountQuery.queryKey)
@@ -144,7 +156,7 @@ export function OwnDetails() {
       await discardWaitingAddress()
       setSent(false)
       // Nothing asked for here waits any more.
-      setUnsure((before) => before.filter((field) => field !== 'email'))
+      unsure.settle(['email'])
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')
