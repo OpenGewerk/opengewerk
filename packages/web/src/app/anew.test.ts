@@ -44,6 +44,7 @@ describe('a screen', () => {
     expect(at('/stromkreise/$circuitId')).toBe(at('/verteiler/$boardId'))
     expect(at('/strings/$stringId')).toBe(at('/wechselrichter/$inverterId'))
     expect(at('/verteiler/$boardId')).toBeDefined()
+    expect(at('/wechselrichter/$inverterId')).toBeDefined()
     expect(at('/verteiler/$boardId')).not.toBe(at('/strings/$stringId'))
   })
 
