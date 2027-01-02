@@ -133,6 +133,21 @@ describe('the changes a page has given up', () => {
     expect(await changes.giveUp('mia', [old, recent])).toEqual([recent])
   })
 
+  it('hold up nothing once they have ended while another was waited for', async () => {
+    const { changes, clock } = changesAt(200)
+    const [old, recent] = [newId<'change'>(), newId<'change'>()]
+    const endOld = changes.begin('mia', old, '/customers/1')
+
+    await changes.giveUp('mia', [old])
+    clock.now += 30_000
+
+    const endRecent = changes.begin('mia', recent, '/sites/1')
+
+    setTimeout(endOld, 20)
+    setTimeout(endRecent, 60)
+    expect(await changes.giveUp('mia', [old, recent], '/customers/1')).toEqual([old, recent])
+  })
+
   it('are not waited for where every request that carries them could be stopped', async () => {
     const { changes } = changesAt()
     const [stopped, half] = [newId<'change'>(), newId<'change'>()]

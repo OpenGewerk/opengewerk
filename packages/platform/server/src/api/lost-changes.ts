@@ -86,13 +86,12 @@ export class LostChanges {
     })
 
     // Each for its own time, so that one that has run for long takes none from a newer one.
-    const waited = await Promise.all(
-      running.map(async ({ change, until }) => ({
-        change,
-        ended: await endsWithin(change, until - this.now()),
-      })),
-    )
-    const overtaking = waited.filter(({ ended }) => !ended).map(({ change }) => change)
+    await Promise.all(running.map(({ change, until }) => endOf(change, until - this.now())))
+
+    // Looked at once the waiting is over: one may have ended while another was waited for.
+    const overtaking = running
+      .map(({ change }) => change)
+      .filter((change) => change.requests.size > 0)
 
     if (overtaking.some((change) => change.address === changing)) {
       throw new ServiceUnavailableException(
@@ -172,21 +171,15 @@ function keyOf(account: string, change: string): string {
   return `${account} ${change}`
 }
 
-/** Waits until this one has ended, no longer than that, and says whether it has. */
-async function endsWithin(change: RunningChange, waitMs: number): Promise<boolean> {
+/** Waits until this one has ended, and no longer than that. */
+async function endOf(change: RunningChange, waitMs: number): Promise<void> {
   let timer: NodeJS.Timeout | undefined
-  const tired = new Promise<false>((resolve) => {
-    timer = setTimeout(
-      () => {
-        resolve(false)
-      },
-      Math.max(waitMs, 0),
-    )
+  const tired = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(waitMs, 0))
   })
-  const ended = await Promise.race([change.ended.then(() => true), tired])
 
+  await Promise.race([change.ended, tired])
   clearTimeout(timer)
-  return ended
 }
 
 const changing = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
