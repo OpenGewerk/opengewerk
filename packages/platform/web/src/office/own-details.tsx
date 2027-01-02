@@ -150,6 +150,8 @@ export function OwnDetails() {
   async function discard(shown: string) {
     setTrouble(null)
     setDiscarding(true)
+    // Left in the field, it would be asked for once more with the next change.
+    setEmail((typed) => (typed?.trim().toLowerCase() === shown.toLowerCase() ? null : typed))
 
     try {
       await discardWaitingAddress([shown])

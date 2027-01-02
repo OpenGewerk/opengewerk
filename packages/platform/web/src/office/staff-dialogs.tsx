@@ -210,8 +210,9 @@ export function StaffDialogsScreen<Value = undefined>({
   // keeps: a dialog offers both.
   const ready = known.data !== undefined && (additions?.known ?? true)
   // The form sends the role along with a last day alone, by what the list says: nobody
-  // opens it over a list that could not be read anew (opengewerk#1522).
-  const fromBefore = together(people).isError
+  // opens it over a list that could not be read anew (opengewerk#1522). Nor over roles from
+  // before: one that is new would be left out.
+  const fromBefore = together(people, known).isError
 
   const block = useMutation({
     mutationFn: ({ userId, blocked }: { userId: string; blocked: boolean }) =>
@@ -567,7 +568,7 @@ export function StaffDialogsScreen<Value = undefined>({
           additions={additions}
           endingRoles={endingRoles}
           afterLastDay={afterLastDay}
-          asked={together(people)}
+          asked={together(people, known)}
           onSaved={refresh}
           onClose={() => {
             setEditing(null)
@@ -985,7 +986,7 @@ function EditAccess<Value>({
   readonly additions: StaffAdditions<Value> | undefined
   readonly endingRoles: readonly string[]
   readonly afterLastDay: StaffDialogsScreenProps<Value>['afterLastDay']
-  /** The list the person is from. Over one that could not be read anew nothing is saved. */
+  /** The list the person is from, and the roles. Over what could not be read anew nothing is saved. */
   readonly asked: ReturnType<typeof together>
   /** After each request that went through, so that the lists behind the dialog follow. */
   readonly onSaved: () => void
@@ -1256,6 +1257,12 @@ function EditAccess<Value>({
                   // Nothing is saved meanwhile: the answer ends the doubt about the address,
                   // and must not meet that of a later change.
                   setWorking(true)
+                  // Left in the field, it would be asked for once more with the next save.
+                  setDraft((before) =>
+                    before.email.trim().toLowerCase() === person.pendingEmail?.toLowerCase()
+                      ? { ...before, email: person.email }
+                      : before,
+                  )
                   discardCorrectedAddress(person.userId, [person.pendingEmail ?? '']).then(
                     () => {
                       setWorking(false)

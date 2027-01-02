@@ -1,5 +1,6 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1205,6 +1206,24 @@ describe('the roles of the tenant', () => {
         send: 'link',
       },
     ])
+  })
+
+  /** A role that is new has no box over the roles from before, and would be left out. */
+  it('lock the boxes while the roles could not be read anew (opengewerk#1522)', async () => {
+    staffScreen()
+    await screen.findByRole('table', { name: 'Konten des Mandanten' })
+
+    const box = () => within(rowOf('Max Mitglied')).getByLabelText<HTMLInputElement>('Kasse')
+
+    await waitFor(() => {
+      expect(box().disabled).toBe(false)
+    })
+    server.answer('GET', '/staff/roles', { message: 'Gerade nicht.' }, 503)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(() => {
+      expect(box().disabled).toBe(true)
+    })
   })
 
   /** Left before the answer, that would close the form begun by then, with what is in it. */

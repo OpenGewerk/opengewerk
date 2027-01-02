@@ -1139,48 +1139,63 @@ describe('the access of somebody', () => {
       const dialog = await accessOfMax(person)
       const letGo = holdBack('DELETE', '/staff/u-2/account/address')
 
+      server.answer('PATCH', '/staff/u-2/account', {})
+      await person.type(within(dialog).getByLabelText('Name'), 'y')
       await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
       expect(
         within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Einen Moment' }).disabled,
       ).toBe(true)
+      await person.type(within(dialog).getByLabelText('Name'), '{Enter}')
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([])
       letGo()
       await waitFor(() => {
         expect(
           within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled,
         ).toBe(false)
       })
+      await save(person, dialog)
+      await waitFor(() => {
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: `${max.name}y` }])
+      })
     },
   )
 
-  it('saves nothing from an open dialog over a list that could not be read anew', async () => {
-    staffScreen()
-
-    const person = userEvent.setup()
-    const dialog = await accessOfMax(person)
-
-    await userEvent.type(within(dialog).getByLabelText(/^Letzter Tag/), '2999-10-31')
-    server.answer('GET', '/staff', { message: 'Gerade nicht.' }, 503)
-    focusManager.setFocused(false)
-    focusManager.setFocused(true)
-    expect(await within(dialog).findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
-
-    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
-
-    expect(button.disabled).toBe(true)
-    fireEvent.submit(button.closest('form') as HTMLFormElement)
-    expect(written()).toEqual([])
-
+  it.each([
     // A colleague gave another role meanwhile, and that one goes out with the day.
-    server.answer('GET', '/staff', [lea, { ...max, roles: ['lead'] }])
-    server.answer('PATCH', '/staff/u-2', {})
-    await person.click(within(dialog).getByRole('button', { name: 'Noch einmal laden' }))
-    await waitFor(() => {
-      expect(button.disabled).toBe(false)
-    })
-    await person.click(button)
-    await untilClosed()
-    expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: ['lead'], lastDay: '2999-10-31' }])
-  })
+    ['a list', '/staff', 'lead'],
+    ['roles', '/staff/roles', 'member'],
+  ])(
+    'saves nothing from an open dialog over %s that could not be read anew',
+    async (_, path, role) => {
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+
+      await userEvent.type(within(dialog).getByLabelText(/^Letzter Tag/), '2999-10-31')
+      server.answer('GET', path, { message: 'Gerade nicht.' }, 503)
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      expect(await within(dialog).findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+
+      const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+      expect(button.disabled).toBe(true)
+      fireEvent.submit(button.closest('form') as HTMLFormElement)
+      expect(written()).toEqual([])
+
+      server.answer('GET', '/staff', [lea, { ...max, roles: [role] }])
+      server.answer('GET', '/staff/roles', [lead, member, guest])
+      server.answer('PATCH', '/staff/u-2', {})
+      await person.click(within(dialog).getByRole('button', { name: 'Noch einmal laden' }))
+      await waitFor(() => {
+        expect(button.disabled).toBe(false)
+      })
+      await person.click(button)
+      await untilClosed()
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: [role], lastDay: '2999-10-31' }])
+    },
+  )
 
   it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {
     staffScreen()
@@ -1744,14 +1759,22 @@ describe('the access of somebody', () => {
         expect(discarded()).toHaveLength(1)
       })
 
-      it('takes nothing back again that was discarded with its button', async () => {
+      it.each([
+        ['with the address set back before', max.email, []],
+        ['with the address left in the field', null, []],
+        ['and asks for another one typed in by then', 'm.zwei@nord.example.de', ['m.zwei']],
+      ])('asks no more for what was discarded with its button, %s', async (_, into, more) => {
         const { person, dialog } = await afterLosingTheRole(
           typed('E-Mail', 'm.neu@nord.example.de'),
         )
 
         server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
         await untilWaits(dialog, 'm.neu@nord.example.de')
-        await typed('E-Mail', max.email)(dialog)
+
+        if (into !== null) {
+          await typed('E-Mail', into)(dialog)
+        }
+
         server.answer('GET', '/staff', [lea, max])
         await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
         await waitFor(() => {
@@ -1761,7 +1784,9 @@ describe('the access of somebody', () => {
         await untilClosed()
 
         expect(discarded()).toHaveLength(1)
-        expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(1)
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual(
+          ['m.neu', ...more].map((each) => ({ email: `${each}@nord.example.de` })),
+        )
       })
 
       it.each([

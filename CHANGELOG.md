@@ -141,6 +141,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt die Antwort zu
   einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt offen, samt dem, was
   darin eingetragen ist.
+- Nach „Verwerfen“ einer wartenden E-Mail-Adresse zeigt das Feld wieder die geltende (#1522). Die verworfene blieb
+  darin stehen, und das nächste Speichern forderte sie noch einmal an.
 - Wer „Zugang anlegen“ verließ, während noch gespeichert wurde, und gleich den nächsten anlegte, verlor dessen
   Eingabe, sobald die Antwort kam (#1522). Das Formular lässt sich jetzt erst nach der Antwort verlassen. Und lehnt der
   Mailserver den Link an eine neue E-Mail-Adresse spät ab, bleibt eine Adresse stehen, die inzwischen danach

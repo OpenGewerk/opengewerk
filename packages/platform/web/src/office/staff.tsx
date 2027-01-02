@@ -189,7 +189,8 @@ export function StaffScreen({
   const you = account.data?.userId ?? null
   // A box sends all of the roles, by what its row shows: nobody ticks one over a list
   // that could not be read anew, where a colleague may have given one since (opengewerk#1522).
-  const held = roles.isPending || together(people).isError
+  // Nor over roles from before: one that is new would have no box, and be left out.
+  const held = roles.isPending || together(people, known).isError
 
   function rolesOf(person: StaffEntry, inBox = false) {
     return (

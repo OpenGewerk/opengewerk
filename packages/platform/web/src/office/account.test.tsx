@@ -324,6 +324,33 @@ describe('the own details on the account screen', () => {
     })
   })
 
+  it.each([
+    ['ask no more for an address that was discarded', 'mia.neu@nord.example.de', {}],
+    [
+      'still ask for another one typed in by then',
+      'mia.andere@nord.example.de',
+      { email: 'mia.andere@nord.example.de' },
+    ],
+  ])('%s (opengewerk#1522)', async (_, typed, also) => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', {})
+    server.answer('PATCH', '/auth/account', { name: 'Mia Neuname', email: 'mia@nord.example.de' })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await type(typed)
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await type('Mia Neuname', 'Name')
+    await confirm()
+    await waitFor(() => {
+      expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname', ...also }])
+    })
+  })
+
   it('send no change while a waiting address is being taken back (opengewerk#1522)', async () => {
     server.answer('GET', '/auth/account/address', {
       email: 'mia.neu@nord.example.de',
