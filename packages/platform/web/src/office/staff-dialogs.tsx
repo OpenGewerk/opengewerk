@@ -1,4 +1,4 @@
-import { accessRights, type RoleDefinition } from '@opengewerk/platform-domain'
+import { accessRights, berlinClock, type RoleDefinition } from '@opengewerk/platform-domain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Check, Plus } from 'lucide-react'
@@ -34,6 +34,10 @@ import {
 } from '../session/session.js'
 import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
+import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
+import { useDoubts } from './doubts.js'
+import { FromBefore, missing, together } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 import { useTableExport } from './table-export.js'
 import {
@@ -188,16 +192,34 @@ export function StaffDialogsScreen<Value = undefined>({
   const [resetting, setResetting] = useState<{ userId: string; name: string } | null>(null)
   const [withdrawing, setWithdrawing] = useState<{ id: string; email: string } | null>(null)
 
+  // Changed here, and not read since: a dialog opened now would go by what stood there before.
+  // Two requests of one save ask for it one after the other.
+  const [readings, setReadings] = useState(0)
+  const unread = readings > 0
+
   function refresh() {
-    void queries.invalidateQueries({ queryKey: ['staff'] })
-    void queries.invalidateQueries({ queryKey: ['invitations'] })
+    setReadings((before) => before + 1)
+    void readAnew(queries, ['staff'], ['invitations']).then(() => {
+      setReadings((before) => before - 1)
+    })
     additions?.refresh()
+  }
+
+  /** Nobody answered: it may have come through, and the list then says so (opengewerk#1522). */
+  function refreshWhereLost(error: unknown) {
+    if (!isRefusedForGood(error)) {
+      refresh()
+    }
   }
 
   const available = known.data ?? []
   // Not before the roles of the tenant are known, and what the application
   // keeps: a dialog offers both.
   const ready = known.data !== undefined && (additions?.known ?? true)
+  // The form sends the role along with a last day alone, by what the list says: nobody
+  // opens it over a list that could not be read anew (opengewerk#1522). Nor over roles from
+  // before: one that is new would be left out.
+  const fromBefore = together(people, known).isError
 
   const block = useMutation({
     mutationFn: ({ userId, blocked }: { userId: string; blocked: boolean }) =>
@@ -209,6 +231,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setBlocking(null)
       setTrouble(saidWhy(error, 'Das ließ sich nicht ändern.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -223,6 +246,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setResetting(null)
       setTrouble(saidWhy(error, 'Der zweite Faktor ließ sich nicht zurücksetzen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -235,6 +259,7 @@ export function StaffDialogsScreen<Value = undefined>({
     onError: (error) => {
       setWithdrawing(null)
       setTrouble(saidWhy(error, 'Die Einladung ließ sich nicht zurückziehen.'))
+      refreshWhereLost(error)
     },
   })
 
@@ -261,7 +286,7 @@ export function StaffDialogsScreen<Value = undefined>({
           <Button
             size="small"
             aria-label={`${person.name} bearbeiten`}
-            disabled={!ready}
+            disabled={!ready || fromBefore || unread}
             onClick={() => {
               setTrouble(null)
               setEditing(person.userId)
@@ -421,11 +446,12 @@ export function StaffDialogsScreen<Value = undefined>({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
+      <FromBefore asked={together(people, known, invitations)} locked={mayWrite && fromBefore} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : people.isError ? (
+      ) : people.data === undefined || missing(people) ? (
         <SettingsText muted>{saidWhy(people.error, 'Die Liste kam nicht an.')}</SettingsText>
-      ) : known.isError ? (
+      ) : missing(known) ? (
         <SettingsText muted>{saidWhy(known.error, 'Die Rollen kamen nicht an.')}</SettingsText>
       ) : (
         <TablePanel
@@ -472,7 +498,7 @@ export function StaffDialogsScreen<Value = undefined>({
 
       {children}
 
-      {invitations.isPending ? null : invitations.isError ? (
+      {invitations.isPending ? null : invitations.data === undefined || missing(invitations) ? (
         <SettingsText muted>{saidWhy(invitations.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : invitations.data.length === 0 ? (
         <Panel title="Offene Einladungen">
@@ -532,6 +558,7 @@ export function StaffDialogsScreen<Value = undefined>({
             setMailedTo(made.link === null ? made.email : null)
             refresh()
           }}
+          onLost={refreshWhereLost}
           onClose={() => {
             setCreating(false)
           }}
@@ -548,6 +575,7 @@ export function StaffDialogsScreen<Value = undefined>({
           additions={additions}
           endingRoles={endingRoles}
           afterLastDay={afterLastDay}
+          asked={together(people, known)}
           onSaved={refresh}
           onClose={() => {
             setEditing(null)
@@ -753,6 +781,12 @@ function LastDayField({
   )
 }
 
+/**
+ * What Escape does in a dialog that is saving: nothing, like "Abbrechen". Left
+ * before the answer, it would close whichever dialog is open when it comes.
+ */
+function stay(): void {}
+
 function Trouble({ children }: { readonly children: string | null }) {
   return children ? (
     <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -770,6 +804,7 @@ function NewAccess<Value>({
   additions,
   endingRoles,
   onDone,
+  onLost,
   onClose,
 }: {
   /** The roles this tenant has. */
@@ -780,6 +815,8 @@ function NewAccess<Value>({
   readonly additions: StaffAdditions<Value> | undefined
   readonly endingRoles: readonly string[]
   readonly onDone: (made: { link: string | null; email: string }) => void
+  /** It failed: where nobody answered, the invitation may be open all the same. */
+  readonly onLost: (error: unknown) => void
   readonly onClose: () => void
 }) {
   const sentences = useStaffSentences()
@@ -831,12 +868,13 @@ function NewAccess<Value>({
       onDone({ link, email: email.trim() })
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht anlegen.'))
+      onLost(error)
       setWorking(null)
     }
   }
 
   return (
-    <Dialog title="Zugang anlegen" width={640} onClose={onClose}>
+    <Dialog title="Zugang anlegen" width={640} onClose={working !== null ? stay : onClose}>
       <form
         className="flex flex-col gap-2.5"
         onSubmit={(event) => {
@@ -920,6 +958,12 @@ function NewAccess<Value>({
   )
 }
 
+/** What the server took for a field, and what the list said of it then. */
+interface Answered {
+  readonly value: string
+  readonly over: string
+}
+
 /**
  * The access of one person: name and address of the account, the role, what
  * the application keeps, and the devices.
@@ -937,6 +981,7 @@ function EditAccess<Value>({
   additions,
   endingRoles,
   afterLastDay,
+  asked: list,
   onSaved,
   onClose,
 }: {
@@ -948,6 +993,8 @@ function EditAccess<Value>({
   readonly additions: StaffAdditions<Value> | undefined
   readonly endingRoles: readonly string[]
   readonly afterLastDay: StaffDialogsScreenProps<Value>['afterLastDay']
+  /** The list the person is from, and the roles. Over what could not be read anew nothing is saved. */
+  readonly asked: ReturnType<typeof together>
   /** After each request that went through, so that the lists behind the dialog follow. */
   readonly onSaved: () => void
   readonly onClose: () => void
@@ -958,14 +1005,17 @@ function EditAccess<Value>({
   const held = person.roles.filter((key) => roles.some((role) => role.key === key))
   // Followed where nobody typed: the last day a colleague sets while this is
   // open would otherwise be taken back by a save that changes the role alone.
-  const [working, setWorking] = useState(false)
-  const [draft, setDraft, , , lost] = useFollowingDraft(
+  const [saving, setSaving] = useState(false)
+  // Taking back the address that waits sends nothing of the draft, which goes on following.
+  const [discarding, setDiscarding] = useState(false)
+  const working = saving || discarding
+  const [draft, setDraft, , , lost, follow] = useFollowingDraft(
     {
       name: person.name,
       email: person.email,
       lastDay: person.lastDay ?? '',
     },
-    working,
+    saving,
   )
   const { name, email, lastDay } = draft
   // The role somebody picked here. Until then the dialog shows the one held.
@@ -978,14 +1028,55 @@ function EditAccess<Value>({
   const [lastDayProblem, setLastDayProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const nameChanged = name.trim() !== person.name
-  const emailChanged = email.trim() !== person.email
-  const roleChanged = picked !== null && !(held.length === 1 && held[0] === picked)
-  const lastDayChanged = (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null)
+  // What a save without an answer asked for (opengewerk#1522): it may have come
+  // through, and set back it would look as if nothing had changed.
+  const unsure = useDoubts({
+    name: person.name,
+    email: person.email.toLowerCase(),
+    role: held.join(),
+    lastDay: person.lastDay ?? '',
+  })
+  // What the server took while this is open. The list behind the dialog may not say
+  // so yet, and of an address it does not until the link to it is opened. Each with what the
+  // list said then: once it says something else, that holds, and a colleague may have set it.
+  const [answeredFor, setAnsweredFor] = useState<{
+    readonly name?: Answered
+    readonly email?: Answered
+  }>({})
+  const overtaken = (['name', 'email'] as const).filter((field) => {
+    const answer = answeredFor[field]
+
+    return answer !== undefined && answer.over !== person[field]
+  })
+
+  if (overtaken.length > 0) {
+    setAnsweredFor((before) => ({
+      ...before,
+      ...Object.fromEntries(overtaken.map((field) => [field, undefined])),
+    }))
+  }
+
+  const taken = { name: answeredFor.name?.value, email: answeredFor.email?.value }
+  // The addresses this dialog asked for. One that waits and is none of them is from
+  // somebody else, and no save from here takes it back.
+  const [addresses, setAddresses] = useState<readonly string[]>([])
+  // Compared with both. What the server took may be discarded or replaced by now, and the
+  // list names that late or not at all: once too often costs a second mail, once too few
+  // would look saved without being it.
+  const nameChanged =
+    name.trim() !== person.name || name.trim() !== (taken.name ?? person.name) || unsure.has('name')
+  const emailChanged =
+    email.trim() !== person.email ||
+    email.trim() !== (taken.email ?? person.email) ||
+    unsure.has('email')
+  const roleChanged =
+    picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.has('role'))
+  const lastDayChanged =
+    (lastDay === '' ? null : lastDay) !== (person.lastDay ?? null) || unsure.has('lastDay')
   const needsLastDay = (picked === null ? held : [picked]).some((key) => endingRoles.includes(key))
 
   async function save() {
-    if (role === null) {
+    if (role === null || list.isError) {
       return
     }
 
@@ -995,39 +1086,133 @@ function EditAccess<Value>({
       return
     }
 
-    setWorking(true)
+    setSaving(true)
     setTrouble(null)
     setLastDayProblem(null)
 
+    // The fields of the request that is on its way.
+    let asked: readonly ('name' | 'email' | 'role' | 'lastDay')[] = []
+    // Whether the address that waited may be gone, whatever comes of the rest.
+    let discarded = false
+    // Where it was taken or nobody answered: a refused one may be entered by somebody else.
+    const addressAsked = () => {
+      if (asked.includes('email')) {
+        setAddresses((before) => [...before, email.trim().toLowerCase()])
+      }
+    }
+    const answered = () => {
+      const known = asked
+
+      addressAsked()
+
+      unsure.settle(known)
+      onSaved()
+    }
+
     try {
       if (nameChanged || emailChanged) {
-        await correctAccount(person.userId, {
+        asked = [
+          ...(nameChanged ? (['name'] as const) : []),
+          ...(emailChanged ? (['email'] as const) : []),
+        ]
+
+        // Set back to the one in force: the one that may wait for its link must
+        // not take effect any more, and a correction that changes nothing leaves it.
+        // Not along with a name alone: what waits by then is from somebody else.
+        if (
+          emailChanged &&
+          (unsure.has('email') || taken.email !== undefined) &&
+          email.trim().toLowerCase() === person.email.toLowerCase()
+        ) {
+          await discardCorrectedAddress(person.userId, addresses)
+          discarded = true
+        }
+
+        const sent = {
           ...(nameChanged ? { name: name.trim() } : {}),
           ...(emailChanged ? { email: email.trim() } : {}),
-        })
-        onSaved()
+        }
+
+        await correctAccount(person.userId, sent)
+        setAnsweredFor((before) => ({
+          ...before,
+          ...(sent.name === undefined ? {} : { name: { value: sent.name, over: person.name } }),
+          ...(sent.email === undefined ? {} : { email: { value: sent.email, over: person.email } }),
+        }))
+        answered()
       }
 
       if (roleChanged || beside.touched || lastDayChanged) {
+        asked = [
+          ...(roleChanged ? (['role'] as const) : []),
+          ...(lastDayChanged ? (['lastDay'] as const) : []),
+        ]
         await setRoles(
           person.userId,
           picked === null ? held : [picked],
           beside.toSend(role),
           lastDayChanged ? (lastDay === '' ? null : lastDay) : undefined,
         )
-        onSaved()
+        answered()
       }
 
       onClose()
     } catch (error) {
+      const unknown = isRefusedForGood(error) ? [] : asked
+      // An account nobody corrects from here, whatever was asked for before: asking for
+      // it again would keep the role from being saved as well.
+      // With another address a 409 may be about that one alone: taken, or no mail
+      // server to send its link. What is unsure stays so then.
+      const notFromHere =
+        error instanceof RequestRefused &&
+        error.status === 409 &&
+        (asked.includes('name') || asked.includes('email')) &&
+        email.trim().toLowerCase() === person.email.toLowerCase()
+      // A last day that has passed is never taken again, and the sentence says so.
+      const passed =
+        error instanceof RequestRefused &&
+        error.status === 400 &&
+        asked.includes('lastDay') &&
+        lastDay === person.lastDay &&
+        lastDay < berlinClock(new Date()).day
+      const settled = [...(notFromHere ? ['name', 'email'] : []), ...(passed ? ['lastDay'] : [])]
+
+      if (notFromHere) {
+        setAnsweredFor({})
+      }
+
       lost(error, draft)
+      unsure.add(
+        Object.fromEntries(
+          unknown.map((field) => [
+            field,
+            {
+              name: name.trim(),
+              email: email.trim().toLowerCase(),
+              role: (picked === null ? held : [picked]).join(),
+              lastDay,
+            }[field],
+          ]),
+        ),
+      )
+      unsure.settle(settled)
+
+      if (!isRefusedForGood(error)) {
+        addressAsked()
+      }
+
+      if (discarded || !isRefusedForGood(error)) {
+        // It may have come through, and the list behind the dialog then says so.
+        onSaved()
+      }
+
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht ändern.'))
-      setWorking(false)
+      setSaving(false)
     }
   }
 
   return (
-    <Dialog title="Zugang bearbeiten" width={640} onClose={onClose}>
+    <Dialog title="Zugang bearbeiten" width={640} onClose={working ? stay : onClose}>
       <form
         className="flex flex-col gap-2.5"
         onSubmit={(event) => {
@@ -1035,6 +1220,7 @@ function EditAccess<Value>({
           void save()
         }}
       >
+        <FromBefore asked={list} locked />
         <FieldLabel>Angaben</FieldLabel>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field
@@ -1080,10 +1266,39 @@ function EditAccess<Value>({
                 type="button"
                 disabled={working}
                 onClick={() => {
+                  const discarded = (person.pendingEmail ?? '').toLowerCase()
+
                   setTrouble(null)
-                  discardCorrectedAddress(person.userId).then(onSaved, (error: unknown) => {
-                    setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
-                  })
+                  // Nothing is saved meanwhile: the answer ends the doubt about the address,
+                  // and must not meet that of a later change.
+                  setDiscarding(true)
+                  // Left in the field, it would be asked for once more with the next save.
+                  if (email.trim().toLowerCase() === discarded) {
+                    follow('email')
+                  }
+
+                  discardCorrectedAddress(person.userId, [discarded]).then(
+                    () => {
+                      setDiscarding(false)
+                      // This one is given up, and the next save leaves it at that. Another
+                      // one asked for here may have taken its place since.
+                      setAnsweredFor((before) =>
+                        before.email?.value.toLowerCase() === discarded
+                          ? { ...before, email: undefined }
+                          : before,
+                      )
+                      unsure.settle(['email'], discarded)
+                      onSaved()
+                    },
+                    (error: unknown) => {
+                      setDiscarding(false)
+                      setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
+
+                      if (!isRefusedForGood(error)) {
+                        onSaved()
+                      }
+                    },
+                  )
                 }}
               >
                 Verwerfen
@@ -1122,7 +1337,12 @@ function EditAccess<Value>({
           <Button type="button" disabled={working} onClick={onClose}>
             Abbrechen
           </Button>
-          <Button type="submit" tone="primary" icon={Check} disabled={working || role === null}>
+          <Button
+            type="submit"
+            tone="primary"
+            icon={Check}
+            disabled={working || role === null || list.isError}
+          >
             {working ? 'Einen Moment' : 'Speichern'}
           </Button>
         </DialogActions>
@@ -1170,6 +1390,7 @@ function AccessDevices({
     onError: (error) => {
       setSigningOut(null)
       setTrouble(saidWhy(error, 'Das Gerät ließ sich nicht abmelden.'))
+      void readWhereLost(queries, error, ['staff-devices', userId])
     },
   })
 
@@ -1182,9 +1403,10 @@ function AccessDevices({
     <div role="group" aria-label="Geräte" className="flex flex-col gap-2">
       {headed ? <FieldLabel>Geräte</FieldLabel> : null}
       <Trouble>{trouble}</Trouble>
+      <FromBefore asked={together(list)} />
       {list.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : list.isError ? (
+      ) : list.data === undefined || missing(list) ? (
         <SettingsText muted>{saidWhy(list.error, 'Die Liste kam nicht an.')}</SettingsText>
       ) : list.data.length === 0 ? (
         <SettingsText muted>{sentences.noDevices}</SettingsText>

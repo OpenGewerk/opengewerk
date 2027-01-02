@@ -352,8 +352,13 @@ describe('what somebody else saved meanwhile', () => {
 
     const person = await opened(form)
 
+    // The deadlines name what is set here.
+    queries.setQueryData(['deadlines', 'kinds'], [])
     await person.click(button())
     expect(await screen.findByRole('alert')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.getQueryState(['deadlines', 'kinds'])?.isInvalidated).toBe(true)
+    })
     await person.clear(box('Vorlauf'))
     await person.type(box('Vorlauf'), '1')
     // It came through all the same, and somebody has changed another since.
@@ -363,6 +368,71 @@ describe('what somebody else saved meanwhile', () => {
       expect(box('Abholung binnen').value).toBe('14')
     })
     expect(box('Vorlauf').value).toBe('1')
+  })
+
+  it.each([
+    [
+      'the settings of a deadline',
+      '/settings/deadlines/parcel.pickup',
+      [withSetting({ leadDays: 3 })],
+      '1',
+      // As the kind has it: nothing of its own is set.
+      { leadDays: null },
+    ],
+    [
+      'the legal texts of the instance',
+      '/instance/legal-texts',
+      {
+        imprint: { text: 'Am Probehang 4', changedAt: null, changedBy: null },
+        privacy: { text: null, changedAt: null, changedBy: null },
+      },
+      '',
+      { imprint: '' },
+    ],
+  ])(
+    'lets %s be set back where a save came through without its answer (opengewerk#1522)',
+    async (name, path, stands, before, body) => {
+      const form = formOf(name)
+
+      says('PUT', path, { message: 'Gerade nicht.' }, 503)
+
+      const person = await opened(form)
+
+      says('GET', form.path, stands)
+      await person.click(button())
+      expect(await screen.findByRole('alert')).toBeTruthy()
+      await waitFor(() => {
+        // What stands is what is typed, as it came through.
+        expect(held(field(form))).toBe(false)
+        expect(held(button())).toBe(true)
+      })
+      await person.clear(field(form))
+
+      if (before !== '') {
+        await person.type(field(form), before)
+      }
+
+      expect(held(button())).toBe(false)
+      await person.click(button())
+      await waitFor(() => {
+        expect(bodies).toHaveLength(2)
+      })
+      expect(bodies[1]).toEqual({ ...(bodies[0] as object), ...body })
+    },
+  )
+
+  it('reads nothing anew where the save was refused', async () => {
+    const form = formOf('the settings of a deadline')
+
+    says('PUT', '/settings/deadlines/parcel.pickup', { message: 'So nicht.' }, 422)
+
+    const person = await opened(form)
+    const reads = () => calls.filter(({ method, path }) => method === 'GET' && path === form.path)
+    const before = reads().length
+
+    await person.click(button())
+    expect(await screen.findByText('So nicht.')).toBeTruthy()
+    expect(reads()).toHaveLength(before)
   })
 
   it('goes into the settings of a deadline, and is not taken back by saving another of them', async () => {

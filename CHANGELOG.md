@@ -134,6 +134,35 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Für Anwendungen auf dem Fundament: Der tägliche Lauf über nicht abgelegte Dateien kann vor der Suche alle Zeilen öffnen,
   die eigene Regeln verdecken, etwa Bereiche (#1521). Warum: Ohne Person sah er dort kein Dokument, hielt jede ältere
   Datei für nicht abgelegt und prüfte sie einzeln. Gelöscht wurde dabei nichts Falsches.
+- Bricht beim Speichern die Verbindung ab, lässt sich ein Wert jetzt auch wieder zurückstellen (#1522). Warum: Die
+  Änderung kann trotzdem angekommen sein. Wer danach den alten Wert eintrug und noch einmal speicherte, hatte für
+  OpenGewerk nichts geändert. Das Formular ging zu, und auf dem Server blieb der Wert, den niemand mehr wollte. Das
+  betraf Kunden, Objekte, Lieferanten, Ansprechpartner, Zugänge, einzelne Fristen, übernommene Prüfpflichten und die
+  Stufe einer Mahnung. Bei den Prüfpflichten rechnete OpenGewerk die nächste Prüfung dann nach dem falschen Tag. In
+  einigen Einstellungen blieb in dem Fall „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen, beim
+  Kontenrahmen, bei den eigenen Angaben im Konto und in den Einstellungen der Instanz. Unter „Zugänge“, bei den
+  Fristen und beim Lieferanten (Metallpreise, Artikel) zeigt die Seite danach auch gleich, was auf dem Server steht,
+  etwa ob jemand wirklich gesperrt ist. Den Aufschlag eines Lieferanten liest sie neu, sobald du das Formular
+  abbrichst oder die Seite wieder öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es
+  von vorher ist. Die Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt
+  die Antwort zu einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt
+  offen, samt dem, was darin eingetragen ist.
+- Ließ sich eine Frist nicht speichern oder nicht als erledigt markieren, steht das jetzt immer irgendwo (#1522): auf
+  ihrer Karte, in ihrer Zeile oder über der Liste. Solange eine Änderung unterwegs ist, geht zu derselben Frist keine
+  zweite hinaus. Warum: Bisher konnte die spätere Antwort verdecken, was aus der anderen Änderung geworden war, und die
+  Frist sah erledigt aus, obwohl sie es nicht war.
+- Wer unter „Zugänge“ zwei Rollen schnell hintereinander anhakte, verlor die erste wieder (#1522). Die Kästen warten
+  jetzt, bis die Liste neu gelesen ist.
+- Nach „Verwerfen“ einer wartenden E-Mail-Adresse zeigt das Feld wieder die geltende (#1522). Die verworfene blieb
+  darin stehen, und das nächste Speichern forderte sie noch einmal an.
+- Wer „Zugang anlegen“ verließ, während noch gespeichert wurde, und gleich den nächsten anlegte, verlor dessen
+  Eingabe, sobald die Antwort kam (#1522). Das Formular lässt sich jetzt erst nach der Antwort verlassen. Und lehnt der
+  Mailserver den Link an eine neue E-Mail-Adresse spät ab, bleibt eine Adresse stehen, die inzwischen danach
+  eingetragen wurde.
+- Für Anwendungen auf dem Fundament: `RecordForm` gibt das Formular jetzt als drittes Argument an `onSubmit` (#1522).
+  Erst wer es an `client.update` weiterreicht, kann einen Wert nach einer verlorenen Antwort wieder zurückstellen.
+  `discardWaitingAddress` und `discardCorrectedAddress` verlangen jetzt die Adressen, die verworfen werden sollen. Warum:
+  Sonst träfe „Verwerfen“ auch eine Adresse, die inzwischen jemand anderes eingetragen hat.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

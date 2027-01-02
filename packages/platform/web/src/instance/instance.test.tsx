@@ -960,6 +960,38 @@ describe('the settings of the instance', () => {
     })
   })
 
+  it('let an hour be set back where its save came through without an answer (opengewerk#1522)', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('PUT', '/instance/settings', { message: 'Gerade nicht.' }, 503)
+    await area('/instanz/einstellungen')
+
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const panel = within(time.closest('form') as HTMLFormElement)
+    const save = () => panel.getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+    await user.clear(time)
+    await user.type(time, '04:15')
+    server.answer('GET', '/instance/settings', { ...settings, backupTime: '04:15' })
+    await user.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    // What stands is what is typed, as it came through. The button has the focus, and keeps it.
+    await waitFor(() => {
+      expect(save().getAttribute('aria-disabled')).toBe('true')
+    })
+    await user.clear(time)
+    await user.type(time, settings.backupTime)
+    expect(save().disabled).toBe(false)
+    expect(save().getAttribute('aria-disabled')).not.toBe('true')
+    await user.click(save())
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toEqual([
+        { backupTime: '04:15' },
+        { backupTime: settings.backupTime },
+      ])
+    })
+  })
+
   it('say why they could not be saved', async () => {
     server.answer('GET', '/instance/settings', settings)
     server.answer('PUT', '/instance/settings', { message: 'Gerade nicht.' }, 503)

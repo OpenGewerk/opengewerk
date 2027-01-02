@@ -29,6 +29,7 @@ import { MAIL, type MailContext } from '../mail/context.js'
 import { authSessions, authUsers, memberships, tenants, tenantSessions } from '../schema.js'
 import { ACCESS_RULES, type AccessRules } from './access.js'
 import {
+  addressesNamed,
   discardAddress,
   type PendingAddress,
   pendingAddressOf,
@@ -487,8 +488,11 @@ export class AuthenticationController {
   /** Takes the address that waits away; the one the account has stays. */
   @Delete('account/address')
   @RequiresSession()
-  async discardWaitingAddress(@CurrentUser() user: SignedInUser): Promise<void> {
-    await discardAddress(this.database, user.userId, user.userId)
+  async discardWaitingAddress(
+    @CurrentUser() user: SignedInUser,
+    @Body() body?: unknown,
+  ): Promise<void> {
+    await discardAddress(this.database, user.userId, user.userId, addressesNamed(body))
   }
 
   /** The mails about an address, where the module has a mail context and the words for them. */

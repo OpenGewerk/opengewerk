@@ -11,7 +11,7 @@ import { syncRules } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DirectWriter, SyncClient } from './client.js'
+import type { DirectWriter, Draft, SyncClient } from './client.js'
 import {
   SyncClient as Client,
   exchangeRefusal,
@@ -327,7 +327,7 @@ describe('a device without a network', () => {
     // ADR 0005 lets somebody on the road add master data and not correct it.
     // Refusing here, with the form still open, beats an outbox entry that can
     // never land and a person who finds out two hours later.
-    expect(tried).toEqual({ outcome: 'refused', reason: 'online_only', fields: [] })
+    expect(tried).toEqual({ outcome: 'refused', unsure: true, reason: 'online_only', fields: [] })
     expect(client.status().pending).toBe(0)
     expect(client.needsConnection('shelves')).toBe(true)
     expect(client.needsConnection('notes')).toBe(false)
@@ -2244,6 +2244,336 @@ describe('an exchange with the server', () => {
     ])
   })
 
+  describe('after the answer of a route got lost (opengewerk#1522)', () => {
+    const lost = new TypeError('Failed to fetch')
+    const opened = { name: 'Hall', kind: 'wood' }
+    // What stands for the form, for as long as it is open.
+    const form = {}
+    const save = (client: SyncClient, values: Draft, from: object = form) =>
+      client.update('shelves', 's-1', values, opened, undefined, from)
+    const shelf = (values: Partial<RecordState>, version = 1) => ({
+      entity: 'shelves',
+      rows: [
+        row({ id: 's-1', name: 'Hall', kind: 'wood', version, changeSequence: version, ...values }),
+      ],
+    })
+
+    /** A device holding the shelf, whose save of a new name was left without an answer. */
+    async function afterLosing(error: Error = lost) {
+      const client = await start(transport)
+
+      await holding(client, transport, shelf({}))
+      writer.refuse = error
+      await save(client, { ...opened, name: 'Cellar' })
+      writer.refuse = null
+
+      return client
+    }
+
+    const sent = () => writer.patched.map(({ values }) => values)
+
+    it.each([
+      ['no answer came', lost],
+      ['a proxy answered for the server', new RequestRefused(504, 'Bad Gateway')],
+    ])('sends a field set back to what it was, where %s', async (_, error) => {
+      const client = await afterLosing(error)
+
+      const saved = await save(client, opened)
+
+      expect(saved.outcome).toBe('queued')
+      expect(sent()).toEqual([{ name: 'Hall' }])
+    })
+
+    it('sends nothing set back where the server refused the change', async () => {
+      const client = await afterLosing(new RequestRefused(422, 'Kein Name.'))
+
+      await save(client, opened)
+
+      expect(sent()).toEqual([])
+    })
+
+    it('keeps the field open over a later save the server refuses', async () => {
+      const client = await afterLosing()
+
+      writer.refuse = new RequestRefused(422, 'Keine Art.')
+      await save(client, { ...opened, kind: 'paper' })
+      writer.refuse = null
+      await save(client, opened)
+
+      expect(sent()).toEqual([{ name: 'Hall' }])
+    })
+
+    it('sends it once, and not again after the answer', async () => {
+      const client = await afterLosing()
+
+      await save(client, opened)
+      await holding(client, transport, shelf({}, 3))
+      await save(client, { ...opened, kind: 'steel' })
+
+      expect(sent()).toEqual([{ name: 'Hall' }, { kind: 'steel' }])
+    })
+
+    it('sends it where a pull brought the change in the meantime', async () => {
+      const client = await afterLosing()
+
+      await holding(client, transport, shelf({ name: 'Cellar' }, 2))
+      await save(client, opened)
+
+      expect(sent()).toEqual([{ name: 'Hall' }])
+    })
+
+    /**
+     * Kept for the record, the field would go out with any form over it: a
+     * colleague changes it while that one is open, and it took theirs back.
+     */
+    it('leaves the field alone for a form opened later, though it opened with the same', async () => {
+      const client = await afterLosing()
+
+      await holding(client, transport, shelf({ name: 'Attic' }, 2))
+      await save(client, { ...opened, kind: 'steel' }, {})
+
+      expect(sent()).toEqual([{ kind: 'steel' }])
+    })
+
+    it('leaves the field alone at another record the same form is open for by then', async () => {
+      const client = await afterLosing()
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [row({ id: 's-2', name: 'Attic', kind: 'wood', version: 1, changeSequence: 5 })],
+      })
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }])
+    })
+
+    it.each([
+      ['another record', 's-2'],
+      ['the first one again after another', 's-1'],
+    ])('leaves it alone at %s also where the first save fails only then', async (_, last) => {
+      const client = await start(transport)
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [
+          row({ id: 's-1', name: 'Hall', kind: 'wood' }),
+          row({ id: 's-2', name: 'Hall', kind: 'wood', changeSequence: 2 }),
+        ],
+      })
+
+      let fail = (_error: Error) => {}
+      const patching = vi.spyOn(writer, 'patch').mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject
+          }),
+      )
+      const first = save(client, { ...opened, name: 'Cellar' })
+
+      await vi.waitFor(() => {
+        expect(patching).toHaveBeenCalledOnce()
+      })
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+      await client.update('shelves', last, { ...opened, kind: 'steel' }, opened, undefined, form)
+      fail(lost)
+      await first
+      await client.update('shelves', last, { ...opened, kind: 'glass' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'steel' }, { kind: 'glass' }])
+    })
+
+    it('leaves it alone at another record the form turned to before the first save went out', async () => {
+      const client = await start(transport)
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [
+          row({ id: 's-1', name: 'Hall', kind: 'wood' }),
+          row({ id: 's-2', name: 'Hall', kind: 'wood', changeSequence: 2 }),
+        ],
+      })
+      vi.spyOn(writer, 'patch').mockRejectedValueOnce(lost)
+
+      const first = save(client, { ...opened, name: 'Cellar' })
+
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+      await first
+      await client.update('shelves', 's-2', { ...opened, kind: 'glass' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'glass' }])
+    })
+
+    it('sends a field in doubt beside it as the form shows it, also where the device holds the same', async () => {
+      const client = await afterLosing()
+
+      client.doubt(form, ['kind'])
+      await save(client, opened)
+      await save(client, opened)
+
+      expect(sent()).toEqual([{ name: 'Hall', kind: 'wood' }])
+    })
+
+    it('says which fields nobody answered for, until somebody does', async () => {
+      const client = await afterLosing()
+
+      expect([...client.unanswered(form)]).toEqual(['name'])
+      expect([...client.unanswered({})]).toEqual([])
+
+      await save(client, opened)
+
+      expect([...client.unanswered(form)]).toEqual([])
+    })
+  })
+
+  /**
+   * Two devices set the same: the second has nothing left to ask for, and a
+   * route that hangs more on a field than its value must not take it as new.
+   */
+  it('sends nothing another device set to the same while the form was open (opengewerk#1522)', async () => {
+    const client = await start(transport)
+    const opened = { name: 'Hall', kind: 'wood' }
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Cellar', kind: 'wood', version: 2, changeSequence: 2 })],
+    })
+    await client.update('shelves', 's-1', { name: 'Cellar', kind: 'steel' }, opened, undefined, {})
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([{ kind: 'steel' }])
+  })
+
+  /**
+   * A form that stays open goes on from what it saved. Where the pull after
+   * the save fails, the device still holds what stood there before it.
+   */
+  it('sends a value set back after a save no pull has brought yet (opengewerk#1522)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+
+    const before = { name: 'Hall', kind: 'wood' }
+    const saved = { name: 'Cellar', kind: 'wood' }
+
+    const form = {}
+
+    await client.update('shelves', 's-1', saved, before, undefined, form)
+    await client.update('shelves', 's-1', before, saved, undefined, form)
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { name: 'Hall' },
+    ])
+  })
+
+  it('sends nothing the device holds by now once a pull has brought the save (opengewerk#1522)', async () => {
+    const client = await start(transport)
+    const shelf = (name: string, version: number) => ({
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name, kind: 'wood', version, changeSequence: version })],
+    })
+
+    await holding(client, transport, shelf('Hall', 1))
+
+    const before = { name: 'Hall', kind: 'wood' }
+    const saved = { name: 'Cellar', kind: 'wood' }
+    const form = {}
+
+    transport.refuse = new TypeError('Failed to fetch')
+    await client.update('shelves', 's-1', saved, before, undefined, form)
+    transport.refuse = null
+    await holding(client, transport, shelf('Cellar', 2))
+    // Another device sets it back, and the form that is still open does the same.
+    await holding(client, transport, shelf('Hall', 3))
+    await client.update('shelves', 's-1', before, saved, undefined, form)
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([{ name: 'Cellar' }])
+  })
+
+  it('sends a value set back also after a pull that stopped before its end (opengewerk#1522)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+
+    const before = { name: 'Hall', kind: 'wood' }
+    const saved = { name: 'Cellar', kind: 'wood' }
+    const form = {}
+
+    // There is always one more page, and the save is on none of those it gets to.
+    vi.spyOn(transport, 'pull').mockImplementation((since: number) =>
+      Promise.resolve({ changes: [], cursor: since + 1, hasMore: true }),
+    )
+    await client.update('shelves', 's-1', saved, before, undefined, form)
+    await client.update('shelves', 's-1', before, saved, undefined, form)
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { name: 'Hall' },
+    ])
+  })
+
+  it('sends again what the route set along with a save no pull has brought yet (opengewerk#1522)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+
+    const form = {}
+    // The route took the kind away along with the name.
+    const saved = { name: 'Cellar', kind: null }
+
+    await client.update('shelves', 's-1', saved, { name: 'Hall', kind: null }, undefined, form)
+    client.setAlong(form, ['kind'])
+    expect(client.unanswered(form)).toEqual(new Set())
+    // Left alone it stays out, and asked for again it goes out.
+    await client.update('shelves', 's-1', { ...saved, name: 'Attic' }, saved, undefined, form)
+    await client.update(
+      'shelves',
+      's-1',
+      { name: 'Attic', kind: 'wood' },
+      { ...saved, name: 'Attic' },
+      undefined,
+      form,
+    )
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { name: 'Attic' },
+      { kind: 'wood' },
+    ])
+  })
+
+  it('does not take a save back with a form that hands every field as the device holds it', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+
+    await client.update('shelves', 's-1', { name: 'Cellar' })
+    await client.update('shelves', 's-1', { name: 'Hall', kind: 'steel' })
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { kind: 'steel' },
+    ])
+  })
+
   it('queues only what the form changed, and leaves what another device changed while it was open (opengewerk#1057)', async () => {
     const client = await start(transport)
 
@@ -3201,6 +3531,7 @@ describe('an exchange with the server', () => {
 
       expect(changed).toEqual({
         outcome: 'refused',
+        unsure: true,
         reason: 'online_only',
         fields: [],
         message: late.message,

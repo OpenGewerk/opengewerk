@@ -20,6 +20,7 @@ import { AsRead } from '../office/from-before.js'
 import { Saved, SettingsText } from '../office/settings.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceMeasures, saveInstanceMeasures } from '../session/instance.js'
+import { readWhereLost } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
 
@@ -88,6 +89,9 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
       // A reading from before the save would put the old values back.
       await queries.cancelQueries({ queryKey: ['instance-measures'] })
       queries.setQueryData(['instance-measures'], answer)
+    },
+    onError: (error) => {
+      void readWhereLost(queries, error, ['instance-measures'])
     },
   })
   // What nobody changed here shows what stands by now, also where somebody else has

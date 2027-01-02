@@ -28,15 +28,19 @@ import {
   ChangesButton,
   Empty,
   FactList,
+  FromBefore,
   lastChanged,
   ListCard,
   ListScreen,
+  missing,
   NoteBox,
   PageHead,
   RecordColumns,
   Screen,
+  together,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
+import { readAnew, readWhereLost } from '@opengewerk/platform-web/session'
 import {
   asTextOrNull,
   maybeText,
@@ -46,10 +50,12 @@ import {
   useRecords,
   useSync,
   useSyncStatus,
+  isRefusedForGood,
 } from '@opengewerk/platform-web/sync'
 import type { EditResult } from '@opengewerk/platform-web/sync'
 import {
   keepPreviousData,
+  useIsMutating,
   type UseQueryResult,
   useMutation,
   useQuery,
@@ -57,7 +63,7 @@ import {
 } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Pencil, Plus, Trash2, Truck } from 'lucide-react'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 
 import { addressLine, countryOptions } from '../../app/format.js'
 import { useMay } from '../../app/queries.js'
@@ -219,7 +225,7 @@ export function SupplierScreen() {
         phoneBack={{ to: '/lieferanten', label: 'Lieferanten' }}
         sub={[
           number ? `Unsere Kundennummer dort: ${number}` : null,
-          sold.isSuccess ? articleCount(sold.data.total) : null,
+          sold.data !== undefined && !missing(sold) ? articleCount(sold.data.total) : null,
           client.isPending('suppliers', supplierId) ? 'noch nicht übertragen' : null,
         ]
           .filter(Boolean)
@@ -244,11 +250,21 @@ export function SupplierScreen() {
         main={
           readsArticles || readsPurchase ? (
             <>
-              {readsPurchase ? <SupplierMarkupPanel supplierId={supplierId} /> : null}
-              {readsPurchase ? <MetalPricesPanel supplierId={supplierId} /> : null}
+              {readsPurchase ? (
+                <OwnNotice>
+                  <SupplierMarkupPanel key={supplierId} supplierId={supplierId} />
+                </OwnNotice>
+              ) : null}
+              {readsPurchase ? (
+                <OwnNotice>
+                  <MetalPricesPanel supplierId={supplierId} />
+                </OwnNotice>
+              ) : null}
               {keepsPurchase ? <ImportsPanel supplierId={supplierId} /> : null}
               {readsArticles ? (
-                <SupplierArticles query={sold} page={page} onPage={setPage} />
+                <OwnNotice>
+                  <SupplierArticles query={sold} page={page} onPage={setPage} />
+                </OwnNotice>
               ) : null}
             </>
           ) : null
@@ -265,6 +281,11 @@ export function SupplierScreen() {
       />
     </Screen>
   )
+}
+
+/** Keeps what a part says of itself beside it: it stays in sight as long as the part does. */
+function OwnNotice({ children }: { readonly children: ReactNode }) {
+  return <div className="flex min-w-0 flex-col gap-3">{children}</div>
 }
 
 /** "Angaben": where the supplier is, how to reach it, the number it knows the business by. */
@@ -294,6 +315,9 @@ function SupplierFacts({ supplier }: { readonly supplier: RecordState }) {
   )
 }
 
+/** The saves of the markup of one supplier, also from a page left by now. */
+const markupWrite = (supplierId: string) => ['supplier-markup', supplierId, 'save'] as const
+
 /**
  * "Aufschlag auf Material" (#463): the supplier's own markup on what it is
  * the main supplier of, or the business's. Changed here by whoever keeps
@@ -307,27 +331,71 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
     queryFn: () => supplierMarkup(supplierId),
   })
   const [typed, setTyped] = useState<string | null>(null)
+  // The markup the form opened with. What is read since may be somebody else's by now.
+  const [opened, setOpened] = useState<number | null>(null)
   // The word on the markup on the metal surcharge (#462): '' for the business's.
   const [metalWord, setMetalWord] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
+  // Whether a markup was sent and its answer got lost (#1522): it may stand there by now.
+  const [unsure, setUnsure] = useState(false)
+  // Whether any save got no answer, also one of the word on the metal alone: what is
+  // shown may be from before it.
+  // Left that way and come back to, it is as well, until it is read. So it is where the
+  // answer is still to come: it may get lost with nobody left to say so.
+  const writing = useIsMutating({ mutationKey: markupWrite(supplierId) }) > 0
+  const [left, setLeft] = useState(
+    () => writing || queries.getQueryState(['supplier-markup', supplierId])?.isInvalidated === true,
+  )
+  const [stale, setStale] = useState(left)
+
+  useEffect(() => {
+    if (left && !writing) {
+      void readAnew(queries, ['supplier-markup', supplierId]).then(() => {
+        setLeft(false)
+        setStale(false)
+      })
+    }
+  }, [left, writing, queries, supplierId])
 
   const save = useMutation({
+    mutationKey: markupWrite(supplierId),
     mutationFn: (said: {
       readonly basisPoints?: number | null
       readonly markupOnMetal: boolean | null
     }) => setSupplierMarkup(supplierId, said),
+    // Without a connection it would wait for one, with the form locked until then.
+    networkMode: 'always',
     onSuccess: () => {
       setTyped(null)
       setTrouble(null)
-      void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
-      void queries.invalidateQueries({ queryKey: ['articles'] })
+      setUnsure(false)
+      // Opened again before it is read, the form would go by the markup from before.
+      setStale(true)
+      void readAnew(queries, ['supplier-markup', supplierId], ['articles']).then(() => {
+        setStale(false)
+      })
     },
-    onError: (error) => {
+    onError: (error, said) => {
+      if (!isRefusedForGood(error)) {
+        setStale(true)
+        setUnsure((before) => before || 'basisPoints' in said)
+        // Whoever leaves the page with the form open finds it read anew on the way back.
+        // One that is being read right now may still say what stood there before the save,
+        // and would pass for new.
+        const queryKey = ['supplier-markup', supplierId]
+
+        void queries
+          .cancelQueries({ queryKey })
+          .then(() => queries.invalidateQueries({ queryKey, refetchType: 'none' }))
+        void queries.invalidateQueries({ queryKey: ['articles'] })
+      }
+
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
     },
   })
 
-  if (held.isPending || held.isError) {
+  // What was read before stays, and with it a form somebody types in (#1522).
+  if (held.data === undefined || missing(held)) {
     return (
       <Panel title="Aufschlag auf Material">
         <p className="text-[13px] leading-[1.4] text-ink-muted">
@@ -356,32 +424,38 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
 
   if (typed === null) {
     return (
-      <Panel
-        title="Aufschlag auf Material"
-        action={
-          writes ? (
-            <Button
-              size="small"
-              icon={Pencil}
-              onClick={() => {
-                setTyped(basisPoints === null ? '' : String(basisPoints / 100).replace('.', ','))
-                setMetalWord(onMetal === null ? '' : onMetal ? 'on' : 'off')
-              }}
-            >
-              Ändern
-            </Button>
-          ) : null
-        }
-      >
-        <p className="text-body">
-          {standing} {metalStanding}
-        </p>
-        {pending ? (
-          <p className="mt-1 text-[13px] leading-[1.4] text-ink-muted">
-            Die Verkaufspreise werden im Hintergrund neu gerechnet.
+      <>
+        <FromBefore asked={together(held)} locked={stale} />
+        <Panel
+          title="Aufschlag auf Material"
+          action={
+            writes ? (
+              <Button
+                size="small"
+                icon={Pencil}
+                // Given up after a lost answer: not before it is read what stands there.
+                disabled={stale}
+                onClick={() => {
+                  setOpened(basisPoints)
+                  setTyped(basisPoints === null ? '' : String(basisPoints / 100).replace('.', ','))
+                  setMetalWord(onMetal === null ? '' : onMetal ? 'on' : 'off')
+                }}
+              >
+                Ändern
+              </Button>
+            ) : null
+          }
+        >
+          <p className="text-body">
+            {standing} {metalStanding}
           </p>
-        ) : null}
-      </Panel>
+          {pending ? (
+            <p className="mt-1 text-[13px] leading-[1.4] text-ink-muted">
+              Die Verkaufspreise werden im Hintergrund neu gerechnet.
+            </p>
+          ) : null}
+        </Panel>
+      </>
     )
   }
 
@@ -389,85 +463,99 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   const problem = 'problem' in read ? read.problem : null
 
   return (
-    <Panel title="Aufschlag auf Material">
-      <form
-        className="flex flex-col gap-2.5"
-        onSubmit={(event) => {
-          event.preventDefault()
+    <>
+      <FromBefore asked={together(held)} />
+      <Panel title="Aufschlag auf Material">
+        <form
+          className="flex flex-col gap-2.5"
+          onSubmit={(event) => {
+            event.preventDefault()
 
-          if ('basisPoints' in read) {
-            const markupOnMetal = metalWord === '' ? null : metalWord === 'on'
+            if ('basisPoints' in read) {
+              const markupOnMetal = metalWord === '' ? null : metalWord === 'on'
 
-            // An unchanged markup is not sent, so that no selling price is
-            // worked out anew for a word on the metal alone.
-            save.mutate(
-              read.basisPoints === basisPoints
-                ? { markupOnMetal }
-                : { basisPoints: read.basisPoints, markupOnMetal },
-            )
-          }
-        }}
-      >
-        <p className="text-[13px] leading-[1.4] text-ink-muted">
-          {`Bisher ${standing.charAt(0).toLowerCase()}${standing.slice(1)}`}
-        </p>
-        <div>
-          <Field
-            label="Eigener Aufschlag"
-            className="sm:max-w-[160px]"
-            name="supplierMarkup"
-            inputMode="decimal"
-            numeric
-            unit="%"
-            value={typed}
-            onChange={(event) => {
-              setTyped(event.target.value)
-            }}
-            {...(problem === null ? {} : { problem })}
-            hint={
-              'Leer heißt: der Aufschlag des Betriebs. Gilt ab heute für jeden Artikel, dessen ' +
-              'Hauptlieferant dieser Lieferant ist und der keinen eigenen Aufschlag hat.'
+              // An unchanged markup is not sent, so that no selling price is
+              // worked out anew for a word on the metal alone.
+              save.mutate(
+                read.basisPoints === opened && !unsure
+                  ? { markupOnMetal }
+                  : { basisPoints: read.basisPoints, markupOnMetal },
+              )
             }
-          />
-        </div>
-        <div className="sm:max-w-[300px]">
-          <SelectField
-            label="Aufschlag auf den Metallzuschlag"
-            value={metalWord}
-            options={[
-              { value: '', label: `Wie im Betrieb: ${withOrWithout(businessOnMetal)}` },
-              { value: 'on', label: 'Mit Aufschlag' },
-              { value: 'off', label: 'Ohne Aufschlag' },
-            ]}
-            onChange={setMetalWord}
-            hint="Für jeden Artikel, dessen Hauptlieferant dieser Lieferant ist und der es nicht selbst festlegt."
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="submit"
-            tone="primary"
-            icon={Check}
-            disabled={save.isPending || problem !== null}
-          >
-            {save.isPending ? 'Einen Moment' : 'Speichern'}
-          </Button>
-          <Button
-            onClick={() => {
-              setTyped(null)
-              setTrouble(null)
-            }}
-          >
-            Abbrechen
-          </Button>
-        </div>
-        {trouble ? (
-          <p role="alert" className="text-body font-semibold text-conflict">
-            {trouble}
+          }}
+        >
+          <p className="text-[13px] leading-[1.4] text-ink-muted">
+            {`Bisher ${standing.charAt(0).toLowerCase()}${standing.slice(1)}`}
           </p>
-        ) : null}
-      </form>
-    </Panel>
+          <div>
+            <Field
+              label="Eigener Aufschlag"
+              className="sm:max-w-[160px]"
+              name="supplierMarkup"
+              inputMode="decimal"
+              numeric
+              unit="%"
+              value={typed}
+              onChange={(event) => {
+                setTyped(event.target.value)
+              }}
+              {...(problem === null ? {} : { problem })}
+              hint={
+                'Leer heißt: der Aufschlag des Betriebs. Gilt ab heute für jeden Artikel, dessen ' +
+                'Hauptlieferant dieser Lieferant ist und der keinen eigenen Aufschlag hat.'
+              }
+            />
+          </div>
+          <div className="sm:max-w-[300px]">
+            <SelectField
+              label="Aufschlag auf den Metallzuschlag"
+              value={metalWord}
+              options={[
+                { value: '', label: `Wie im Betrieb: ${withOrWithout(businessOnMetal)}` },
+                { value: 'on', label: 'Mit Aufschlag' },
+                { value: 'off', label: 'Ohne Aufschlag' },
+              ]}
+              onChange={setMetalWord}
+              hint="Für jeden Artikel, dessen Hauptlieferant dieser Lieferant ist und der es nicht selbst festlegt."
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="submit"
+              tone="primary"
+              icon={Check}
+              disabled={save.isPending || problem !== null}
+            >
+              {save.isPending ? 'Einen Moment' : 'Speichern'}
+            </Button>
+            <Button
+              // An answer that gets lost after it would leave its doubt to the next form.
+              disabled={save.isPending}
+              onClick={() => {
+                setTyped(null)
+                setTrouble(null)
+
+                // Opened again, the form shows what stands there by then, and sends
+                // only what is changed in it.
+                if (stale) {
+                  void readAnew(queries, ['supplier-markup', supplierId], ['articles']).then(() => {
+                    setStale(false)
+                    setUnsure(false)
+                  })
+                }
+              }}
+            >
+              Abbrechen
+            </Button>
+          </div>
+          {trouble ? (
+            <p role="alert" className="text-body font-semibold text-conflict">
+              {trouble}
+            </p>
+          ) : null}
+        </form>
+      </Panel>
+    </>
   )
 }
 
@@ -494,6 +582,12 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
     await queries.invalidateQueries({ queryKey: ['articles'] })
   }
 
+  /** A change that got no answer may have come through, and the selling prices with it (#1522). */
+  const readLost = (error: unknown) => {
+    void readWhereLost(queries, error, ['metal-prices', supplierId])
+    void readWhereLost(queries, error, ['articles'])
+  }
+
   async function remove(price: MetalPriceView) {
     try {
       await removeMetalPrice(supplierId, price.id)
@@ -501,10 +595,12 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
       await refresh()
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'))
+      readLost(error)
     }
   }
 
-  if (listed.isPending || listed.isError) {
+  // What was read before stays, and with it a form somebody types in (#1522).
+  if (listed.data === undefined || missing(listed)) {
     return (
       <Panel title="Metallpreise">
         <p className="text-[13px] leading-[1.4] text-ink-muted">
@@ -540,96 +636,106 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   )
 
   return (
-    <TablePanel
-      title="Metallpreise"
-      caption="Metallpreise des Lieferanten"
-      action={
-        keeps && !adding ? (
-          <Button
-            size="small"
-            icon={Plus}
-            onClick={() => {
-              setAdding(true)
-            }}
-          >
-            Metallpreis eintragen
-          </Button>
-        ) : null
-      }
-      lead={
-        adding ? (
-          <MetalPriceForm
-            onSave={async (price) => {
-              await addMetalPrice(supplierId, price)
-              setAdding(false)
-              setPage(0)
-              await refresh()
-            }}
-            onCancel={() => {
-              setAdding(false)
-            }}
-          />
-        ) : null
-      }
-      cards={rows.map((price) => ({
-        key: price.id,
-        title: metalNames[price.metal],
-        sub: `ab ${date(price.validFrom)}`,
-        right: <span className="numeric">{euros(price.priceCents)}</span>,
-        actions: keeps ? removeButton(price) : null,
-      }))}
-      cardsEmpty="Noch kein Metallpreis."
-      footer={
-        total > pageSize ? <PageFooter page={page} total={total} onPage={setPage} /> : undefined
-      }
-      note="Eine Position nimmt den Metallpreis ihres Hauptlieferanten, der an ihrem Belegdatum gilt. Metallpreise sehen Inhaber und Büro; der Kunde sieht nur den Einzelpreis."
-    >
-      <thead>
-        <tr>
-          <Column className="w-[130px] min-w-[110px]">Metall</Column>
-          <Column numeric className="w-[140px] min-w-[120px]">
-            Preis je 100 kg
-          </Column>
-          <Column className="w-[120px] min-w-[100px]">Gültig ab</Column>
-          <Column className="min-w-[90px]">Stand</Column>
-          {keeps ? (
-            <Column numeric className="w-[56px] min-w-[56px]">
-              <span className="sr-only">Entfernen</span>
+    <>
+      <FromBefore asked={together(listed)} />
+      <TablePanel
+        title="Metallpreise"
+        caption="Metallpreise des Lieferanten"
+        action={
+          keeps && !adding ? (
+            <Button
+              size="small"
+              icon={Plus}
+              onClick={() => {
+                setAdding(true)
+              }}
+            >
+              Metallpreis eintragen
+            </Button>
+          ) : null
+        }
+        lead={
+          adding ? (
+            <MetalPriceForm
+              onSave={async (price) => {
+                try {
+                  await addMetalPrice(supplierId, price)
+                } catch (error) {
+                  // The form says why; the price may stand in the list all the same (#1522).
+                  readLost(error)
+                  throw error
+                }
+
+                setAdding(false)
+                setPage(0)
+                await refresh()
+              }}
+              onCancel={() => {
+                setAdding(false)
+              }}
+            />
+          ) : null
+        }
+        cards={rows.map((price) => ({
+          key: price.id,
+          title: metalNames[price.metal],
+          sub: `ab ${date(price.validFrom)}`,
+          right: <span className="numeric">{euros(price.priceCents)}</span>,
+          actions: keeps ? removeButton(price) : null,
+        }))}
+        cardsEmpty="Noch kein Metallpreis."
+        footer={
+          total > pageSize ? <PageFooter page={page} total={total} onPage={setPage} /> : undefined
+        }
+        note="Eine Position nimmt den Metallpreis ihres Hauptlieferanten, der an ihrem Belegdatum gilt. Metallpreise sehen Inhaber und Büro; der Kunde sieht nur den Einzelpreis."
+      >
+        <thead>
+          <tr>
+            <Column className="w-[130px] min-w-[110px]">Metall</Column>
+            <Column numeric className="w-[140px] min-w-[120px]">
+              Preis je 100 kg
             </Column>
-          ) : null}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.length === 0 ? (
-          <tr>
-            <Cell className="text-ink-muted" colSpan={keeps ? 5 : 4}>
-              Noch kein Metallpreis.
-            </Cell>
+            <Column className="w-[120px] min-w-[100px]">Gültig ab</Column>
+            <Column className="min-w-[90px]">Stand</Column>
+            {keeps ? (
+              <Column numeric className="w-[56px] min-w-[56px]">
+                <span className="sr-only">Entfernen</span>
+              </Column>
+            ) : null}
           </tr>
-        ) : (
-          rows.map((price) => (
-            <tr key={price.id}>
-              <Cell>{metalNames[price.metal]}</Cell>
-              <Cell numeric className={current.includes(price.id) ? 'font-semibold' : undefined}>
-                {euros(price.priceCents)}
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <Cell className="text-ink-muted" colSpan={keeps ? 5 : 4}>
+                Noch kein Metallpreis.
               </Cell>
-              <Cell>{date(price.validFrom)}</Cell>
-              <Cell>{standing(price)}</Cell>
-              {keeps ? <Cell numeric>{removeButton(price)}</Cell> : null}
             </tr>
-          ))
-        )}
-        {trouble ? (
-          <tr>
-            <Cell colSpan={keeps ? 5 : 4}>
-              <span role="alert" className="text-[13px] font-semibold text-conflict">
-                {trouble}
-              </span>
-            </Cell>
-          </tr>
-        ) : null}
-      </tbody>
-    </TablePanel>
+          ) : (
+            rows.map((price) => (
+              <tr key={price.id}>
+                <Cell>{metalNames[price.metal]}</Cell>
+                <Cell numeric className={current.includes(price.id) ? 'font-semibold' : undefined}>
+                  {euros(price.priceCents)}
+                </Cell>
+                <Cell>{date(price.validFrom)}</Cell>
+                <Cell>{standing(price)}</Cell>
+                {keeps ? <Cell numeric>{removeButton(price)}</Cell> : null}
+              </tr>
+            ))
+          )}
+          {trouble ? (
+            <tr>
+              <Cell colSpan={keeps ? 5 : 4}>
+                <span role="alert" className="text-[13px] font-semibold text-conflict">
+                  {trouble}
+                </span>
+              </Cell>
+            </tr>
+          ) : null}
+        </tbody>
+      </TablePanel>
+    </>
   )
 }
 
@@ -754,7 +860,8 @@ function SupplierArticles({
     )
   }
 
-  if (query.isError) {
+  // What was read before stays, with a word on it (#1522).
+  if (query.data === undefined || missing(query)) {
     return (
       <Panel title="Artikel">
         <p className="text-[13px] leading-[1.4] text-ink-muted">
@@ -768,12 +875,15 @@ function SupplierArticles({
 
   if (total === 0) {
     return (
-      <Panel title="Artikel">
-        <p className="text-[13px] leading-[1.4] text-ink-muted">
-          Noch kein Artikel von diesem Lieferanten. Ein Lieferant kommt an der Seite eines Artikels
-          dazu, unter „Lieferant hinzufügen“.
-        </p>
-      </Panel>
+      <>
+        <FromBefore asked={together(query)} />
+        <Panel title="Artikel">
+          <p className="text-[13px] leading-[1.4] text-ink-muted">
+            Noch kein Artikel von diesem Lieferanten. Ein Lieferant kommt an der Seite eines
+            Artikels dazu, unter „Lieferant hinzufügen“.
+          </p>
+        </Panel>
+      </>
     )
   }
 
@@ -790,53 +900,56 @@ function SupplierArticles({
     )
 
   return (
-    <TablePanel
-      title="Artikel"
-      caption="Artikel des Lieferanten"
-      cards={rows.map((row) => ({
-        key: row.supplierArticleId,
-        title: (
-          <Link to={`/artikel/${row.articleId}`} className={cardLink}>
-            {row.designation}
-          </Link>
-        ),
-        sub: [row.number, row.supplierNumber ? `dort ${row.supplierNumber}` : '']
-          .filter(Boolean)
-          .join(' · '),
-        right: readsPurchase ? <span className="numeric">{purchase(row)}</span> : undefined,
-      }))}
-      footer={<PageFooter page={page} total={total} onPage={onPage} />}
-    >
-      <thead>
-        <tr>
-          <Column className="w-[80px] min-w-[72px]">Nummer</Column>
-          <Column className="min-w-[220px]">Bezeichnung</Column>
-          <Column className="w-[160px] min-w-[130px]">Artikelnummer dort</Column>
-          {readsPurchase ? (
-            <Column numeric className="w-[120px] min-w-[104px]">
-              Einkaufspreis
-            </Column>
-          ) : null}
-          <Column className="w-[120px] min-w-[110px]">Hauptlieferant</Column>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.supplierArticleId}>
-            <Cell>{row.number}</Cell>
-            <Cell>
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <Link to={`/artikel/${row.articleId}`}>{row.designation}</Link>
-                {row.frequent ? <Frequent /> : null}
-              </span>
-            </Cell>
-            <Cell>{row.supplierNumber ?? ''}</Cell>
-            {readsPurchase ? <Cell numeric>{purchase(row)}</Cell> : null}
-            <Cell className="text-ink-muted">{row.main ? 'Ja' : 'Nein'}</Cell>
+    <>
+      <FromBefore asked={together(query)} />
+      <TablePanel
+        title="Artikel"
+        caption="Artikel des Lieferanten"
+        cards={rows.map((row) => ({
+          key: row.supplierArticleId,
+          title: (
+            <Link to={`/artikel/${row.articleId}`} className={cardLink}>
+              {row.designation}
+            </Link>
+          ),
+          sub: [row.number, row.supplierNumber ? `dort ${row.supplierNumber}` : '']
+            .filter(Boolean)
+            .join(' · '),
+          right: readsPurchase ? <span className="numeric">{purchase(row)}</span> : undefined,
+        }))}
+        footer={<PageFooter page={page} total={total} onPage={onPage} />}
+      >
+        <thead>
+          <tr>
+            <Column className="w-[80px] min-w-[72px]">Nummer</Column>
+            <Column className="min-w-[220px]">Bezeichnung</Column>
+            <Column className="w-[160px] min-w-[130px]">Artikelnummer dort</Column>
+            {readsPurchase ? (
+              <Column numeric className="w-[120px] min-w-[104px]">
+                Einkaufspreis
+              </Column>
+            ) : null}
+            <Column className="w-[120px] min-w-[110px]">Hauptlieferant</Column>
           </tr>
-        ))}
-      </tbody>
-    </TablePanel>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.supplierArticleId}>
+              <Cell>{row.number}</Cell>
+              <Cell>
+                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <Link to={`/artikel/${row.articleId}`}>{row.designation}</Link>
+                  {row.frequent ? <Frequent /> : null}
+                </span>
+              </Cell>
+              <Cell>{row.supplierNumber ?? ''}</Cell>
+              {readsPurchase ? <Cell numeric>{purchase(row)}</Cell> : null}
+              <Cell className="text-ink-muted">{row.main ? 'Ja' : 'Nein'}</Cell>
+            </tr>
+          ))}
+        </tbody>
+      </TablePanel>
+    </>
   )
 }
 
@@ -935,6 +1048,8 @@ function SupplierFormScreen({ supplierId }: { readonly supplierId: string | unde
   // written, so that a field another device changed meanwhile stays
   // (opengewerk#1057).
   const [opened] = useState(() => asSupplier(draftOf(supplier)))
+  // For the client to know this form again after a save without an answer (#1522).
+  const [form] = useState(() => ({}))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -978,7 +1093,7 @@ function SupplierFormScreen({ supplierId }: { readonly supplierId: string | unde
 
     try {
       const result: EditResult = editing
-        ? await client.update('suppliers', supplierId, values, opened)
+        ? await client.update('suppliers', supplierId, values, opened, undefined, form)
         : await client.create('suppliers', values)
 
       if (result.outcome === 'refused') {

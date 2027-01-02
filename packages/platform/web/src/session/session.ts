@@ -887,14 +887,26 @@ export function sendAddressLink(): Promise<PendingAddress> {
   return request<PendingAddress>('/auth/account/address', { method: 'POST' })
 }
 
-/** Takes the address that waits away; the one the account has stays. */
-export async function discardWaitingAddress(): Promise<void> {
-  await request('/auth/account/address', { method: 'DELETE' })
+/**
+ * Takes the address that waits away; the one the account has stays. Only where
+ * it is one of the named ones, and not one entered elsewhere since.
+ */
+export async function discardWaitingAddress(named: readonly string[]): Promise<void> {
+  await request('/auth/account/address', {
+    method: 'DELETE',
+    body: JSON.stringify({ addresses: named }),
+  })
 }
 
-/** Takes back a corrected address of somebody that waits for its link. */
-export async function discardCorrectedAddress(userId: string): Promise<void> {
-  await request(`/staff/${encodeURIComponent(userId)}/account/address`, { method: 'DELETE' })
+/** Takes back a corrected address of somebody that waits for its link, as `discardWaitingAddress`. */
+export async function discardCorrectedAddress(
+  userId: string,
+  named: readonly string[],
+): Promise<void> {
+  await request(`/staff/${encodeURIComponent(userId)}/account/address`, {
+    method: 'DELETE',
+    body: JSON.stringify({ addresses: named }),
+  })
 }
 
 /** What the page of the link shows before anything is confirmed. */

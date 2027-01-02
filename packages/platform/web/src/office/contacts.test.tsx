@@ -4,7 +4,7 @@ import { syncRules } from '@opengewerk/platform-domain'
 import { probeContactRules, probePolicies } from '@opengewerk/platform-domain/testing'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Shell } from '../components/surface.js'
 import { SyncClient } from '../sync/client.js'
@@ -464,6 +464,26 @@ describe('a contact corrected in the office', () => {
     expect(server.sent).toEqual([])
     await waitFor(() => {
       expect(people()).toContain('Petra ZanderEmpfang040 / 123-45zander@probewerk.example')
+    })
+  })
+
+  it('goes there as well with a field set back after the answer got lost (opengewerk#1522)', async () => {
+    await mounted()
+    await userEvent.click(card().getByRole('button', { name: 'Petra Zander bearbeiten' }))
+
+    const phone = card().getByLabelText<HTMLInputElement>(/Telefon/)
+    const save = () => userEvent.click(card().getByRole('button', { name: 'Speichern' }))
+    const lost = vi.spyOn(server, 'patch').mockRejectedValue(new TypeError('Failed to fetch'))
+
+    await userEvent.type(phone, '6')
+    await save()
+    await card().findByRole('alert')
+    lost.mockRestore()
+
+    await userEvent.type(phone, '{Backspace}')
+    await save()
+    await waitFor(() => {
+      expect(server.patched).toEqual([{ id: 'k-1', values: { phone: '040 / 123-45' } }])
     })
   })
 

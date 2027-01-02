@@ -16,7 +16,7 @@ import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { useRight } from '../session/queries.js'
-import { readAnew } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import {
   type DeadlineKindView,
@@ -199,6 +199,7 @@ function KindCard<Kind extends DeadlineKindView>({
     },
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
+      void readWhereLost(queries, error, ['settings', 'deadlines'], ['deadlines'])
     },
   })
 

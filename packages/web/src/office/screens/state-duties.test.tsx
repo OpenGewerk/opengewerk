@@ -259,6 +259,35 @@ describe('the state and the kind of building at a site', () => {
     })
   })
 
+  it('sends a kind set back after the answer got lost (#1522)', async () => {
+    duties = []
+    const patch = vi
+      .spyOn(server, 'patch')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({})
+
+    await mount({ ...market, buildingKind: null, version: 1, deletedAt: null })
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+
+    const kind = screen.getByLabelText<HTMLSelectElement>('Gebäudeart')
+    const before = kind.value
+
+    await user.selectOptions(kind, 'assembly')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await user.selectOptions(kind, before)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await vi.waitFor(() => {
+      expect(patch.mock.calls.map((call) => call[2])).toEqual([
+        { buildingKind: 'assembly' },
+        { buildingKind: null },
+      ])
+    })
+  })
+
   it('shows nothing of the law of the states for a site abroad', async () => {
     duties = []
     // A German postal code, so that only the country keeps the law away.
@@ -631,6 +660,52 @@ describe('the inspections of the state at a site', () => {
     expect(
       screen.queryByRole('dialog', { name: 'Prüfpflicht bearbeiten: Elektrische Anlagen' }),
     ).toBeNull()
+  })
+
+  it.each([
+    // Nobody answered: it may have come through, and the next inspection would go by it.
+    [502, [{ lastInspectedOn: '2024-06-18' }, { lastInspectedOn: '2022-03-14' }]],
+    // Refused, nothing changed, and the day set back is no change.
+    [400, [{ lastInspectedOn: '2024-06-18' }]],
+  ])('sends a day set back only after a %i left open what stands (#1522)', async (status, sent) => {
+    const through = globalThis.fetch
+    let refusing = true
+
+    await mount()
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answered = await through(path, init)
+
+      return refusing && init?.method === 'PATCH'
+        ? answer({ message: 'Gerade nicht.' }, status)
+        : answered
+    })
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await within(await dutiesCard()).findByRole('button', {
+        name: 'Elektrische Anlagen bearbeiten',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const last = within(dialog).getByLabelText('Letzte Prüfung')
+    const save = async (day: string) => {
+      await user.clear(last)
+      await user.type(last, day)
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    }
+
+    await save('2024-06-18')
+    await within(dialog).findByRole('alert')
+    refusing = false
+    await save('2022-03-14')
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(calls.filter((call) => call.key.startsWith('PATCH')).map((call) => call.body)).toEqual(
+      sent,
+    )
   })
 
   it('says how long the reports are kept at a suggestion asked under the rule for every building', async () => {

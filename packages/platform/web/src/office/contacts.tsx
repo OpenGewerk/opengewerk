@@ -153,12 +153,14 @@ export function ContactsPanel({
             Entfernen
           </Button>
         }
-        onSubmit={async (values, opened) => {
+        onSubmit={async (values, opened, form) => {
           const saved = await client.update(
             contactEntity,
             contactId,
             asContact(values),
             asContact(opened),
+            undefined,
+            form,
           )
 
           if (saved.outcome === 'queued') {

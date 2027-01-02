@@ -8,7 +8,7 @@ import {
   SettingsPage,
   SettingsText,
 } from '@opengewerk/platform-web/office'
-import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
+import { readAnew, readWhereLost, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
@@ -117,6 +117,7 @@ export function HolidaysScreen() {
           ? error.message
           : 'Die Feiertage ließen sich nicht speichern.',
       )
+      void readWhereLost(queries, error, holidaysKey, absencesKey)
     } finally {
       setBusy(false)
     }

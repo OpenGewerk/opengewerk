@@ -12,7 +12,7 @@ import {
 } from '@opengewerk/platform-web'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { useSaidOf } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import {
   notifyManager,
   type QueryClient,
@@ -108,9 +108,22 @@ export function ChartScreen() {
               what is on screen and its drafts, and says so until a reading goes
               through again. */}
           {view.isError || view.isPaused ? (
-            <p role="alert" className="text-body font-semibold text-conflict">
-              Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="alert" className="text-body font-semibold text-conflict">
+                Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
+              </p>
+              {/* A choice whose answer got lost can be taken back only once it is
+                  read what stands there (#1522). */}
+              <Button
+                size="small"
+                disabled={lock.writing || view.isFetching}
+                onClick={() => {
+                  void view.refetch()
+                }}
+              >
+                Noch einmal laden
+              </Button>
+            </div>
           ) : null}
           <ChoicePanel view={view.data} mayWrite={mayWrite} {...lock} />
           {view.data.chart === null ? null : (
@@ -278,8 +291,10 @@ function ChoicePanel({
       setTrouble(saidWhy(error, 'Der Kontenrahmen ließ sich nicht speichern.'))
 
       // A conflict tells of a change meanwhile, such as an own account kept in
-      // another tab: the screen shows it, and the choice made here stays.
-      if (error instanceof RequestRefused && error.status === 409) {
+      // another tab: the screen shows it, and the choice made here stays. Without
+      // an answer it may have come through all the same, and going back from it is
+      // a change then (#1522).
+      if (!isRefusedForGood(error) || (error instanceof RequestRefused && error.status === 409)) {
         await readAgain(queries)
       }
     },
@@ -422,6 +437,10 @@ function OwnPanel({
         // tab: the screen reads the chart again and no longer shows it.
         if (error instanceof RequestRefused && error.status === 404) {
           await readAgain(queries)
+        } else if (!isRefusedForGood(error)) {
+          // Without an answer it may have come through (#1522). Nobody waits for it:
+          // without a connection the rows would stay locked until there is one.
+          void readAgain(queries)
         }
       }
     })
@@ -635,6 +654,9 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
         // was begun under until both fields are emptied.
         if (error instanceof RequestRefused && error.status === 409) {
           await readAgain(queries)
+        } else if (!isRefusedForGood(error)) {
+          // It may stand there all the same (#1522), and nobody waits for that.
+          void readAgain(queries)
         }
       }
     })

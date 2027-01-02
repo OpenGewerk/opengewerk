@@ -18,6 +18,32 @@ export function missing(asked: Pick<UseQueryResult, 'data' | 'isError' | 'error'
   return asked.isError && (asked.data === undefined || isRefusedForGood(asked.error))
 }
 
+/** What is asked for, as far as a notice about it needs to know. */
+interface Asked {
+  readonly isError: boolean
+  readonly isFetching: boolean
+  readonly refetch: () => Promise<unknown>
+}
+
+/**
+ * Several readings of one page as one, for a single notice above them: the
+ * ones that are missing say so themselves, where they would have stood. One that
+ * waits for a connection has not failed, and is from before all the same.
+ */
+export function together(
+  ...all: readonly (Asked & Pick<UseQueryResult, 'data' | 'error' | 'isPaused'>)[]
+): Asked {
+  const failed = all.filter(
+    (each) => each.data !== undefined && (each.isError || each.isPaused) && !missing(each),
+  )
+
+  return {
+    isError: failed.length > 0,
+    isFetching: failed.some((each) => each.isFetching),
+    refetch: () => Promise.all(failed.map((each) => each.refetch())),
+  }
+}
+
 /**
  * What of a form is another than when it opened. Only that goes out: the rest
  * may have been changed by somebody else since, and would be taken back.
@@ -68,7 +94,7 @@ export function FromBefore({
   asked,
   locked = false,
 }: {
-  readonly asked: Pick<UseQueryResult, 'isError' | 'isFetching' | 'refetch'>
+  readonly asked: Asked
   readonly locked?: boolean
 }) {
   const notice = useRef<HTMLDivElement>(null)

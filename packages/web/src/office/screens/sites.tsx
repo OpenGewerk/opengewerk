@@ -29,6 +29,7 @@ import {
   linkTo,
   maybeText,
   RecordForm,
+  isRefusedForGood,
   RequestRefused,
   text,
   useRecord,
@@ -410,6 +411,9 @@ export function SiteScreen() {
   const [editing, setEditing] = useState(false)
   // Null until somebody changes the tags, as in the form of a customer.
   const [chosen, setChosen] = useState<ChosenTags | null>(null)
+  // Sent, and nobody answered: set back they look unchanged beside what the device
+  // holds, while the server may have them (#1522).
+  const tagsUnsure = useRef(false)
   // What was saved of the site while its tags were not (CodeRabbit on #1108):
   // the next try compares with it and sends only what changed since.
   const savedWithoutTags = useRef<Readonly<Record<string, string>> | null>(null)
@@ -513,6 +517,7 @@ export function SiteScreen() {
                 onClick={() => {
                   setChosen(null)
                   savedWithoutTags.current = null
+                  tagsUnsure.current = false
                   setEditing(true)
                 }}
               >
@@ -699,24 +704,28 @@ export function SiteScreen() {
                   onCancel={() => {
                     setEditing(false)
                   }}
-                  onSubmit={async (values, opened) => {
+                  onSubmit={async (values, opened, form) => {
                     const saved = await client.update(
                       'sites',
                       siteId,
                       asSite(values),
                       asSite(savedWithoutTags.current ?? opened),
+                      undefined,
+                      form,
                     )
 
                     if (saved.outcome !== 'queued') {
                       return saved
                     }
 
-                    if (chosen !== null && tagsChanged(held, chosen)) {
+                    if (chosen !== null && (tagsUnsure.current || tagsChanged(held, chosen))) {
                       try {
                         await setTags({ siteId }, chosen)
+                        tagsUnsure.current = false
                         await client.synchronise()
                       } catch (error) {
                         savedWithoutTags.current = values
+                        tagsUnsure.current ||= !isRefusedForGood(error)
 
                         return {
                           outcome: 'refused',

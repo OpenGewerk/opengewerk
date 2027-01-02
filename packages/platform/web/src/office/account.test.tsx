@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { probeClient, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InProbe } from '../probe-application.js'
+import { accountQuery } from '../session/queries.js'
 import { SyncProvider } from '../sync/provider.js'
 import { AccountScreen } from './account.js'
 
@@ -202,6 +203,365 @@ describe('the own details on the account screen', () => {
     expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname' }])
   })
 
+  /** Asks for one change that gets no answer, with no connection for anything behind it either. */
+  async function losing(field: string, value: string, answeredBefore?: string) {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    await account()
+
+    const details = card('Eigene Angaben')
+    const confirm = async () => {
+      await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+      const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+      await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+      await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+    }
+    const type = async (said: string, into = field) => {
+      await userEvent.clear(details.getByLabelText(into))
+      await userEvent.type(details.getByLabelText(into), said)
+    }
+    const reached = globalThis.fetch
+    let gone = false
+
+    await details.findByDisplayValue('Mia Mitglied')
+
+    if (answeredBefore !== undefined) {
+      server.answer('PATCH', '/auth/account', {
+        name: 'Mia Mitglied',
+        email: 'mia@nord.example.de',
+        pending: { email: answeredBefore, expiresAt: '2026-10-31T09:14:00.000Z' },
+      })
+      await type(answeredBefore)
+      await confirm()
+      await details.findByDisplayValue('mia@nord.example.de')
+    }
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      gone ||= init?.method === 'PATCH'
+
+      return gone ? Promise.reject(new TypeError('Failed to fetch')) : reached(path, init)
+    })
+    await type(value)
+    await confirm()
+    await details.findByRole('alert')
+    vi.stubGlobal('fetch', reached)
+    server.answer('PATCH', '/auth/account', {
+      name: 'Mia Mitglied',
+      email: 'mia@nord.example.de',
+      pending: null,
+    })
+
+    return { details, type, confirm }
+  }
+
+  it('send a name set back where the answer got lost (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('Name', 'Mia Neuname')
+
+    await type('Mia Mitglied')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Mitglied' }])
+    // Answered, it is known again.
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+  })
+
+  it('take back an address set back, which may wait for its link by now (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('DELETE', '/auth/account/address', {})
+    await type('Mia@nord.example.de')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    // The server takes back this one alone, and leaves one entered elsewhere since.
+    expect(sent('DELETE', '/auth/account/address')).toEqual([
+      { addresses: ['mia.neu@nord.example.de'] },
+    ])
+    expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'Mia@nord.example.de' }])
+  })
+
+  it('send a name alone once the account has said the address that was asked for (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    // The link to it was opened.
+    server.answer('GET', '/api/auth/get-session', {
+      user: {
+        id: 'u-1',
+        email: 'mia.neu@nord.example.de',
+        name: 'Mia Mitglied',
+        twoFactorEnabled: false,
+      },
+      session: { activeTenantId: 't-1', signInMethod: 'password' },
+    })
+    void queries.invalidateQueries({ queryKey: accountQuery.queryKey })
+    await waitFor(() => {
+      expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    })
+    await type('Mia Neuname', 'Name')
+    await confirm()
+    await waitFor(() => {
+      expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname' }])
+    })
+  })
+
+  it('say no longer that an address waits which was taken back, where the rest is refused (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await details.findByText('mia.neu@nord.example.de')
+    await type('mia@nord.example.de')
+    server.answer('DELETE', '/auth/account/address', {})
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+
+    const reached = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await reached(path, init)
+
+      if (init?.method === 'DELETE') {
+        server.answer('GET', '/auth/account/address', undefined)
+      }
+
+      return answer
+    })
+    await confirm()
+    expect(await details.findByText('So nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(details.queryByText('mia.neu@nord.example.de')).toBeNull()
+    })
+  })
+
+  it.each([
+    ['ask no more for an address that was discarded', 'mia.neu@nord.example.de', {}],
+    [
+      'still ask for another one typed in by then',
+      'mia.andere@nord.example.de',
+      { email: 'mia.andere@nord.example.de' },
+    ],
+  ])('%s (opengewerk#1522)', async (_, typed, also) => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', {})
+    server.answer('PATCH', '/auth/account', { name: 'Mia Neuname', email: 'mia@nord.example.de' })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await type(typed)
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await type('Mia Neuname', 'Name')
+    await confirm()
+    await waitFor(() => {
+      expect(sent('PATCH', '/auth/account')).toEqual([{ name: 'Mia Neuname', ...also }])
+    })
+  })
+
+  it('stay with their question until the change is answered (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    await userEvent.type(await details.findByDisplayValue('Mia Mitglied'), 'x')
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        await held
+      }
+
+      return reached(path, init)
+    })
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+    // Looked for anew each time: one that closed too early would stay locked in the hand.
+    const question = () => within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+    const leave = () => question().getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+
+    await userEvent.type(question().getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    expect(leave().disabled).toBe(false)
+    await userEvent.click(question().getByRole('button', { name: 'Weiter' }))
+    await waitFor(() => {
+      expect(sent('POST', '/api/auth/reconfirm')).toHaveLength(1)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(leave().disabled).toBe(true)
+    letGo()
+    await details.findByText('So nicht.')
+    expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
+  })
+
+  it('take back the address answered before as well, where the next one got lost (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing(
+      'E-Mail',
+      'mia.zweite@nord.example.de',
+      'mia.erste@nord.example.de',
+    )
+
+    server.answer('DELETE', '/auth/account/address', {})
+    await type('mia@nord.example.de')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent('DELETE', '/auth/account/address')).toEqual([
+      { addresses: ['mia.erste@nord.example.de', 'mia.zweite@nord.example.de'] },
+    ])
+  })
+
+  it('stay in doubt about an address where another one was discarded (opengewerk#1522)', async () => {
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.erste@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+
+    const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('DELETE', '/auth/account/address', {})
+    // It could not be read, and still says what waited before.
+    server.answer('GET', '/auth/account/address', { message: 'Gerade nicht.' }, 503)
+    await type('mia@nord.example.de')
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await waitFor(() => {
+      expect(sent('DELETE', '/auth/account/address')).toEqual([
+        { addresses: ['mia.erste@nord.example.de'] },
+      ])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+  })
+
+  it('send no change while a waiting address is being taken back (opengewerk#1522)', async () => {
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', { message: 'Gerade nicht.' }, 503)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const button = (name: string) => details.getByRole<HTMLButtonElement>('button', { name })
+    // One that has the focus keeps it while it is locked.
+    const locked = (name: string) =>
+      button(name).disabled || button(name).getAttribute('aria-disabled') === 'true'
+
+    await userEvent.type(await details.findByDisplayValue('Mia Mitglied'), 'x')
+    await details.findByRole('button', { name: 'Verwerfen' })
+
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        await held
+      }
+
+      return reached(path, init)
+    })
+    expect(locked('Ändern')).toBe(false)
+    await userEvent.click(button('Verwerfen'))
+    expect([locked('Verwerfen'), locked('Ändern')]).toEqual([true, true])
+    await userEvent.type(details.getByLabelText('Name'), '{Enter}')
+    expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
+    letGo()
+    await details.findByText('Gerade nicht.')
+    expect([locked('Verwerfen'), locked('Ändern')]).toEqual([false, false])
+
+    // Nor is it taken back while a change waits to be confirmed.
+    await userEvent.click(button('Ändern'))
+    expect(locked('Verwerfen')).toBe(true)
+  })
+
+  it('leave an address alone that was set back and discarded with its button (opengewerk#1522)', async () => {
+    const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', {})
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await type('mia@nord.example.de')
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await waitFor(() => {
+      expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    })
+    // The one that got lost never reached the server here, and no other went out.
+    expect(sent('PATCH', '/auth/account')).toEqual([])
+    expect(sent('DELETE', '/auth/account/address')).toEqual([
+      { addresses: ['mia.neu@nord.example.de'] },
+    ])
+  })
+
+  it('are read again where the answer got lost, as the change may stand there (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'Gerade nicht.' }, 502)
+    await account()
+
+    const details = card('Eigene Angaben')
+
+    await details.findByDisplayValue('Mia Mitglied')
+    await userEvent.clear(details.getByLabelText('E-Mail'))
+    await userEvent.type(details.getByLabelText('E-Mail'), 'mia.neu@nord.example.de')
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+    const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+    await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    // It came through all the same, and waits for its link.
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+
+    expect((await details.findByRole('status')).textContent).toContain(
+      'Neue Adresse mia.neu@nord.example.de wartet auf Bestätigung',
+    )
+
+    await waitFor(() => {
+      const asked = server.heard.map((call) => `${call.method} ${call.path}`)
+
+      expect(asked.slice(asked.indexOf('PATCH /auth/account'))).toContain(
+        'GET /api/auth/get-session',
+      )
+    })
+  })
+
+  it('send nothing set back where the server refused it (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const name = await details.findByDisplayValue('Mia Mitglied')
+
+    await userEvent.type(name, 'x')
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+    const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+    await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+    await details.findByText('So nicht.')
+    await userEvent.type(details.getByLabelText('Name'), '{Backspace}')
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+  })
+
   /**
    * A new address waits for the link in the mail to it (opengewerk#754): the
    * card says so and until when, sends the link again or takes the address
@@ -252,10 +612,44 @@ describe('the own details on the account screen', () => {
     server.answer('GET', '/auth/account/address', undefined)
     await userEvent.click(within(status).getByRole('button', { name: 'Verwerfen' }))
     await waitFor(() => {
-      expect(sent('DELETE', '/auth/account/address')).toHaveLength(1)
+      // The one that is shown, and not one entered elsewhere since.
+      expect(sent('DELETE', '/auth/account/address')).toEqual([{ addresses: [waiting.email] }])
     })
     await waitFor(() => {
       expect(details.queryByRole('status')).toBeNull()
+    })
+  })
+
+  it.each([
+    ['no longer show a waiting address where the answer to taking it back got lost', 503, 1],
+    ['keep showing it where the server refused to take it back', 409, 0],
+  ])('%s (opengewerk#1522)', async (_, status, more) => {
+    const waiting = { email: 'mia.neu@nord.example.de', expiresAt: '2026-10-31T09:14:00.000Z' }
+
+    server.answer('GET', '/auth/account/address', waiting)
+    server.answer('DELETE', '/auth/account/address', { message: 'Gerade nicht.' }, status)
+    server.answer('POST', '/auth/account/address', { message: 'Keine Mail.' }, status)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const waits = await details.findByRole('status')
+    const reads = () =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === '/auth/account/address')
+        .length
+    const before = reads()
+
+    await userEvent.click(within(waits).getByRole('button', { name: 'Mail erneut senden' }))
+    expect(await details.findByText('Keine Mail.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+
+    server.answer('GET', '/auth/account/address', undefined)
+    await userEvent.click(details.getByRole('button', { name: 'Verwerfen' }))
+    expect(await details.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + 2 * more)
+    await waitFor(() => {
+      expect(details.queryAllByRole('button', { name: 'Verwerfen' })).toHaveLength(1 - more)
     })
   })
 

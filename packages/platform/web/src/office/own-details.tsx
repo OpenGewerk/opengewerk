@@ -13,7 +13,9 @@ import {
   sendAddressLink,
   waitingAddress,
 } from '../session/session.js'
-import { RequestRefused } from '../sync/transport.js'
+import { readWhereLost } from '../session/read-anew.js'
+import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
+import { useDoubts } from './doubts.js'
 import { Reconfirmation } from './passkeys.js'
 import { Saved } from './settings.js'
 
@@ -40,17 +42,31 @@ export function OwnDetails() {
   const [name, setName] = useState<string | null>(null)
   const [email, setEmail] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
+  // While a waiting address is taken back nothing else goes out: the answer ends the doubt
+  // about the address, and must not meet that of a later change.
+  const [discarding, setDiscarding] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  // What was asked for without an answer (opengewerk#1522): it may have come through,
+  // and goes out again, also where it was set back to what the account said before.
+  // The account read again does not tell: without a connection it is the one kept here.
+  const unsure = useDoubts({
+    name: account.data?.name ?? '',
+    email: account.data?.email.toLowerCase() ?? '',
+  })
+  // The addresses asked for here, without an answer or waiting for their link. One that
+  // waits and is none of them was entered elsewhere, in another tab, and stays.
+  const [addresses, setAddresses] = useState<readonly string[]>([])
 
   // What stands in the fields: what was typed, or else what the account says.
   const shownName = name ?? account.data?.name ?? ''
   const shownEmail = email ?? account.data?.email ?? ''
+  const anotherEmail = shownEmail.trim().toLowerCase() !== account.data?.email.toLowerCase()
   const change = {
-    ...(account.data && shownName.trim() !== account.data.name ? { name: shownName } : {}),
-    ...(account.data && shownEmail.trim().toLowerCase() !== account.data.email.toLowerCase()
-      ? { email: shownEmail }
+    ...(account.data && (shownName.trim() !== account.data.name || unsure.has('name'))
+      ? { name: shownName }
       : {}),
+    ...(account.data && (anotherEmail || unsure.has('email')) ? { email: shownEmail } : {}),
   }
   const changed = Object.keys(change).length > 0
   const problem =
@@ -71,19 +87,55 @@ export function OwnDetails() {
   }
 
   async function send() {
+    // Whether the address that waited may be gone, whatever comes of the rest.
+    let discarded = false
+    const addressAsked = () => {
+      if (change.email !== undefined) {
+        setAddresses((before) => [...before, shownEmail.trim().toLowerCase()])
+      }
+    }
+
     try {
+      // Set back to the one in force: the one that may wait for its link must not
+      // take effect any more, and a change that changes nothing leaves it.
+      if (unsure.has('email') && !anotherEmail) {
+        await discardWaitingAddress(addresses)
+        discarded = true
+      }
+
       const answer = await changeOwnAccount(change)
       // A server from before opengewerk#754 answers without it, and changed it all.
       const waits = (answer.pending ?? null) !== null
 
+      if (waits) {
+        // Should the next one get lost, this one may still be the one that waits.
+        addressAsked()
+      }
+
       setName(null)
       setEmail(null)
+      unsure.settle(['name', 'email'])
       setSaved(!waits)
       setSent(waits)
       void queries.invalidateQueries({ queryKey: accountQuery.queryKey })
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Änderung kam nicht an.')
+
+      if (!isRefusedForGood(error)) {
+        addressAsked()
+        unsure.add({
+          ...(change.name === undefined ? {} : { name: change.name.trim() }),
+          ...(change.email === undefined ? {} : { email: change.email.trim().toLowerCase() }),
+        })
+      }
+
+      if (discarded) {
+        void queries.invalidateQueries({ queryKey: ['waiting-address'] })
+      }
+
+      void readWhereLost(queries, error, accountQuery.queryKey)
+      void readWhereLost(queries, error, ['waiting-address'])
     } finally {
       setConfirming(false)
     }
@@ -98,18 +150,27 @@ export function OwnDetails() {
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Mail kam nicht an.')
+      void readWhereLost(queries, error, ['waiting-address'])
     }
   }
 
-  async function discard() {
+  async function discard(shown: string) {
     setTrouble(null)
+    setDiscarding(true)
+    // Left in the field, it would be asked for once more with the next change.
+    setEmail((typed) => (typed?.trim().toLowerCase() === shown.toLowerCase() ? null : typed))
 
     try {
-      await discardWaitingAddress()
+      await discardWaitingAddress([shown])
       setSent(false)
+      // This one is given up. Another one asked for here may have taken its place since.
+      unsure.settle(['email'], shown.toLowerCase())
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')
+      void readWhereLost(queries, error, ['waiting-address'])
+    } finally {
+      setDiscarding(false)
     }
   }
 
@@ -144,7 +205,7 @@ export function OwnDetails() {
         </div>
         {confirming ? null : (
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={!changed}>
+            <Button type="submit" disabled={!changed || discarding}>
               Ändern
             </Button>
             <span className="text-[12px] text-ink-muted">
@@ -167,6 +228,7 @@ export function OwnDetails() {
           <div className="flex flex-wrap gap-1.5">
             <Button
               size="small"
+              disabled={discarding}
               onClick={() => {
                 void again()
               }}
@@ -175,8 +237,9 @@ export function OwnDetails() {
             </Button>
             <Button
               size="small"
+              disabled={discarding || confirming}
               onClick={() => {
-                void discard()
+                void discard(pending.email)
               }}
             >
               Verwerfen
@@ -213,9 +276,7 @@ export function OwnDetails() {
         >
           <Reconfirmation
             narrow
-            onConfirmed={() => {
-              void send()
-            }}
+            onConfirmed={send}
             onCancel={() => {
               setConfirming(false)
             }}
