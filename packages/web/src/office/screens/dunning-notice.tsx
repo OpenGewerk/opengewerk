@@ -10,7 +10,7 @@ import {
   TextArea,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { FromBefore, missing, NoteBox, UntilRead } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox, UntilRead, useDoubts } from '@opengewerk/platform-web/office'
 import {
   readAnew,
   type SaidOf,
@@ -18,7 +18,7 @@ import {
   useSaidOf,
   useStill,
 } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type FormEvent, useState } from 'react'
@@ -198,6 +198,9 @@ function ReminderForm({
     text: notice.text,
   })
   const { level, payUntil, text } = draft
+  // A level asked for without an answer may stand by now, and goes out again with the next
+  // save, also where it was set back to the one before (opengewerk#1522).
+  const unsure = useDoubts({ level: String(notice.levelPosition) })
   const problem = said?.problem
 
   const choices = levels.data ?? [{ position: notice.levelPosition, name: notice.levelName }]
@@ -207,20 +210,22 @@ function ReminderForm({
     setBusy(true)
     say(null)
 
-    try {
-      // The level where it changed, or was renamed at its place; not where it
-      // is gone from the levels since, which would refuse the change of the
-      // day or the words as well.
-      const current = choices.find((choice) => choice.position === Number(level))
-      const changed =
-        Number(level) !== notice.levelPosition ||
-        (current !== undefined && current.name !== notice.levelName)
+    // The level where it changed, or was renamed at its place; not where it
+    // is gone from the levels since, which would refuse the change of the
+    // day or the words as well.
+    const current = choices.find((choice) => choice.position === Number(level))
+    const changed =
+      Number(level) !== notice.levelPosition ||
+      unsure.has('level') ||
+      (current !== undefined && current.name !== notice.levelName)
 
+    try {
       const saved = await changeReminder(documentId, {
         ...(changed ? { levelPosition: Number(level) } : {}),
         payUntil: payUntil as Notice['payUntil'],
         text,
       })
+      unsure.settle(['level'])
       say({ problem: null }, 'change')
       await readAnew(queries, noticeKey(documentId))
 
@@ -235,6 +240,11 @@ function ReminderForm({
       )
     } catch (error) {
       lost(error, draft)
+
+      if (changed && !isRefusedForGood(error)) {
+        unsure.add({ level })
+      }
+
       say({
         problem:
           error instanceof RequestRefused && error.message

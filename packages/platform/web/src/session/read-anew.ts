@@ -6,6 +6,8 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 
+import { isRefusedForGood } from '../sync/transport.js'
+
 /**
  * Has what is asked under `own` read anew, and waits until it is. What the change
  * touches `beside` it is read anew as well, and nobody waits for that: where only
@@ -61,4 +63,23 @@ export async function readAnew(
   await new Promise<void>((resolve) => {
     notifyManager.schedule(resolve)
   })
+}
+
+/**
+ * Reads anew what a save was about that failed without an answer: it may have
+ * come through all the same (opengewerk#1522). A form goes by what was read
+ * when it says that there is nothing to save. Set back to what stood there
+ * before, it would say so, and the server would keep what nobody wants any
+ * more. A refusal changed nothing, and nothing is read. `beside` is what the
+ * change touches as well, read anew as `readAnew` does.
+ */
+export async function readWhereLost(
+  queries: QueryClient,
+  error: unknown,
+  own: QueryKey,
+  ...beside: readonly QueryKey[]
+): Promise<void> {
+  if (!isRefusedForGood(error)) {
+    await readAnew(queries, own, ...beside)
+  }
 }

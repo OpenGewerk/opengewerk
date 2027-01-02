@@ -46,6 +46,7 @@ import {
 import type { ListColumn, ListFilter } from '@opengewerk/platform-web/office'
 import {
   RecordForm,
+  isRefusedForGood,
   RequestRefused,
   asBoolean,
   asTextOrNull,
@@ -1366,6 +1367,11 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
   // Null until somebody changes the tags: until then the form shows what the
   // record has, also once rows arrive after it opened, and sends nothing.
   const [chosen, setChosen] = useState<ChosenTags | null>(null)
+  // Sent, and nobody answered: set back they look unchanged beside what the device
+  // holds, while the server may have them (#1522).
+  const [tagsUnsure, setTagsUnsure] = useState(false)
+  // For the client to know this form again after a save without an answer (#1522).
+  const [form] = useState(() => ({}))
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [wrong, setWrong] = useState<readonly string[]>([])
@@ -1415,6 +1421,7 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
     // The uses of the box this write knows of; one made while it is on its
     // way still counts for the next.
     const usesAtStart = draft.noticeUses
+    const ticked = draft.objectionNoticeAddress !== ''
 
     try {
       const written = asCustomer(draft as unknown as Record<string, string>)
@@ -1427,38 +1434,64 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
         return
       }
 
-      const values: Record<string, unknown> = { ...written }
-
-      if (editing) {
-        for (const field of Object.keys(values)) {
-          if (field !== 'objectionNoticeAddress' && values[field] === opened[field]) {
-            delete values[field]
-          }
-        }
-      }
-
       // A confirmation nobody changed in the form stays out of the write, so
       // that it cannot take back or give again one another device changed
       // meanwhile (#1026, the review): sent only where somebody used the box,
       // and then only where it ends up other than the form opened with. A new
       // address needs nothing sent, as a confirmation for the old one
       // confirms nothing for it.
-      if (
-        editing &&
-        (!noticeTouched ||
-          objectionNoticeConfirmedFor(values['objectionNoticeAddress'], openedFor) ||
-          (values['objectionNoticeAddress'] === null && openedFor === null))
-      ) {
-        delete values['objectionNoticeAddress']
-      }
-
+      //
+      // But for one a save without an answer may have taken away (#1522, below):
+      // what the box says goes out then, whatever it says.
+      const noticeUnsure = client.unanswered(form).has('objectionNoticeAddress')
+      const noticeChanged =
+        noticeTouched &&
+        written.objectionNoticeAddress !== openedFor &&
+        !objectionNoticeConfirmedFor(written.objectionNoticeAddress, openedFor)
       const result: EditResult = editing
-        ? await client.update('customers', customerId, values)
-        : await client.create('customers', values)
+        ? await client.update(
+            'customers',
+            customerId,
+            noticeChanged || noticeUnsure
+              ? written
+              : { ...written, objectionNoticeAddress: openedFor },
+            { ...opened, objectionNoticeAddress: openedFor },
+            undefined,
+            form,
+          )
+        : await client.create('customers', written)
 
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))
         setWrong(result.fields)
+
+        const left = client.unanswered(form)
+
+        // The route takes the confirmation away with an address it was not given
+        // for and with another ground, and nobody knows whether it did (#1522). The
+        // box is empty, as it is after such a save that was answered, unless
+        // somebody used it. The same address written another way takes nothing away.
+        const takesItAway =
+          (left.has('email') &&
+            (!objectionNoticeConfirmedFor(opened['email'], openedFor) ||
+              !objectionNoticeConfirmedFor(written.email, openedFor))) ||
+          (left.has('reminderGround') && written.reminderGround !== 'existing_customer')
+
+        if (openedFor !== null && result.unsure === true && takesItAway) {
+          client.doubt(form, ['objectionNoticeAddress'])
+
+          // Used for the address before, the box says nothing of the one that went out.
+          if (!noticeTouched || (written.objectionNoticeAddress === null && ticked)) {
+            setTrouble(
+              `${refusalFor(result)} Ob die Bestätigung zum Widerspruchsrecht noch gilt, ist offen. Soll sie gelten, setze den Haken neu.`,
+            )
+            setDraft((current) =>
+              current.noticeUses === usesAtStart
+                ? { ...current, objectionNoticeAddress: '' }
+                : current,
+            )
+          }
+        }
 
         return
       }
@@ -1467,6 +1500,13 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
       // sends again only what changes after it (CodeRabbit), the box too.
       if (editing) {
         setOpened(written)
+
+        // Taken away by the route along with the address or the ground (#1522):
+        // ticked again, it goes out also where no pull has brought that yet.
+        if (written.objectionNoticeAddress !== openedFor) {
+          client.setAlong(form, ['objectionNoticeAddress'])
+        }
+
         // The confirmation the customer holds after this write, as far as the
         // form can tell (the review): the route takes it away with another
         // ground or a new address, and `asCustomer` works out the same. The
@@ -1481,11 +1521,16 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
         setNoticeUsesWritten(usesAtStart)
       }
 
-      if (editing && chosen !== null && tagsChanged(held, chosen)) {
+      if (editing && chosen !== null && (tagsUnsure || tagsChanged(held, chosen))) {
         try {
           await setTags({ customerId }, chosen)
+          setTagsUnsure(false)
           await client.synchronise()
         } catch (error) {
+          if (!isRefusedForGood(error)) {
+            setTagsUnsure(true)
+          }
+
           // The fields are saved by now; the form says so rather than let a
           // "Abbrechen" look as if it took them back.
           setTrouble(

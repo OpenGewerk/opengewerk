@@ -812,6 +812,53 @@ describe('the draft of a reminder, set to another level', () => {
     })
     expect(screen.queryByText('Gespeichert.') !== null).toBe(saved)
   })
+
+  it.each([
+    // Nobody answered, and the draft may stand at the second level by now.
+    [502, [2, 1, undefined]],
+    // Refused, the first level never was another one.
+    [400, [2, undefined, undefined]],
+  ])(
+    'sends the level set back only after a %i left open what stands (#1522)',
+    async (status, sent) => {
+      says('GET', '/dunning/levels', [
+        { ...levels[0], position: 1, name: 'Zahlungserinnerung' },
+        { ...levels[0], position: 2, name: 'Mahnung' },
+      ])
+      says('GET', '/dunning/notices/d-7', reminder)
+      says('PATCH', '/dunning/notices/d-7', { message: 'Gerade nicht.' }, status)
+
+      const through = globalThis.fetch
+      const asked: unknown[] = []
+
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          asked.push((JSON.parse(String(init.body)) as { levelPosition?: number }).levelPosition)
+        }
+
+        return through(path, init)
+      })
+
+      const person = open(() => <ReminderCard documentId="d-7" editable issued={false} />)
+      const save = async () => {
+        await person.click(screen.getByRole('button', { name: 'Speichern' }))
+      }
+
+      await screen.findByRole('option', { name: 'Mahnung' })
+      await person.selectOptions(screen.getByLabelText('Stufe'), 'Mahnung')
+      await save()
+      await screen.findByRole('alert')
+      says('PATCH', '/dunning/notices/d-7', { id: 'd-7' })
+      await person.selectOptions(screen.getByLabelText('Stufe'), 'Zahlungserinnerung')
+      await save()
+      await screen.findByText('Gespeichert.')
+      // Answered, it is known again.
+      await save()
+      await waitFor(() => {
+        expect(asked).toEqual(sent)
+      })
+    },
+  )
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */
@@ -1518,6 +1565,55 @@ describe('the holidays', () => {
     await opened()
     expect(state().value).toBe(shown)
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('can go back to the state from before where a save came through without its answer (#1522)', async () => {
+    says('GET', path, holidays('DE-HE', []))
+    says('GET', `${path}&state=DE-BY`, { ...holidays('DE-HE', []), shown: 'DE-BY' })
+    says('GET', `${path}&state=DE-HE`, holidays('DE-HE', []))
+    says('PUT', '/holidays', { message: 'Gerade nicht.' }, 503)
+    // What was read counts as new for a while, as it does in the application.
+    queries.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } })
+
+    const person = open(HolidaysScreen)
+    const save = () => screen.getByRole('button', { name: 'Speichern' })
+    const asked = (of: string) => calls.filter((call) => call.path === `${path}&state=${of}`)
+
+    await screen.findByRole('button', { name: 'Speichern' })
+
+    // Looked at before, both are read already.
+    for (const of of ['DE-BY', 'DE-HE']) {
+      await person.selectOptions(state(), of)
+      await waitFor(() => {
+        expect(asked(of)).toHaveLength(1)
+      })
+    }
+
+    await person.selectOptions(state(), 'DE-BY')
+    await waitFor(() => {
+      expect(held(save())).toBe(false)
+    })
+    says('GET', path, holidays('DE-BY', []))
+    says('GET', `${path}&state=DE-BY`, holidays('DE-BY', []))
+    says('GET', `${path}&state=DE-HE`, { ...holidays('DE-BY', []), shown: 'DE-HE' })
+    // The absences count by them.
+    queries.setQueryData(['absences', 'a year'], [])
+    await person.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.getQueryState(['absences', 'a year'])?.isInvalidated).toBe(true)
+    })
+    await person.selectOptions(state(), 'DE-HE')
+    await waitFor(() => {
+      expect(held(save())).toBe(false)
+    })
+    await person.click(save())
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toMatchObject([
+        { state: 'DE-BY' },
+        { state: 'DE-HE' },
+      ])
+    })
   })
 
   /** Whatever is read without a state looked at fails once something is saved. */

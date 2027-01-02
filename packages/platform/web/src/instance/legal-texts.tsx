@@ -18,7 +18,7 @@ import { Saved, SettingsText } from '../office/settings.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceLegalTexts, saveInstanceLegalTexts } from '../session/instance.js'
 import { legalTextsQuery } from '../session/queries.js'
-import { readAnew } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import { legalAddress } from '../session/session.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
@@ -112,6 +112,7 @@ function LegalText({
     },
     onError: (error) => {
       setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
+      void readWhereLost(queries, error, ['instance-legal-texts'], legalTextsQuery.queryKey)
     },
   })
   const changedAt = changedLine(view)

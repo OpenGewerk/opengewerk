@@ -1,11 +1,12 @@
 import {
+  BadRequestException,
   BadGatewayException,
   ConflictException,
   GoneException,
   NotFoundException,
 } from '@nestjs/common'
 import { accessRights, type TenantId } from '@opengewerk/platform-domain'
-import { and, eq, like, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, like, ne, sql } from 'drizzle-orm'
 
 import { isUniqueViolation } from '../api/database-errors.js'
 import type { Database, TenantTransaction } from '../database/database.js'
@@ -140,8 +141,13 @@ export async function requestAddress(
       { change: email !== normalise(account.email), token, expiresAt },
     )
   } catch (error) {
-    // A link nobody received leaves nothing waiting.
-    await discardAddress(database, account.userId, requestedBy)
+    // A link nobody received leaves nothing waiting. Only its own: another address may
+    // have been entered while the mail server took its time.
+    await database.forInstance(
+      (tx) =>
+        tx.delete(authAddressConfirmations).where(eq(authAddressConfirmations.tokenHash, hash)),
+      requestedBy,
+    )
     console.error('The mail with the link to an address was refused.', error)
 
     throw new BadGatewayException(
@@ -152,16 +158,47 @@ export async function requestAddress(
   return { email, expiresAt: expiresAt.toISOString() }
 }
 
-/** Takes the address that waits for an account away; its link stops working. */
+/**
+ * Takes the address that waits for an account away; its link stops working.
+ * With `named`, only where it is one of them: whoever takes back what they
+ * asked for themselves leaves the one somebody else entered since
+ * (opengewerk#1522).
+ */
 export async function discardAddress(
   database: Database,
   userId: string,
   asUser: string,
+  named?: readonly string[],
 ): Promise<void> {
-  await database.forInstance(
-    (tx) => tx.delete(authAddressConfirmations).where(eq(authAddressConfirmations.userId, userId)),
-    asUser,
-  )
+  const ofAccount = eq(authAddressConfirmations.userId, userId)
+  const which =
+    named === undefined
+      ? ofAccount
+      : and(
+          ofAccount,
+          inArray(
+            sql`lower(${authAddressConfirmations.email})`,
+            named.map((each) => each.trim().toLowerCase()),
+          ),
+        )
+
+  await database.forInstance((tx) => tx.delete(authAddressConfirmations).where(which), asUser)
+}
+
+/** The addresses a request to discard one names, or undefined where it names none and means any. */
+export function addressesNamed(body: unknown): readonly string[] | undefined {
+  const named =
+    typeof body === 'object' && body !== null && 'addresses' in body ? body.addresses : undefined
+
+  if (named === undefined) {
+    return undefined
+  }
+
+  if (!Array.isArray(named) || !named.every((each) => typeof each === 'string')) {
+    throw new BadRequestException('addresses ist keine Liste von Adressen.')
+  }
+
+  return named
 }
 
 /** What the page of the link shows before anything is confirmed. */

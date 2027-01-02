@@ -396,7 +396,8 @@ export function Reconfirmation({
   readonly said?: string | null
   /** The word on the button that confirms, where the next step is the action itself. */
   readonly confirm?: string
-  readonly onConfirmed: () => void
+  /** What follows. While it is on its way, the form is held and cannot be left. */
+  readonly onConfirmed: () => void | Promise<void>
   readonly onCancel: () => void
 }) {
   const application = useApplication()
@@ -419,7 +420,7 @@ export function Reconfirmation({
       await reconfirm(password, withCode ? code : null)
       setPassword('')
       setCode('')
-      onConfirmed()
+      await onConfirmed()
     } catch (error) {
       if (codeOf(error) === 'CODE_REQUIRED') {
         setCodeAsked(true)
@@ -480,7 +481,9 @@ export function Reconfirmation({
       {trouble ? <Trouble>{trouble}</Trouble> : null}
       <div className="flex flex-wrap gap-2">
         <div className="grow" />
-        <Button onClick={onCancel}>Abbrechen</Button>
+        <Button disabled={working} onClick={onCancel}>
+          Abbrechen
+        </Button>
         <Button type="submit" tone="primary" disabled={working}>
           {working ? 'Wird geprüft' : confirmLabel}
         </Button>

@@ -57,9 +57,13 @@ const queued = (): Promise<EditResult> => Promise.resolve({ outcome: 'queued', i
 
 /** A caller that takes what it is handed, and keeps it for the test to look at. */
 const taking = () =>
-  vi.fn<(values: Record<string, string>, opened: Record<string, string>) => Promise<EditResult>>(
-    queued,
-  )
+  vi.fn<
+    (
+      values: Record<string, string>,
+      opened: Record<string, string>,
+      form: object,
+    ) => Promise<EditResult>
+  >(queued)
 
 function form(props: Partial<Parameters<typeof RecordForm>[0]> = {}, entry: Entry = 'office') {
   return render(
@@ -115,6 +119,7 @@ describe('a form over a record', () => {
         corner: 'door',
       },
       expect.any(Object),
+      expect.any(Object),
     )
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -139,7 +144,11 @@ describe('a form over a record', () => {
     await userEvent.type(screen.getByLabelText('Name'), ' links')
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(submitted).toHaveBeenLastCalledWith({ ...opened, name: 'Regal links' }, opened)
+    expect(submitted).toHaveBeenLastCalledWith(
+      { ...opened, name: 'Regal links' },
+      opened,
+      expect.any(Object),
+    )
 
     await userEvent.clear(screen.getByLabelText('Böden'))
     await userEvent.type(screen.getByLabelText('Böden'), '6')
@@ -148,7 +157,10 @@ describe('a form over a record', () => {
     expect(submitted).toHaveBeenLastCalledWith(
       { ...opened, name: 'Regal links', boards: '6' },
       { ...opened, name: 'Regal links' },
+      expect.any(Object),
     )
+    // The same form, for whoever saves to know it again (opengewerk#1522).
+    expect(submitted.mock.lastCall?.[2]).toBe(submitted.mock.calls[0]?.[2])
   })
 
   it('says what a hint says under its field, to a reader as well', () => {
@@ -472,6 +484,7 @@ describe('a form drawn as a board draws it', () => {
         room: 'shop',
         note: 'Oben nur Leichtes.\nSchlüssel im Büro.',
       },
+      expect.any(Object),
       expect.any(Object),
     )
   })

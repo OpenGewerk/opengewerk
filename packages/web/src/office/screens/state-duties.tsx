@@ -37,7 +37,8 @@ import {
   useBand,
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { FactList } from '@opengewerk/platform-web/office'
+import { FactList, useChanges } from '@opengewerk/platform-web/office'
+import { readWhereLost } from '@opengewerk/platform-web/session'
 import { maybeText, text, useRecord } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -825,6 +826,9 @@ function ChangeDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
+  // Only what changed in this dialog goes out, so that it writes nothing back that
+  // somebody else changed since it opened.
+  const changes = useChanges<Parameters<typeof changeDuty>[2]>(duty)
   const [installation, setInstallation] = useState(duty.installationId ?? '')
   const [last, setLast] = useState<string>(duty.lastInspectedOn ?? '')
   const [months, setMonths] = useState(String(duty.intervalMonths))
@@ -846,25 +850,24 @@ function ChangeDialog({
 
     setBusy(true)
 
+    const changed = changes.of({
+      installationId: installation === '' ? null : installation,
+      lastInspectedOn: last === '' ? null : (last as IsoDate),
+      ...(duty.intervalFromOrdinance ? {} : { intervalMonths: interval }),
+    })
+
     try {
-      // Only what changed in this dialog, so that it writes nothing back that
-      // somebody else changed since it opened.
-      await changeDuty(siteId, duty.id, {
-        ...(installation === (duty.installationId ?? '')
-          ? {}
-          : { installationId: installation === '' ? null : installation }),
-        ...(last === (duty.lastInspectedOn ?? '')
-          ? {}
-          : { lastInspectedOn: last === '' ? null : (last as IsoDate) }),
-        ...(duty.intervalFromOrdinance || interval === duty.intervalMonths
-          ? {}
-          : { intervalMonths: interval }),
-      })
+      if (changed !== null) {
+        await changeDuty(siteId, duty.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
     } catch (error) {
+      changes.failed(error, changed)
       setBusy(false)
       setProblem(problemOf(error))
+      void readWhereLost(queries, error, dutiesKey(siteId))
     }
   }
 
@@ -883,6 +886,7 @@ function ChangeDialog({
       setBusy(false)
       setRemoving(false)
       setProblem(problemOf(error))
+      void readWhereLost(queries, error, dutiesKey(siteId))
     }
   }
 
@@ -1059,19 +1063,24 @@ export function RecordInspectionDialog({
 
     try {
       await recordInspection(siteId, dutyId, { inspectedOn: on as IsoDate, dueOn: duty.dueOn })
-      await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
+      // Not waited for: it is recorded, and the dialog cannot be left until it closes itself.
+      void queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onDone()
       onClose()
     } catch (error) {
       setBusy(false)
       setProblem(problemOf(error))
+      // It may have come through, and the list behind the dialog then says so.
+      void readWhereLost(queries, error, dutiesKey(siteId), ['deadlines'])
     }
   }
 
   return (
     <Dialog
       title={duty === undefined ? 'Prüfung eintragen' : `Prüfung eintragen: ${kindName(duty)}`}
-      onClose={onClose}
+      // Left before its answer, a refusal would be said nowhere, and another change of the
+      // same deadline could go out meanwhile (#1522).
+      onClose={busy ? stay : onClose}
       width={600}
     >
       <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>
@@ -1131,7 +1140,9 @@ export function RecordInspectionDialog({
         </div>
         <Problem>{problem ?? (duties.isError ? problemOf(duties.error) : missing)}</Problem>
         <DialogActions>
-          <Button onClick={onClose}>Abbrechen</Button>
+          <Button disabled={busy} onClick={onClose}>
+            Abbrechen
+          </Button>
           <Button
             type="submit"
             tone="primary"
@@ -1145,6 +1156,9 @@ export function RecordInspectionDialog({
     </Dialog>
   )
 }
+
+/** What leaving a dialog does while it is sending: nothing. */
+function stay(): void {}
 
 function lowerFirst(words: string): string {
   return words.charAt(0).toLowerCase() + words.slice(1)

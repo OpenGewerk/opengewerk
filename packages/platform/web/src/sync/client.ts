@@ -407,6 +407,8 @@ export type EditResult =
        * otherwise, or nobody answered.
        */
       readonly message?: string
+      /** It went out, and nobody said what became of it: it may have come through (#1522). */
+      readonly unsure?: true
     }
 
 /** Values on their way in, before anything decides they are patchable. */
@@ -1076,6 +1078,7 @@ export class SyncClient {
     values: Draft,
     opened?: Draft,
     seen?: Draft,
+    form?: object,
   ): Promise<EditResult> {
     // A form fixes what it shows when it is opened, and hands back every
     // field when it is saved. Compared with what the device holds by then, a
@@ -1093,11 +1096,94 @@ export class SyncClient {
     // holds, where nobody can be asked about the one between: it goes out as
     // changed from there, and the server answers with a conflict that keeps
     // both.
+    //
+    // `form` stands for the form while it is open, for what goes straight to a
+    // route (opengewerk#1522). A save whose answer got lost may have come
+    // through all the same: a field it asked for goes out with the next one of
+    // the form, also where it was set back to what the form opened with. Left
+    // out as unchanged, the server would keep what nobody wants any more. Kept
+    // for the form and not for the record: another one, opened later, would
+    // take back what somebody else changed there meanwhile.
     const changed = opened === undefined ? values : changedSince(opened, values)
 
+    this.noteRecord(form, `${entity}/${id}`)
+
     return this.needsConnection(entity)
-      ? this.writeDirectly(entity, id, changed)
+      ? this.writeDirectly(
+          entity,
+          id,
+          {
+            ...changed,
+            ...Object.fromEntries(
+              [...this.unanswered(form)].flatMap((field) =>
+                field in values ? [[field, values[field]]] : [],
+              ),
+            ),
+          },
+          form,
+        )
       : this.edit(entity, id, 'update', changed, seen)
+  }
+
+  /**
+   * The fields a form sent to a route (opengewerk#1522): null where the last time was left
+   * without an answer, or else the round of the exchange that had begun by the answer.
+   */
+  private readonly sentFrom = new WeakMap<object, ReadonlyMap<string, number | null>>()
+
+  /** The rounds of the exchange so far, and the last one that brought everything. */
+  private round = 0
+  private broughtBy = 0
+
+  /** The record a form wrote to last, as an object of its own each time the form turns to one. */
+  private readonly recordOf = new WeakMap<object, { readonly record: string }>()
+
+  /** A form that stays for another record asked for nothing there yet. */
+  private noteRecord(form: object | undefined, record: string): void {
+    if (form !== undefined) {
+      if (this.recordOf.get(form)?.record !== record) {
+        this.sentFrom.delete(form)
+        this.recordOf.set(form, { record })
+      }
+    }
+  }
+
+  private sent(form: object | undefined): ReadonlyMap<string, number | null> {
+    return (form === undefined ? undefined : this.sentFrom.get(form)) ?? new Map()
+  }
+
+  private noteSent(form: object | undefined, sent: Draft, answered: boolean): void {
+    if (form !== undefined) {
+      const known = answered ? this.round : null
+      const fields = Object.keys(sent).map((field) => [field, known] as const)
+
+      this.sentFrom.set(form, new Map([...this.sent(form), ...fields]))
+    }
+  }
+
+  /**
+   * Takes fields of a form as not known either, which were not in the save
+   * without an answer themselves: a route may set one along with another. They
+   * go out with the next save, as the form then shows them.
+   */
+  doubt(form: object, fields: readonly string[]): void {
+    this.noteSent(form, Object.fromEntries(fields.map((field) => [field, null])), false)
+  }
+
+  /**
+   * Takes fields of a form as written, which an answered save did not carry itself:
+   * the route set them along with it. Until a pull brings that, the device holds the
+   * value of before, and the same one asked for again would stay out.
+   */
+  setAlong(form: object, fields: readonly string[]): void {
+    this.noteSent(form, Object.fromEntries(fields.map((field) => [field, null])), true)
+  }
+
+  /** The fields of a form a save asked for without an answer: nobody knows what stands there. */
+  unanswered(form: object | undefined): ReadonlySet<string> {
+    return new Set(
+      [...this.sent(form)].flatMap(([field, known]) => (known === null ? [field] : [])),
+    )
   }
 
   /**
@@ -1154,12 +1240,28 @@ export class SyncClient {
    * writes what it is sent without a version to compare: a phone number
    * somebody else changed while the form was open went back to the old one
    * when an address was saved. A change that changes nothing sends nothing.
+   * But for a field this form sent before: until a pull brings that save, the
+   * device holds the value of before it, and one set back to that would stay out
+   * (opengewerk#1522).
    */
   private async writeDirectly(
     entity: string,
     id: string,
     values: Draft | null,
+    form?: object,
   ): Promise<EditResult> {
+    let unsure: { readonly unsure?: true } = {}
+    // Looked up before anything is waited for: the form may turn to another record any time
+    // after, also come back to this one, and what becomes of this save is none of its then.
+    const turned = form === undefined ? undefined : this.recordOf.get(form)
+    const sentBefore = this.sent(form)
+    // Sent before, and no pull that began after the answer has brought it yet.
+    const isOpen = (field: string) => {
+      const known = sentBefore.get(field)
+
+      return known !== undefined && (known === null || this.broughtBy <= known)
+    }
+
     try {
       // Asked of the store first: the route takes the cookie of whoever is
       // signed in on the browser, and a tab still open for the account before
@@ -1177,7 +1279,7 @@ export class SyncClient {
           Object.entries(values).filter(
             ([field, value]) =>
               !this.rules.isSetByServer(entity, field) &&
-              (held === null || !sameAsHeld(held[field], value)),
+              (held === null || isOpen(field) || !sameAsHeld(held[field], value)),
           ),
         )
 
@@ -1185,7 +1287,25 @@ export class SyncClient {
           return { outcome: 'queued', id }
         }
 
-        await this.writer.patch(entity, id, sendable, this.store.owner)
+        const noteSent = (answered: boolean) => {
+          if (form !== undefined && this.recordOf.get(form) === turned) {
+            this.noteSent(form, sendable, answered)
+          }
+        }
+
+        try {
+          await this.writer.patch(entity, id, sendable, this.store.owner)
+        } catch (error) {
+          // A refusal leaves all as it was, also what an earlier save left open.
+          if (!isRefusedForGood(error)) {
+            noteSent(false)
+            unsure = { unsure: true }
+          }
+
+          throw error
+        }
+
+        noteSent(true)
       }
 
       await this.synchronise()
@@ -1209,12 +1329,18 @@ export class SyncClient {
       if (error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount) {
         this.publish(troubled('change_refused', error.message))
 
-        return { outcome: 'refused', reason: 'online_only', fields: [], message: error.message }
+        return {
+          outcome: 'refused',
+          reason: 'online_only',
+          fields: [],
+          message: error.message,
+          ...unsure,
+        }
       }
 
       this.publish(troubled('unreachable', 'Keine Verbindung.'))
 
-      return { outcome: 'refused', reason: 'online_only', fields: [] }
+      return { outcome: 'refused', reason: 'online_only', fields: [], ...unsure }
     }
   }
 
@@ -1559,6 +1685,7 @@ export class SyncClient {
     this.publish({ exchanging: true, ...(this.outdated ? outdatedTrouble : untroubled) })
 
     const files = this.files
+    const round = ++this.round
 
     this.files = 'new'
 
@@ -1601,6 +1728,11 @@ export class SyncClient {
       const pulled = await this.pullChanges()
 
       this.outdated = pulled.outdated
+
+      // One that stopped at the limit of its pages may not have brought a save yet.
+      if (pulled.complete) {
+        this.broughtBy = round
+      }
 
       // Everything that settled is in the rows now, as the server holds it,
       // once the pull got to the end. One that stopped at the limit of its

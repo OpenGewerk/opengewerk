@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
+import { legalTextsQuery } from '../session/queries.js'
 import { InstanceFrame } from './frame.js'
 import type { InstanceEntry } from './frame.js'
 import { InstanceLegalTextsScreen } from './legal-texts.js'
@@ -294,9 +295,14 @@ describe('the legal texts of the instance', () => {
     const panel = await panelOf('Impressum')
     const before = fieldOf('Impressum').value
 
+    // The foot of the sign in shows a link to them.
+    queries.setQueryData(legalTextsQuery.queryKey, { imprint: null, privacy: null })
     await user.type(fieldOf('Impressum'), ' neu')
     await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
     expect(await within(panel).findByRole('alert')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.getQueryState(legalTextsQuery.queryKey)?.isInvalidated).toBe(true)
+    })
     await user.type(fieldOf('Impressum'), '{Backspace>4/}')
     // It came through all the same.
     server.answer('GET', '/instance/legal-texts', {

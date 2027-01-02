@@ -1,5 +1,5 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -454,6 +454,252 @@ describe('the staff screen', () => {
     await userEvent.setup().click(within(rowOf('Max Mitglied')).getByLabelText('Gast'))
 
     expect((await screen.findByRole('alert')).textContent).toBe('Diese Rolle gibt es hier nicht.')
+  })
+
+  it('keeps a role just given where another box is ticked right after it (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    await mayChange()
+
+    const person = userEvent.setup()
+    const box = (role: string) =>
+      within(rowOf('Max Mitglied')).getByLabelText<HTMLInputElement>(role)
+    const through = globalThis.fetch
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === undefined || init.method === 'GET') {
+        await reading
+      }
+
+      return through(path, init)
+    })
+    await person.click(box('Gast'))
+    await waitFor(() => {
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(1)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(box('Leitung').disabled).toBe(true)
+
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['member', 'guest'] }])
+    read()
+    await waitFor(() => {
+      expect(box('Leitung').disabled).toBe(false)
+    })
+    await person.click(box('Leitung'))
+    await waitFor(() => {
+      const last = sent('PATCH', '/staff/u-2')[1] as { readonly roles: readonly string[] }
+
+      expect([...last.roles].sort()).toEqual(['guest', 'lead', 'member'])
+    })
+  })
+
+  it('takes a role away again that was given though the answer got lost, and not before the list is read (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2', null, 502)
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    await mayChange()
+
+    const person = userEvent.setup()
+    const box = () => within(rowOf('Max Mitglied')).getByLabelText<HTMLInputElement>('Gast')
+    const through = globalThis.fetch
+
+    let read: (() => void) | undefined
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === undefined || init.method === 'GET') {
+        await reading
+      }
+
+      return through(path, init)
+    })
+    await person.click(box())
+    await screen.findByRole('alert')
+    expect(box().disabled).toBe(true)
+
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['member', 'guest'] }])
+    server.answer('PATCH', '/staff/u-2', {})
+    read?.()
+    await waitFor(() => {
+      expect(box().checked).toBe(true)
+      expect(box().disabled).toBe(false)
+    })
+    await person.click(box())
+    await waitFor(() => {
+      expect(sent('PATCH', '/staff/u-2')).toEqual([
+        { roles: ['member', 'guest'] },
+        { roles: ['member'] },
+      ])
+    })
+  })
+
+  /**
+   * A request nobody answered may have come through (opengewerk#1522): what stands
+   * on the screen is read anew then, and left alone where the server refused.
+   */
+  it('keeps the list where neither a change nor the reading after it is answered', async () => {
+    server.answer('GET', '/staff/invitations', [
+      { ...invitation, id: 'i-1', name: 'Lina Link', mail: null },
+    ])
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    await screen.findByText(invitation.email)
+    server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
+    server.answer('GET', '/staff', { message: 'Auch das nicht.' }, 503)
+    server.answer('GET', '/staff/invitations', { message: 'Auch das nicht.' }, 503)
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Max Mitglied sperren' }))
+    await person.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+    )
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.heard.filter((call) => call.path === '/staff')).toHaveLength(2)
+    expect(screen.getByText('Max Mitglied')).toBeTruthy()
+    expect(screen.queryByText('Auch das nicht.')).toBeNull()
+
+    // A box sends all roles by what the list says, so none is ticked over an old one.
+    const boxes = within(
+      screen.getByRole('row', { name: /Max Mitglied/ }),
+    ).getAllByRole<HTMLInputElement>('checkbox')
+
+    expect(boxes.every((box) => box.disabled)).toBe(true)
+
+    // It says that the list is from before, once for the whole page, and reads all of it again.
+    expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+    server.answer('GET', '/staff', [])
+    server.answer('GET', '/staff/invitations', [])
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+    })
+    expect(screen.queryByText('Max Mitglied')).toBeNull()
+    expect(screen.queryByText(invitation.email)).toBeNull()
+  })
+
+  describe.each([
+    ['reads anew where the answer got lost', 502, 1],
+    ['reads nothing where the server refused', 422, 0],
+  ])('%s', (_, status, more) => {
+    const reads = (path: string) =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === path).length
+
+    it.each<
+      [
+        string,
+        string,
+        string,
+        string,
+        (person: ReturnType<typeof userEvent.setup>) => Promise<void>,
+      ]
+    >([
+      [
+        'blocking somebody',
+        'PUT',
+        '/staff/u-2/block',
+        '/staff',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Max Mitglied sperren' }))
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+          )
+        },
+      ],
+      [
+        'taking a second factor',
+        'DELETE',
+        '/staff/u-2/second-factor',
+        '/staff',
+        async (person) => {
+          await person.click(
+            screen.getByRole('button', { name: 'Faktor zurücksetzen für Max Mitglied' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurücksetzen',
+            }),
+          )
+        },
+      ],
+      [
+        'withdrawing an invitation',
+        'DELETE',
+        '/staff/invitations/i-1',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(
+            await screen.findByRole('button', { name: /x@nord.example.de zurückziehen$/ }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurückziehen',
+            }),
+          )
+        },
+      ],
+      [
+        'signing out a device',
+        'DELETE',
+        '/staff/u-2/devices/s-2',
+        '/staff/u-2/devices',
+        async (person) => {
+          await person.click(within(rowOf('Max Mitglied')).getByRole('button', { name: 'Geräte' }))
+          await person.click(
+            await screen.findByRole('button', { name: 'Chrome auf Android abmelden' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Abmelden',
+            }),
+          )
+        },
+      ],
+      [
+        'inviting somebody',
+        'POST',
+        '/staff',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Zugang anlegen' }))
+          await person.type(screen.getByLabelText('Name'), 'Nia Neu')
+          await person.type(screen.getByLabelText('E-Mail'), 'nia@nord.example.de')
+          await person.click(screen.getByRole('button', { name: 'Link erzeugen' }))
+        },
+      ],
+    ])('after %s', async (_action, method, path, list, act) => {
+      server.answer('GET', '/staff', [lea, { ...max, twoFactorEnabled: true }])
+      server.answer('GET', '/staff/invitations', [
+        { ...invitation, id: 'i-1', name: 'Lina Link', mail: null },
+      ])
+      server.answer('GET', '/staff/u-2/devices', devices)
+      server.answer(method, path, { message: 'Gerade nicht.' }, status)
+      staffScreen()
+      await screen.findByText('Max Mitglied')
+      await mayChange()
+      await screen.findByText('Lina Link')
+
+      const person = userEvent.setup()
+
+      // Read already, where the act does not open the list itself.
+      const before = Math.max(1, reads(list))
+
+      await act(person)
+      expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+      // Long enough for a reading that should not be.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await waitFor(() => {
+        expect(reads(list)).toBe(before + more)
+      })
+    })
   })
 
   it('blocks somebody only after asking, and lets nobody block themselves', async () => {
@@ -1001,6 +1247,62 @@ describe('the roles of the tenant', () => {
         send: 'link',
       },
     ])
+  })
+
+  /** A role that is new has no box over the roles from before, and would be left out. */
+  it('lock the boxes while the roles could not be read anew (opengewerk#1522)', async () => {
+    staffScreen()
+    await screen.findByRole('table', { name: 'Konten des Mandanten' })
+
+    const box = () => within(rowOf('Max Mitglied')).getByLabelText<HTMLInputElement>('Kasse')
+
+    await waitFor(() => {
+      expect(box().disabled).toBe(false)
+    })
+    server.answer('GET', '/staff/roles', { message: 'Gerade nicht.' }, 503)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(() => {
+      expect(box().disabled).toBe(true)
+    })
+  })
+
+  /** Left before the answer, that would close the form begun by then, with what is in it. */
+  it('keep the form of a new access until the answer is there', async () => {
+    server.answer('POST', '/staff', { link: '/einladung/eins' })
+    staffScreen()
+    await screen.findByRole('table', { name: 'Konten des Mandanten' })
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zugang anlegen' }))
+
+    const form = inviteForm()
+    const leave = within(form).getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+    const through = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        await held
+      }
+
+      return through(path, init)
+    })
+    await person.type(within(form).getByLabelText('Name'), 'Lina Link')
+    await person.type(within(form).getByLabelText('E-Mail'), 'lina@nord.example.de')
+    expect(leave.disabled).toBe(false)
+    await person.click(within(form).getByRole('button', { name: 'Link erzeugen' }))
+    expect(leave.disabled).toBe(true)
+    await person.click(leave)
+    expect(form.isConnected).toBe(true)
+    letGo()
+    await waitFor(() => {
+      expect(form.isConnected).toBe(false)
+    })
   })
 
   /** Which box starts ticked is the application's to say: what a new colleague usually is. */

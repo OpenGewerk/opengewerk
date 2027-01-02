@@ -1,6 +1,12 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+  notifyManager,
+} from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -984,6 +990,1145 @@ describe('the access of somebody', () => {
     await person.click(within(waits).getByRole('button', { name: 'Verwerfen' }))
     await waitFor(() => {
       expect(written()).toEqual(['DELETE /staff/u-2/account/address'])
+    })
+    // The one that is shown, and not one somebody else entered since.
+    expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+      { addresses: ['m.neu@nord.example.de'] },
+    ])
+  })
+
+  it('goes on following a name set back while a waiting address is taken back (opengewerk#1522)', async () => {
+    const waiting = {
+      ...max,
+      pendingEmail: 'm.neu@nord.example.de',
+      pendingUntil: '2026-10-31T09:14:00.000Z',
+    }
+
+    server.answer('GET', '/staff', [lea, waiting])
+    server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const name = within(dialog).getByLabelText<HTMLInputElement>('Name')
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        await held
+      }
+
+      return answered(path, init)
+    })
+    await person.type(name, 'x')
+    await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+    await person.type(name, '{Backspace}')
+    expect(name.value).toBe(max.name)
+    // A colleague has renamed them by the time the list is read anew.
+    server.answer('GET', '/staff', [lea, { ...max, name: 'Mia Mitglied' }])
+    release()
+    await waitFor(() => {
+      expect(name.value).toBe('Mia Mitglied')
+    })
+  })
+
+  it.each([
+    ['no longer shows it where the answer to taking it back got lost', 503, 1],
+    ['leaves it there where the server refused to take it back', 409, 0],
+  ])('%s (opengewerk#1522)', async (_, status, more) => {
+    server.answer('GET', '/staff', [
+      lea,
+      {
+        ...max,
+        pendingEmail: 'm.neu@nord.example.de',
+        pendingUntil: '2026-10-31T09:14:00.000Z',
+      },
+    ])
+    server.answer('DELETE', '/staff/u-2/account/address', { message: 'Gerade nicht.' }, status)
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const reads = () =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === '/staff').length
+    const before = reads()
+
+    server.answer('GET', '/staff', [lea, max])
+    await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+    expect(await within(dialog).findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+    await waitFor(() => {
+      expect(within(dialog).queryAllByRole('button', { name: 'Verwerfen' })).toHaveLength(1 - more)
+    })
+  })
+
+  /**
+   * A request nobody answered may have come through (opengewerk#1522): what stands
+   * on the screen is read anew then, and left alone where the server refused.
+   */
+  it('keeps the list where neither a change nor the reading after it is answered', async () => {
+    server.answer('GET', '/staff/invitations', [invitation])
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    await screen.findByText(invitation.email)
+    server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
+    server.answer('GET', '/staff', { message: 'Auch das nicht.' }, 503)
+    server.answer('GET', '/staff/invitations', { message: 'Auch das nicht.' }, 503)
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Max Mitglied sperren' }))
+    await person.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+    )
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.heard.filter((call) => call.path === '/staff')).toHaveLength(2)
+    expect(screen.getByText('Max Mitglied')).toBeTruthy()
+    expect(screen.queryByText('Auch das nicht.')).toBeNull()
+
+    // The form sends the role the list says, so it does not open over an old one.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' }).disabled,
+    ).toBe(true)
+
+    // It says that the list is from before, once for the whole page, and reads all of it again.
+    expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+    server.answer('GET', '/staff', [])
+    server.answer('GET', '/staff/invitations', [])
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+    })
+    expect(screen.queryByText('Max Mitglied')).toBeNull()
+    expect(screen.queryByText(invitation.email)).toBeNull()
+  })
+
+  /** Holds the answer to a request back until it is let go, and everything else goes on. */
+  function holdBack(method: string, path: string) {
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      const answer = await reached(asked, init)
+
+      if (init?.method === method && asked === path) {
+        await held
+      }
+
+      return answer
+    })
+
+    return letGo
+  }
+
+  /** Left before the answer, it would close whichever dialog is open when that comes. */
+  it.each(['Zugang anlegen', 'Zugang bearbeiten'])(
+    'is not left with Escape while it is being saved: %s',
+    async (title) => {
+      const created = title === 'Zugang anlegen'
+
+      server.answer('POST', '/staff', { link: '/einladung/eins' })
+      server.answer('PATCH', '/staff/u-2/account', {})
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await (created ? newAccess(person) : accessOfMax(person))
+      const letGo = created ? holdBack('POST', '/staff') : holdBack('PATCH', '/staff/u-2/account')
+
+      await person.type(within(dialog).getByLabelText(/^Name/), 'Lina')
+
+      if (created) {
+        await person.type(within(dialog).getByLabelText(/^E-Mail/), 'lina@nord.example.de')
+      }
+
+      await person.click(
+        within(dialog).getByRole('button', { name: created ? 'Link erzeugen' : 'Speichern' }),
+      )
+      expect(within(dialog).getByRole('button', { name: 'Einen Moment' })).toBeTruthy()
+      await person.keyboard('{Escape}')
+      expect(screen.getByRole('dialog', { name: title })).toBe(dialog)
+      letGo()
+      await untilClosed()
+    },
+  )
+
+  it.each([200, 409])(
+    'saves nothing while a waiting address is being taken back, and does again after a %i',
+    async (status) => {
+      server.answer('GET', '/staff', [
+        lea,
+        {
+          ...max,
+          pendingEmail: 'm.neu@nord.example.de',
+          pendingUntil: '2026-10-31T09:14:00.000Z',
+        },
+      ])
+      server.answer('DELETE', '/staff/u-2/account/address', { message: 'So nicht.' }, status)
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+      const letGo = holdBack('DELETE', '/staff/u-2/account/address')
+
+      server.answer('PATCH', '/staff/u-2/account', {})
+      await person.type(within(dialog).getByLabelText('Name'), 'y')
+      await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+      expect(
+        within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Einen Moment' }).disabled,
+      ).toBe(true)
+      await person.type(within(dialog).getByLabelText('Name'), '{Enter}')
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([])
+      letGo()
+      await waitFor(() => {
+        expect(
+          within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled,
+        ).toBe(false)
+      })
+      await save(person, dialog)
+      await waitFor(() => {
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: `${max.name}y` }])
+      })
+    },
+  )
+
+  it('opens no dialog while the second of two readings is under way (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2/account', {})
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const through = globalThis.fetch
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    let firstRead = () => {}
+    const first = new Promise<void>((resolve) => {
+      firstRead = resolve
+    })
+    let read = () => {}
+    const second = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    let reads = 0
+
+    // The role is answered after the first reading came, and before anybody is told of it.
+    notifyManager.setScheduler((told) => setTimeout(told, 100))
+
+    try {
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+
+        if (method === 'PATCH' && path === '/staff/u-2') {
+          await first
+          await pause(30)
+        }
+
+        if (method === 'GET' && path === '/staff') {
+          reads += 1
+
+          if (reads === 2) {
+            await second
+          }
+
+          const answer = await through(path, init)
+
+          firstRead()
+
+          return answer
+        }
+
+        return through(path, init)
+      })
+      await person.type(within(dialog).getByLabelText('Name'), 'x')
+      await person.click(within(dialog).getByRole('radio', { name: 'Gast' }))
+      await save(person, dialog)
+      await untilClosed()
+      await waitFor(() => {
+        expect(reads).toBe(2)
+      })
+      await pause(250)
+
+      const edit = () =>
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' })
+      const locked = () => edit().disabled || edit().getAttribute('aria-disabled') === 'true'
+
+      expect(locked()).toBe(true)
+      read()
+      await waitFor(() => {
+        expect(locked()).toBe(false)
+      })
+    } finally {
+      notifyManager.setScheduler((told) => setTimeout(told, 0))
+    }
+  })
+
+  it('opens no dialog after a save before the list is read anew (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const through = globalThis.fetch
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === '/staff' && (init?.method ?? 'GET') === 'GET') {
+        await reading
+      }
+
+      return through(path, init)
+    })
+    await person.click(within(dialog).getByRole('radio', { name: 'Gast' }))
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['guest'] }])
+    await save(person, dialog)
+    await untilClosed()
+
+    const edit = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' })
+
+    expect(edit().disabled || edit().getAttribute('aria-disabled') === 'true').toBe(true)
+    read()
+    await waitFor(() => {
+      expect(edit().disabled || edit().getAttribute('aria-disabled') === 'true').toBe(false)
+    })
+    expect(isPicked(await accessOfMax(person), 'Gast')).toBe(true)
+  })
+
+  it.each([
+    // A colleague gave another role meanwhile, and that one goes out with the day.
+    ['a list', '/staff', 'lead'],
+    ['roles', '/staff/roles', 'member'],
+  ])(
+    'saves nothing from an open dialog over %s that could not be read anew',
+    async (_, path, role) => {
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+
+      await userEvent.type(within(dialog).getByLabelText(/^Letzter Tag/), '2999-10-31')
+      server.answer('GET', path, { message: 'Gerade nicht.' }, 503)
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      expect(await within(dialog).findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+
+      const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+      expect(button.disabled).toBe(true)
+      fireEvent.submit(button.closest('form') as HTMLFormElement)
+      expect(written()).toEqual([])
+
+      server.answer('GET', '/staff', [lea, { ...max, roles: [role] }])
+      server.answer('GET', '/staff/roles', [lead, member, guest])
+      server.answer('PATCH', '/staff/u-2', {})
+      await person.click(within(dialog).getByRole('button', { name: 'Noch einmal laden' }))
+      await waitFor(() => {
+        expect(button.disabled).toBe(false)
+      })
+      await person.click(button)
+      await untilClosed()
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: [role], lastDay: '2999-10-31' }])
+    },
+  )
+
+  it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Max Mitglied sperren' }))
+
+    const reached = globalThis.fetch
+
+    // The connection goes while the change is on its way.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        onlineManager.setOnline(false)
+      }
+
+      return reached(path, init)
+    })
+
+    try {
+      await person.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+      )
+      await screen.findByText('Gerade nicht.')
+
+      // Nothing failed: the reading waits for the connection.
+      expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+      expect(screen.getByText('Max Mitglied')).toBeTruthy()
+
+      server.answer('GET', '/staff', [lea, { ...max, name: 'Max Neuname' }])
+      onlineManager.setOnline(true)
+      expect(await screen.findByText('Max Neuname')).toBeTruthy()
+      await waitFor(() => {
+        expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+      })
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  describe.each([
+    ['reads anew where the answer got lost', 502, 1],
+    ['reads nothing where the server refused', 422, 0],
+  ])('%s', (_, status, more) => {
+    const reads = (path: string) =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === path).length
+
+    it.each<
+      [
+        string,
+        string,
+        string,
+        string,
+        (person: ReturnType<typeof userEvent.setup>) => Promise<void>,
+      ]
+    >([
+      [
+        'blocking somebody',
+        'PUT',
+        '/staff/u-2/block',
+        '/staff',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Max Mitglied sperren' }))
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+          )
+        },
+      ],
+      [
+        'taking a second factor',
+        'DELETE',
+        '/staff/u-2/second-factor',
+        '/staff',
+        async (person) => {
+          await person.click(
+            screen.getByRole('button', { name: 'Faktor zurücksetzen für Max Mitglied' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurücksetzen',
+            }),
+          )
+        },
+      ],
+      [
+        'withdrawing an invitation',
+        'DELETE',
+        '/staff/invitations/i-1',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(
+            await screen.findByRole('button', { name: /lina@nord.example.de zurückziehen$/ }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Zurückziehen',
+            }),
+          )
+        },
+      ],
+      [
+        'signing out a device',
+        'DELETE',
+        '/staff/u-2/devices/s-2',
+        '/staff/u-2/devices',
+        async (person) => {
+          await accessOfMax(person)
+          await person.click(
+            await screen.findByRole('button', { name: 'Chrome auf Android abmelden' }),
+          )
+          await person.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+              name: 'Abmelden',
+            }),
+          )
+        },
+      ],
+      [
+        'inviting somebody',
+        'POST',
+        '/staff',
+        '/staff/invitations',
+        async (person) => {
+          await person.click(screen.getByRole('button', { name: 'Zugang anlegen' }))
+          await person.type(screen.getByLabelText('Name'), 'Nia Neu')
+          await person.type(screen.getByLabelText('E-Mail'), 'nia@nord.example.de')
+          await person.click(screen.getByRole('button', { name: 'Link erzeugen' }))
+        },
+      ],
+    ])('after %s', async (_action, method, path, list, act) => {
+      server.answer('GET', '/staff', [lea, { ...max, twoFactorEnabled: true }])
+      server.answer('GET', '/staff/invitations', [invitation])
+      server.answer('GET', '/staff/u-2/devices', devices)
+      server.answer(method, path, { message: 'Gerade nicht.' }, status)
+      staffScreen()
+      await screen.findByText('Max Mitglied')
+      await screen.findByRole('button', { name: 'Zugang anlegen' })
+      await screen.findByText('Lina Link')
+
+      const person = userEvent.setup()
+
+      // Read already, where the act does not open the list itself.
+      const before = Math.max(1, reads(list))
+
+      await act(person)
+      expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+      // Long enough for a reading that should not be.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await waitFor(() => {
+        expect(reads(list)).toBe(before + more)
+      })
+
+      // What the application keeps beside the accounts and invitations goes with them.
+      if (list !== '/staff/u-2/devices') {
+        expect(refreshed).toBe(more)
+      }
+    })
+  })
+
+  /**
+   * The answer to a save got lost, and it may have come through
+   * (opengewerk#1522): what is set back goes out again.
+   */
+  describe('after the answer to a save got lost (opengewerk#1522)', () => {
+    /** Max in the dialog after a change of his account or his role that ended in `status`. */
+    async function afterLosing(
+      path: string,
+      status: number,
+      change: (dialog: HTMLElement) => Promise<void>,
+    ) {
+      server.answer('PATCH', path, null, status)
+      staffScreen()
+
+      const person = userEvent.setup()
+      const dialog = await accessOfMax(person)
+
+      await change(dialog)
+      await save(person, dialog)
+      await within(dialog).findByRole('alert')
+      server.answer('PATCH', path, {})
+
+      return { person, dialog }
+    }
+
+    const typed = (label: string | RegExp, value: string) => async (dialog: HTMLElement) => {
+      await userEvent.clear(within(dialog).getByLabelText(label))
+      await userEvent.type(within(dialog).getByLabelText(label), value)
+    }
+
+    it('reads the list anew where only what the application keeps was asked for', async () => {
+      const reads = () =>
+        server.heard.filter((call) => call.method === 'GET' && call.path === '/staff').length
+
+      await afterLosing('/staff/u-2', 502, async (dialog) => {
+        await typed('Regalname', 'B7')(dialog)
+      })
+      await waitFor(() => {
+        expect(reads()).toBe(2)
+      })
+    })
+
+    it('sends a name set back', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      await typed('Name', max.name)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+    })
+
+    it('sends a name set back only once, where the role behind it fails', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 502)
+      await typed('Name', max.name)(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Gerade nicht.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2', {})
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+    })
+
+    it('sends nothing set back where the server refused it', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 409, typed('Name', 'Mo'))
+
+      await typed('Name', max.name)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }])
+    })
+
+    it('leaves an account that is not corrected from here, so that a role goes out (409)', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Nicht von hier.' }, 409)
+      server.answer('PATCH', '/staff/u-2', {})
+      await typed('Name', max.name)(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Nicht von hier.')).toBeTruthy()
+      expect(sent('PATCH', '/staff/u-2')).toEqual([])
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(2)
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: ['lead'] }])
+    })
+
+    it('still takes back an address after another one was refused as taken (409)', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Schon vergeben.' }, 409)
+      await typed('E-Mail', 'mo@nord.example.de')(dialog)
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Schon vergeben.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2/account', {})
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().slice(-2)).toEqual([
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+    })
+
+    it('takes back an address whose answer got lost, and which the list says is waiting', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [
+          lea,
+          {
+            ...max,
+            pendingEmail: 'M.neu@nord.example.de',
+            pendingUntil: '2026-10-31T09:14:00.000Z',
+          },
+        ])
+      })
+
+      await within(dialog).findByText('M.neu@nord.example.de')
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().slice(-2)).toEqual([
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+    })
+
+    it('sends a role alone once the list has said the name that was asked for', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      for (const name of ['Mo', 'Mia']) {
+        server.answer('GET', '/staff', [lea, { ...max, name }])
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await waitFor(() => {
+          expect(within(dialog).getByLabelText<HTMLInputElement>('Name').value).toBe(name)
+          expect(within(accountsTable()).getByText(name)).toBeTruthy()
+        })
+      }
+
+      server.answer('PATCH', '/staff/u-2', {})
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      await untilClosed()
+
+      // The one whose answer got lost, and no other after it.
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }])
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(1)
+    })
+
+    it('says no longer that an address waits which it took back, where the rest is refused', async () => {
+      const waiting = {
+        ...max,
+        pendingEmail: 'm.neu@nord.example.de',
+        pendingUntil: '2026-10-31T09:14:00.000Z',
+      }
+
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [lea, waiting])
+      })
+
+      await within(dialog).findByText('m.neu@nord.example.de')
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      server.answer('PATCH', '/staff/u-2/account', { message: 'So nicht.' }, 400)
+      await typed('E-Mail', max.email)(dialog)
+
+      const reached = globalThis.fetch
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const answer = await reached(path, init)
+
+        if (init?.method === 'DELETE') {
+          server.answer('GET', '/staff', [lea, max])
+        }
+
+        return answer
+      })
+      await save(person, dialog)
+      expect(await within(dialog).findByText('So nicht.')).toBeTruthy()
+      await waitFor(() => {
+        expect(within(dialog).queryByText('m.neu@nord.example.de')).toBeNull()
+      })
+    })
+
+    it('leaves an address refused here that somebody else entered after it', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Schon vergeben.' }, 409)
+      await typed('E-Mail', 'mo@nord.example.de')(dialog)
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Schon vergeben.')).toBeTruthy()
+      server.answer('GET', '/staff', [
+        lea,
+        {
+          ...max,
+          pendingEmail: 'mo@nord.example.de',
+          pendingUntil: '2026-10-31T09:14:00.000Z',
+        },
+      ])
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      await within(dialog).findByText('mo@nord.example.de')
+      server.answer('PATCH', '/staff/u-2/account', {})
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      // The server takes back one of these, and leaves any other one.
+      expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+        { addresses: ['m.neu@nord.example.de'] },
+      ])
+    })
+
+    it('sends a last day set back that has passed once, and a role without it then', async () => {
+      server.answer('GET', '/staff', [lea, { ...max, lastDay: '2020-01-31' }])
+
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2',
+        502,
+        typed(/^Letzter Tag/, '2999-10-31'),
+      )
+
+      server.answer('PATCH', '/staff/u-2', { message: 'Der letzte Tag ist schon vorbei.' }, 400)
+      await typed(/^Letzter Tag/, '2020-01-31')(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Der letzte Tag ist schon vorbei.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2', {})
+      await save(person, dialog)
+      await untilClosed()
+
+      const bodies = sent('PATCH', '/staff/u-2')
+
+      expect(bodies).toHaveLength(3)
+      expect(bodies[1]).toMatchObject({ lastDay: '2020-01-31', roles: ['lead'] })
+      expect(bodies[2]).toMatchObject({ roles: ['lead'] })
+      expect(bodies[2]).not.toHaveProperty('lastDay')
+    })
+
+    it.each([
+      [200, 'the one given up', 'm.neu@nord.example.de'],
+      [502, 'the one given up', 'm.neu@nord.example.de'],
+      [200, 'another one', 'm.erste@nord.example.de'],
+      [502, 'another one', 'm.erste@nord.example.de'],
+    ])(
+      'after a %i, discarding %s leaves only what was asked for of another one',
+      async (status, _, waits) => {
+        server.answer('GET', '/staff', [
+          lea,
+          { ...max, pendingEmail: waits, pendingUntil: '2026-10-31T09:14:00.000Z' },
+        ])
+        server.answer('PATCH', '/staff/u-2', null, 502)
+
+        const change = async (dialog: HTMLElement) => {
+          await typed('E-Mail', 'm.neu@nord.example.de')(dialog)
+          await userEvent.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+        }
+        const { person, dialog } = await (status === 200
+          ? (server.answer('PATCH', '/staff/u-2/account', {}),
+            afterLosing('/staff/u-2', 502, change))
+          : afterLosing('/staff/u-2/account', status, change))
+
+        server.answer('PATCH', '/staff/u-2', {})
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await typed('E-Mail', max.email)(dialog)
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([{ addresses: [waits] }])
+        })
+        await waitFor(() => {
+          expect(
+            within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled,
+          ).toBe(false)
+        })
+        await save(person, dialog)
+        await untilClosed()
+        // Its own one may wait all the same, and is taken back with the save.
+        expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+          { addresses: [waits] },
+          ...(waits === 'm.neu@nord.example.de' ? [] : [{ addresses: ['m.neu@nord.example.de'] }]),
+        ])
+      },
+    )
+
+    it('takes back an address set back, which may wait for its link by now', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      // The server takes an address whichever way its letters are written.
+      await typed('E-Mail', 'Max@nord.example.de')(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written()).toEqual([
+        'PATCH /staff/u-2/account',
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+      expect(sent('PATCH', '/staff/u-2/account')[1]).toEqual({
+        email: 'Max@nord.example.de',
+      })
+    })
+
+    describe('to the role, after the account was corrected', () => {
+      /** Max in the dialog after `change`, which was taken, and a role whose answer got lost. */
+      async function afterLosingTheRole(change: (dialog: HTMLElement) => Promise<void>) {
+        server.answer('PATCH', '/staff/u-2/account', {})
+
+        return afterLosing('/staff/u-2', 502, async (dialog) => {
+          await change(dialog)
+          await userEvent.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+        })
+      }
+
+      it('sends its address again that is still in the field once the one of a colleague is discarded', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.kollege@nord.example.de')
+        server.answer('GET', '/staff', [lea, max])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByText('m.kollege@nord.example.de')).toBeNull()
+        })
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([
+          { email: 'm.neu@nord.example.de' },
+          { email: 'm.neu@nord.example.de' },
+        ])
+      })
+
+      it('sends a name typed in again that a colleague set back since', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        await typed('Name', max.name)(dialog)
+        await typed('Name', 'Mo')(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: 'Mo' }])
+      })
+
+      it('takes back an address set back, which waits for its link', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(written()).toEqual([
+          'PATCH /staff/u-2/account',
+          'PATCH /staff/u-2',
+          'DELETE /staff/u-2/account/address',
+          'PATCH /staff/u-2/account',
+          'PATCH /staff/u-2',
+        ])
+      })
+
+      /** The dialog once the list says which address waits for its link. */
+      async function untilWaits(dialog: HTMLElement, pendingEmail: string) {
+        server.answer('GET', '/staff', [
+          lea,
+          { ...max, pendingEmail, pendingUntil: '2026-10-31T09:14:00.000Z' },
+        ])
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await within(dialog).findByText(pendingEmail)
+      }
+
+      const discarded = () => written().filter((each) => each.startsWith('DELETE'))
+
+      it('follows the address confirmed by then where it is discarded too late', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+        server.answer('GET', '/staff', [lea, { ...max, email: 'm.neu@nord.example.de' }])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByRole('button', { name: 'Verwerfen' })).toBeNull()
+          expect(within(dialog).getByLabelText<HTMLInputElement>('E-Mail').value).toBe(
+            'm.neu@nord.example.de',
+          )
+        })
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ email: 'm.neu@nord.example.de' }])
+      })
+
+      it.each([
+        ['a name alone', 'Name', 'Mo', { name: 'Mo' }],
+        ['a role', 'E-Mail', max.email, undefined],
+      ])(
+        'takes back no address of a colleague with %s, once its own was taken back',
+        async (_, label, value, corrected) => {
+          const { person, dialog } = await afterLosingTheRole(
+            typed('E-Mail', 'm.neu@nord.example.de'),
+          )
+
+          server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+          server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 409)
+          await typed('E-Mail', max.email)(dialog)
+          await save(person, dialog)
+          await within(dialog).findByText('Gerade nicht.')
+          server.answer('PATCH', '/staff/u-2', {})
+          await untilWaits(dialog, 'mia@nord.example.de')
+          await typed(label, value)(dialog)
+          await save(person, dialog)
+          await untilClosed()
+
+          expect(sent('PATCH', '/staff/u-2/account')[2]).toEqual(corrected)
+          expect(discarded()).toHaveLength(1)
+        },
+      )
+
+      it('takes back nothing with a name alone either, before the list says what waits', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 409)
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await within(dialog).findByText('Gerade nicht.')
+        server.answer('PATCH', '/staff/u-2', {})
+        await typed('Name', 'Mo')(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toHaveLength(1)
+      })
+
+      it('takes back no address of a colleague that replaced its own', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await typed('E-Mail', max.email)(dialog)
+        await untilWaits(dialog, 'mia@nord.example.de')
+        await save(person, dialog)
+        await untilClosed()
+
+        // The server leaves one that is none of these.
+        expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+          { addresses: ['m.neu@nord.example.de'] },
+        ])
+      })
+
+      it('takes back its own address that the list says waits', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'M.Neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toHaveLength(1)
+      })
+
+      it.each([
+        ['with the address set back before', max.email, []],
+        ['with the address left in the field', null, []],
+        ['and asks for another one typed in by then', 'm.zwei@nord.example.de', ['m.zwei']],
+      ])('asks no more for what was discarded with its button, %s', async (_, into, more) => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+
+        if (into !== null) {
+          await typed('E-Mail', into)(dialog)
+        }
+
+        server.answer('GET', '/staff', [lea, max])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByText('m.neu@nord.example.de')).toBeNull()
+        })
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toHaveLength(1)
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual(
+          ['m.neu', ...more].map((each) => ({ email: `${each}@nord.example.de` })),
+        )
+      })
+
+      it.each([
+        ['name', 'Name', 'Mo', 'Mia'],
+        ['email', 'E-Mail', 'm.neu@nord.example.de', 'mia@nord.example.de'],
+      ] as const)(
+        'sends no %s with the role that somebody else set after the list said this one',
+        async (field, label, own, later) => {
+          const { person, dialog } = await afterLosingTheRole(typed(label, own))
+          const reads = async (value: string) => {
+            server.answer('GET', '/staff', [lea, { ...max, [field]: value }])
+            focusManager.setFocused(false)
+            focusManager.setFocused(true)
+            await waitFor(() => {
+              expect(within(dialog).getByLabelText<HTMLInputElement>(label).value).toBe(value)
+              expect(within(accountsTable()).getByText(value)).toBeTruthy()
+            })
+          }
+
+          await reads(own)
+          await reads(later)
+          await save(person, dialog)
+          await untilClosed()
+          expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ [field]: own }])
+          expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+        },
+      )
+
+      it('sends a name set back, also where the list does not say the new one', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        await typed('Name', max.name)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+      })
+
+      it('leaves the account where it is not corrected from here any more (409)', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        server.answer('PATCH', '/staff/u-2/account', { message: 'Nicht von hier.' }, 409)
+        await typed('Name', max.name)(dialog)
+        await save(person, dialog)
+        expect(await within(dialog).findByText('Nicht von hier.')).toBeTruthy()
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(2)
+        expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+      })
+    })
+
+    it('sends a last day set back, and not once more after the answer', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2',
+        502,
+        typed(/^Letzter Tag/, '2999-10-31'),
+      )
+
+      await person.clear(within(dialog).getByLabelText(/^Letzter Tag/))
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([
+        { lastDay: '2999-10-31' },
+        { lastDay: null },
+      ])
+    })
+
+    it('sends a role set back', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2', 502, async (shown) => {
+        await userEvent.click(within(shown).getByRole('radio', { name: 'Leitung' }))
+      })
+
+      await person.click(within(dialog).getByRole('radio', { name: 'Mitglied' }))
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2')).toMatchObject([
+        { roles: ['lead'] },
+        { roles: ['member'] },
+      ])
+    })
+
+    it('reads the accounts again, as the change may stand there', async () => {
+      const { dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [
+          lea,
+          {
+            ...max,
+            pendingEmail: 'm.neu@nord.example.de',
+            pendingUntil: '2026-10-31T09:14:00.000Z',
+          },
+        ])
+      })
+
+      expect((await within(dialog).findByText('m.neu@nord.example.de')).tagName).toBe('STRONG')
     })
   })
 

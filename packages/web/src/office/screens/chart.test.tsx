@@ -664,6 +664,68 @@ describe('a choice the server took without a reading after it', () => {
   })
 })
 
+describe('a choice whose answer got lost (#1522)', () => {
+  it('may be taken back where it came through all the same', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', {}, 502)
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+
+    await waitFor(() => {
+      expect(locked(screen.getByRole('radio', { name: 'SKR03' }))).toBe(false)
+    })
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { chart: 'skr04' },
+        { chart: 'skr03' },
+      ])
+    })
+  })
+})
+
+describe('a choice whose answer got lost, and the reading after it too (#1522)', () => {
+  it('may be taken back once the chart is asked for again', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', {}, 502)
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(stale)).toBeTruthy()
+
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+
+    const again = screen.getByRole('button', { name: 'Noch einmal laden' })
+
+    await waitFor(() => {
+      expect(locked(again)).toBe(false)
+    })
+    await userEvent.click(again)
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    expect(screen.queryByText(stale)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+    expect(locked(screen.getByRole('button', { name: 'Speichern' }))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { chart: 'skr04' },
+        { chart: 'skr03' },
+      ])
+    })
+  })
+})
+
 describe('a choice the server refuses', () => {
   it('reads the chart again, so that the own account that holds it is seen', async () => {
     signedInAs('owner')
@@ -784,6 +846,46 @@ describe('an own account', () => {
 
     expect(await screen.findByText('Der Kontenrahmen hat sich gerade geändert.')).toBeTruthy()
     expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+  })
+
+  it('is seen where the answer to creating it got lost (#1522)', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('POST', '/settings/chart/accounts', { message: 'Gerade nicht.' }, 502)
+    mount()
+
+    await userEvent.type(await screen.findByLabelText('Kontonummer'), '4986')
+    await userEvent.type(screen.getByLabelText('Bezeichnung'), 'Schutzkleidung')
+    serverSays('GET', '/settings/chart', kept)
+    await userEvent.click(screen.getByRole('button', { name: 'Konto anlegen' }))
+
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Umbenennen' })).toBeTruthy()
+  })
+
+  it.each([
+    ['is gone where the answer to removing it got lost', 502, 1],
+    ['is not read again where the server refused to remove it', 422, 0],
+  ])('%s (#1522)', async (_, status, more) => {
+    signedInAs('owner')
+    serverSays('DELETE', '/settings/chart/accounts/a-1', { message: 'Gerade nicht.' }, status)
+    mount()
+    await userEvent.click(await screen.findByRole('button', { name: 'Entfernen' }))
+
+    const reads = () =>
+      calls.filter((call) => call.method === 'GET' && call.path === '/settings/chart').length
+    const before = reads()
+
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Entfernen' }),
+    )
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+    await waitFor(() => {
+      expect(screen.queryAllByRole('button', { name: 'Umbenennen' })).toHaveLength(1 - more)
+    })
   })
 
   it('takes a new name and shows it in the list', async () => {
