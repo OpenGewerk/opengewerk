@@ -1286,6 +1286,61 @@ describe('the access of somebody', () => {
       })
     })
 
+    describe('to the role, after the account was corrected', () => {
+      /** Max in the dialog after `change`, which was taken, and a role whose answer got lost. */
+      async function afterLosingTheRole(change: (dialog: HTMLElement) => Promise<void>) {
+        server.answer('PATCH', '/staff/u-2/account', {})
+
+        return afterLosing('/staff/u-2', 502, async (dialog) => {
+          await change(dialog)
+          await userEvent.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+        })
+      }
+
+      it('takes back an address set back, which waits for its link', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(written()).toEqual([
+          'PATCH /staff/u-2/account',
+          'PATCH /staff/u-2',
+          'DELETE /staff/u-2/account/address',
+          'PATCH /staff/u-2/account',
+          'PATCH /staff/u-2',
+        ])
+      })
+
+      it('sends a name set back, also where the list does not say the new one', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        await typed('Name', max.name)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+      })
+
+      it('leaves the account where it is not corrected from here any more (409)', async () => {
+        const { person, dialog } = await afterLosingTheRole(typed('Name', 'Mo'))
+
+        server.answer('PATCH', '/staff/u-2/account', { message: 'Nicht von hier.' }, 409)
+        await typed('Name', max.name)(dialog)
+        await save(person, dialog)
+        expect(await within(dialog).findByText('Nicht von hier.')).toBeTruthy()
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(2)
+        expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+      })
+    })
+
     it('sends a last day set back, and not once more after the answer', async () => {
       const { person, dialog } = await afterLosing(
         '/staff/u-2',

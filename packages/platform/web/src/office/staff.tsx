@@ -350,7 +350,7 @@ export function StaffScreen({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
-      <FromBefore asked={together(people, known, invitations)} />
+      <FromBefore asked={together(people, known, invitations)} locked={roles.isPending} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : people.data === undefined || missing(people) ? (

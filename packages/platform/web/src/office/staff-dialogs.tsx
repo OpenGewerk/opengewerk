@@ -998,8 +998,17 @@ function EditAccess<Value>({
   // What a save without an answer asked for (opengewerk#1522): it may have come
   // through, and set back it would look as if nothing had changed.
   const [unsure, setUnsure] = useState<readonly string[]>([])
-  const nameChanged = name.trim() !== person.name || unsure.includes('name')
-  const emailChanged = email.trim() !== person.email || unsure.includes('email')
+  // What the server took while this is open. The list behind the dialog may not say
+  // so yet, and of an address it does not until the link to it is opened.
+  const [taken, setTaken] = useState<{ readonly name?: string; readonly email?: string }>({})
+  const nameChanged =
+    name.trim() !== person.name ||
+    name.trim() !== (taken.name ?? person.name) ||
+    unsure.includes('name')
+  const emailChanged =
+    email.trim() !== person.email ||
+    email.trim() !== (taken.email ?? person.email) ||
+    unsure.includes('email')
   const roleChanged =
     picked !== null && (!(held.length === 1 && held[0] === picked) || unsure.includes('role'))
   const lastDayChanged =
@@ -1036,14 +1045,20 @@ function EditAccess<Value>({
 
         // Set back to the one in force: the one that may wait for its link must
         // not take effect any more, and a correction that changes nothing leaves it.
-        if (unsure.includes('email') && email.trim().toLowerCase() === person.email.toLowerCase()) {
+        if (
+          (unsure.includes('email') || taken.email !== undefined) &&
+          email.trim().toLowerCase() === person.email.toLowerCase()
+        ) {
           await discardCorrectedAddress(person.userId)
         }
 
-        await correctAccount(person.userId, {
+        const sent = {
           ...(nameChanged ? { name: name.trim() } : {}),
           ...(emailChanged ? { email: email.trim() } : {}),
-        })
+        }
+
+        await correctAccount(person.userId, sent)
+        setTaken((before) => ({ ...before, ...sent }))
         answered()
       }
 
@@ -1078,6 +1093,10 @@ function EditAccess<Value>({
         lastDay === person.lastDay &&
         lastDay < berlinClock(new Date()).day
       const settled = [...(notFromHere ? ['name', 'email'] : []), ...(passed ? ['lastDay'] : [])]
+
+      if (notFromHere) {
+        setTaken({})
+      }
 
       lost(error, draft)
       setUnsure((before) =>
