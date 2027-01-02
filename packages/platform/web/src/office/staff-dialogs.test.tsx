@@ -1207,6 +1207,11 @@ describe('the access of somebody', () => {
       await waitFor(() => {
         expect(reads(list)).toBe(before + more)
       })
+
+      // What the application keeps beside the accounts and invitations goes with them.
+      if (list !== '/staff/u-2/devices') {
+        expect(refreshed).toBe(more)
+      }
     })
   })
 

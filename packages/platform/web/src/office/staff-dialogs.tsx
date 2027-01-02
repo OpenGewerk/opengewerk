@@ -546,6 +546,7 @@ export function StaffDialogsScreen<Value = undefined>({
             setMailedTo(made.link === null ? made.email : null)
             refresh()
           }}
+          onLost={refreshWhereLost}
           onClose={() => {
             setCreating(false)
           }}
@@ -784,6 +785,7 @@ function NewAccess<Value>({
   additions,
   endingRoles,
   onDone,
+  onLost,
   onClose,
 }: {
   /** The roles this tenant has. */
@@ -794,9 +796,10 @@ function NewAccess<Value>({
   readonly additions: StaffAdditions<Value> | undefined
   readonly endingRoles: readonly string[]
   readonly onDone: (made: { link: string | null; email: string }) => void
+  /** It failed: where nobody answered, the invitation may be open all the same. */
+  readonly onLost: (error: unknown) => void
   readonly onClose: () => void
 }) {
-  const queries = useQueryClient()
   const sentences = useStaffSentences()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -846,8 +849,7 @@ function NewAccess<Value>({
       onDone({ link, email: email.trim() })
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht anlegen.'))
-      // The invitation may be open all the same, and the list then says so (opengewerk#1522).
-      void readWhereLost(queries, error, ['invitations'])
+      onLost(error)
       setWorking(null)
     }
   }
@@ -1025,8 +1027,8 @@ function EditAccess<Value>({
   }
 
   const taken = { name: answeredFor.name?.value, email: answeredFor.email?.value }
-  // The addresses this dialog asked for. One that waits and is none of them is from somebody
-  // else, and no save from here takes it back.
+  // The addresses this dialog asked for. One the list says is waiting and that is none of
+  // them is from somebody else, and no save from here takes it back.
   const [addresses, setAddresses] = useState<readonly string[]>([])
   const waiting = person.pendingEmail?.toLowerCase()
   const mayBeFromHere = waiting === undefined || addresses.includes(waiting)
