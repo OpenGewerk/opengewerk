@@ -79,37 +79,27 @@ import {
 type Making =
   { readonly kind: 'inverter' } | { readonly kind: 'string'; readonly inverterId: string }
 
-export function InverterScreen() {
-  const { inverterId } = useParams({ strict: false }) as { inverterId?: string }
-  const inverter = useRecord('inverters', inverterId)
-
-  if (!inverter || !inverterId) {
-    return <Missing what="Diesen Wechselrichter" />
+/** The structure at the address of an inverter and at that of a string, one screen for both as `StructurePage`. */
+export function PvStructurePage() {
+  const { inverterId, stringId } = useParams({ strict: false }) as {
+    inverterId?: string
+    stringId?: string
   }
-
-  return (
-    <PvStructureScreen
-      installationId={text(inverter, 'installationId')}
-      inverterId={inverterId}
-      stringId={null}
-    />
-  )
-}
-
-export function PvStringScreen() {
-  const { stringId } = useParams({ strict: false }) as { stringId?: string }
   const pvString = useRecord('pv_strings', stringId)
-  const inverter = useRecord('inverters', maybeText(pvString, 'inverterId') ?? undefined)
+  const inverter = useRecord(
+    'inverters',
+    stringId === undefined ? inverterId : (maybeText(pvString, 'inverterId') ?? undefined),
+  )
 
-  if (!pvString || !stringId || !inverter) {
-    return <Missing what="Diesen String" />
+  if (!inverter) {
+    return <Missing what={stringId === undefined ? 'Diesen Wechselrichter' : 'Diesen String'} />
   }
 
   return (
     <PvStructureScreen
       installationId={text(inverter, 'installationId')}
       inverterId={String(inverter['id'])}
-      stringId={stringId}
+      stringId={stringId ?? null}
     />
   )
 }
@@ -176,6 +166,7 @@ function PvStructureScreen({
           inverterId={making ? null : inverterId}
           stringId={making ? null : stringId}
           hash={narrow ? detailAnchor : undefined}
+          onChoose={done}
           onNewInverter={
             writes
               ? () => {
@@ -202,6 +193,7 @@ function PvTree({
   stringId,
   hash,
   onNewInverter,
+  onChoose,
 }: {
   readonly installation: RecordState | null
   readonly installationId: string
@@ -209,6 +201,8 @@ function PvTree({
   readonly stringId: string | null
   readonly hash: string | undefined
   readonly onNewInverter: (() => void) | undefined
+  /** An inverter was chosen, perhaps the one the address names already. */
+  readonly onChoose: () => void
 }) {
   const inverters = useInverters(installationId)
   const strings = useRecords('pv_strings')
@@ -240,6 +234,7 @@ function PvTree({
               <TreeItem
                 to={`/wechselrichter/${id}`}
                 hash={hash}
+                onChoose={onChoose}
                 level={0}
                 chevron={open ? 'down' : 'right'}
                 strong

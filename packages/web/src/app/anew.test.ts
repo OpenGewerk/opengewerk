@@ -37,7 +37,7 @@ describe('a screen', () => {
     expect(key('2')).toBe('{}')
   })
 
-  it('stays where the days of the times are leafed through, with the focus on the arrow (#1530)', () => {
+  it('stays where the days of the times are leafed through (#1530)', () => {
     const key = (day: string) =>
       JSON.stringify(
         siteRouter.routesByPath['/zeiten/$day'].options.remountDeps?.({ params: { day } } as never),

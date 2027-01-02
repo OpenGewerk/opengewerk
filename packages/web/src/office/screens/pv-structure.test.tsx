@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { anewForEachRecord, staysForEachRecord } from '../../app/anew.js'
 import { SyncClient } from '../../sync/client.js'
 import { InstallationScreen } from './installations.js'
-import { InverterScreen, PvStringScreen } from './pv-structure.js'
+import { PvStructurePage } from './pv-structure.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 
 /**
@@ -145,13 +145,13 @@ async function mount(path: string) {
       createRoute({
         getParentRoute: () => root,
         path: '/wechselrichter/$inverterId',
-        component: InverterScreen,
+        component: PvStructurePage,
         remountDeps: staysForEachRecord,
       }),
       createRoute({
         getParentRoute: () => root,
         path: '/strings/$stringId',
-        component: PvStringScreen,
+        component: PvStructurePage,
         remountDeps: staysForEachRecord,
       }),
     ]),
@@ -392,25 +392,44 @@ describe('an inverter in the office', () => {
     ])
   })
 
-  it('stays with the focus in the tree from one part to the next (#1530)', async () => {
+  it('stays with the focus in the tree from part to part, of either kind (#1530)', async () => {
     const user = userEvent.setup()
-    const { router } = await mount('/strings/st-1')
+    const { router } = await mount('/wechselrichter/w-1')
     const tree = await screen.findByRole('region', { name: 'Struktur der Anlage' })
-    const next = within(tree).getByRole('link', { name: /String 2/ })
 
-    next.focus()
-    await user.keyboard('{Enter}')
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/strings/st-2')
-    })
-    await waitFor(() => {
-      expect(next.getAttribute('aria-current')).toBe('page')
-    })
-    expect(tree.isConnected).toBe(true)
-    expect(document.activeElement).toBe(next)
+    for (const [name, path] of [
+      [/String 1/, '/strings/st-1'],
+      [/String 2/, '/strings/st-2'],
+      [/^WR 1/, '/wechselrichter/w-1'],
+    ] as const) {
+      const next = within(tree).getByRole('link', { name })
+
+      next.focus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe(path)
+      })
+      await waitFor(() => {
+        expect(next.getAttribute('aria-current')).toBe('page')
+      })
+      expect(tree.isConnected).toBe(true)
+      expect(document.activeElement).toBe(next)
+    }
   })
 
-  it('closes what was being made when another part is chosen, for good (#1530)', async () => {
+  it('closes what was being made when the part it was opened beside is chosen (#1530)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/wechselrichter/w-1')
+    await user.click(await screen.findByRole('button', { name: 'String' }))
+    await screen.findByLabelText('Bezeichnung')
+    await user.click(screen.getByRole('link', { name: /^WR 1/ }))
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
+    })
+  })
+
+  it('closes what was being made when another part is chosen, in the tree or with the way back (#1530)', async () => {
     server.put('inverters', {
       id: 'w-2',
       installationId: 'pv-1',
@@ -429,6 +448,8 @@ describe('an inverter in the office', () => {
     })
     expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
 
+    await user.click(screen.getByRole('button', { name: 'String' }))
+    await screen.findByLabelText('Bezeichnung')
     act(() => {
       router.history.back()
     })

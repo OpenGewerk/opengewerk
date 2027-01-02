@@ -559,17 +559,17 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   )
 }
 
+/** Brings a message into sight when it comes up, above cards somebody has scrolled far down. */
+function intoSight(message: HTMLElement | null) {
+  message?.scrollIntoView?.({ block: 'nearest' })
+}
+
 /**
  * "Metallpreise" (#462): the supplier's price for a metal from a day on, as
  * the wholesaler shows it in its portal, newest first. A position takes the
  * price of its main supplier on its document date. Only for whoever reads
  * purchase prices; entered and removed by whoever keeps them.
  */
-/** Brings a message into sight when it comes up, above cards somebody has scrolled far down. */
-function intoSight(message: HTMLElement | null) {
-  message?.scrollIntoView?.({ block: 'nearest' })
-}
-
 function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   const keeps = useMay('purchase.write')
   const queries = useQueryClient()

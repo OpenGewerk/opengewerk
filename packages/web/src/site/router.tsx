@@ -236,8 +236,8 @@ const routes = [
     getParentRoute: () => root,
     path: '/zeiten/$day',
     component: SiteTimeScreen,
-    // Stays from day to day: it is leafed through, and the focus stays on the arrow.
-    // What can be typed there belongs to one entry and goes with it.
+    // Stays from day to day, as it is leafed through. What can be typed there belongs to
+    // one entry and goes with it.
     remountDeps: staysForEachRecord,
   }),
   createRoute({

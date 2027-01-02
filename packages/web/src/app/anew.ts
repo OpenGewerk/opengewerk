@@ -7,9 +7,8 @@
 export const anewForEachRecord = ({ params }: { readonly params: object }): object => params
 
 /**
- * For a page somebody goes through record by record without leaving it: a tree, or days
- * that are leafed through. What was pressed has to stay there, or the focus is lost with
- * it and begins at the top again. Such a page sees to it itself that nothing typed for one
- * record stands there for the next.
+ * For a page somebody goes through record by record without leaving it: a tree, where the
+ * focus is to stay on what was chosen, or days that are leafed through. Such a page sees to
+ * it itself that nothing typed for one record stands there for the next.
  */
 export const staysForEachRecord = (): object => ({})
