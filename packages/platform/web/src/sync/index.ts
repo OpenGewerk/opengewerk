@@ -85,7 +85,7 @@ export {
   workIn,
   workingInHeaders,
 } from './transport.js'
-export type { ChangedRows, PullResult, RequestedFile, SyncTransport } from './transport.js'
+export type { Asked, ChangedRows, PullResult, RequestedFile, SyncTransport } from './transport.js'
 
 // The strip over every screen while something waits or has to be decided.
 export { SyncStatusBar } from './bar.js'

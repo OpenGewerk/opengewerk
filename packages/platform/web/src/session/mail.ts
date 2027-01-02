@@ -67,7 +67,11 @@ export async function mailServer(): Promise<MailServer | null> {
  * connection the mail server refuses is not saved, and the refusal says why.
  */
 export function saveMailServer(input: MailServerInput): Promise<SavedMailServer> {
-  return request<SavedMailServer>(server, { method: 'PUT', body: JSON.stringify(input) })
+  return request<SavedMailServer>(server, {
+    patient: true,
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
 }
 
 export async function removeMailServer(): Promise<void> {
@@ -77,6 +81,7 @@ export async function removeMailServer(): Promise<void> {
 /** Tries the settings as they stand in the form, saved or not. Sends nothing. */
 export function checkMailServer(input: MailServerInput): Promise<MailServerCheck> {
   return request<MailServerCheck>(`${server}/check`, {
+    patient: true,
     method: 'POST',
     body: JSON.stringify(input),
   })

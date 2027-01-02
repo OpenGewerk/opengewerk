@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   accountChanged,
   accountTurn,
+  answerWithinMs,
   AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
@@ -26,6 +27,7 @@ import {
   RequestRefused,
   requestFile,
   stillTurn,
+  unreachable,
   workAs,
   workingInHeaders,
 } from './transport.js'
@@ -572,5 +574,95 @@ describe('a change nobody answered', () => {
     const named = sent.at(-1)?.[givenUpHeader]?.split(',')
 
     expect(named).toEqual(sent.slice(1, mostGivenUp + 1).map((headers) => headers[changeHeader]))
+  })
+
+  describe('in time (opengewerk#1537)', () => {
+    /** What became of a request by the time a change is given up, on a line that brings nothing. */
+    async function afterTheTime(asking: Promise<unknown>): Promise<unknown> {
+      let became: unknown = 'still waiting'
+
+      asking.then(
+        () => {
+          became = 'answered'
+        },
+        (error: unknown) => {
+          became = error
+        },
+      )
+      await vi.advanceTimersByTimeAsync(answerWithinMs - 1)
+      expect(became).toBe('still waiting')
+      await vi.advanceTimersByTimeAsync(1)
+
+      return became
+    }
+
+    /** As a browser does it: silent, until whoever asked calls it off. */
+    const silent = (init?: RequestInit) =>
+      new Promise<never>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        })
+      })
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        sent.push(init?.headers as Record<string, string>)
+
+        return path === '/silent' ? silent(init) : answer()
+      })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('is given up like one on a lost connection, and named with the next request', async () => {
+      const became = await afterTheTime(request('/silent', { method: 'PATCH', body: '{}' }))
+
+      expect(unreachable(became)).toBe(true)
+      await request('/customers')
+      expect(sent[1]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+    })
+
+    it('is given up as well where the answer begins and does not go on', async () => {
+      vi.stubGlobal('fetch', (_path: string, init?: RequestInit) =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: () => silent(init),
+        }),
+      )
+
+      expect(unreachable(await afterTheTime(request('/silent', { method: 'DELETE' })))).toBe(true)
+    })
+
+    it.each([
+      ['one that only reads', () => request('/silent')],
+      [
+        'one that may take long',
+        () => request('/silent', { method: 'POST', body: '{}', patient: true }),
+      ],
+      [
+        'a file on its way there',
+        () => request('/silent', { method: 'PUT', body: new Blob(['a']) }),
+      ],
+      ['a file the server makes', () => requestFile('/silent', 'application/zip', 'POST')],
+    ])('does not hold for %s', async (_, ask) => {
+      expect(await afterTheTime(ask())).toBe('still waiting')
+    })
+
+    it('leaves no timer behind once the answer is there', async () => {
+      await save()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('leaves a refusal as it is', async () => {
+      answer = () => Promise.resolve(new Response('{"message":"Nein."}', { status: 400 }))
+      await expect(request('/customers/1', { method: 'PATCH', body: '{}' })).rejects.toThrow(
+        'Nein.',
+      )
+    })
   })
 })

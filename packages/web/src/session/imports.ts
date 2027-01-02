@@ -114,6 +114,7 @@ export function startImport(
   files: readonly { readonly name: string; readonly sha256: string }[],
 ): Promise<ArticleImport> {
   return request<ArticleImport>(base(supplierId), {
+    patient: true,
     method: 'POST',
     body: JSON.stringify({ files }),
   })
@@ -126,6 +127,7 @@ export function changeImport(
   options: { readonly charset?: ImportCharset | null; readonly validFrom?: IsoDate },
 ): Promise<ArticleImport> {
   return request<ArticleImport>(`${base(supplierId)}/${encodeURIComponent(importId)}`, {
+    patient: true,
     method: 'PATCH',
     body: JSON.stringify(options),
   })
@@ -133,6 +135,7 @@ export function changeImport(
 
 export function applyImport(supplierId: string, importId: string): Promise<ArticleImport> {
   return request<ArticleImport>(`${base(supplierId)}/${encodeURIComponent(importId)}/apply`, {
+    patient: true,
     method: 'POST',
     body: '{}',
   })

@@ -111,6 +111,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   eintragen, obwohl schon „Gespeichert.“ dastand. Jetzt wartet die neue Anfrage, bis die alte fertig ist, höchstens
   zehn Sekunden. Kommt die alte erst später an, schreibt der Server sie nicht mehr. Nicht erfasst ist eine neu
   geladene Seite: Sie weiß nicht mehr, was vorher ohne Antwort blieb.
+- Kommt auf eine Änderung eine Minute lang keine Antwort, hört die Seite auf zu warten (#1537). Warum: Bei einer
+  hängenden Verbindung blieb ein Dialog, der gerade speichert, minutenlang gesperrt, und nach dem Neuladen war die
+  Eingabe weg. Ohne diese Grenze laufen weiter: Dateien, Importe, das Löschen nach der Aufbewahrungsfrist, der Vergleich
+  der Verfahrensdokumentation und alles, was erst einen Mailserver fragt.
 - Nach der Rücknahme einer Migration läuft das nächste Update wieder durch (#1525). Warum: Bei 39 Migrationen brach es
   ab, weil die Rücknahme einen Datenbanktyp dem Superuser überließ oder einen neuen Wert darin stehen ließ. Betroffen
   war nur, wer von Hand auf eine ältere Fassung zurückging; Daten gingen dabei nicht verloren. Nimmt

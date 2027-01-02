@@ -468,8 +468,8 @@ function giveUp(change: string | undefined): void {
 }
 
 /** Whether a request changes something, and so gets a name of its own. */
-function isChange(init: RequestInit | undefined): boolean {
-  return init?.method !== undefined && !['GET', 'HEAD'].includes(init.method.toUpperCase())
+function isChange(init: RequestInit): boolean {
+  return init.method !== undefined && !['GET', 'HEAD'].includes(init.method.toUpperCase())
 }
 
 /**
@@ -510,7 +510,56 @@ async function send(path: string, init: RequestInit, change?: string): Promise<R
   return response
 }
 
-export async function request<Answer>(path: string, init?: RequestInit): Promise<Answer> {
+/**
+ * How long a change waits for its answer (opengewerk#1537). A line that stands
+ * and brings nothing would otherwise hold a dialog until the browser or a
+ * proxy gives up, which takes minutes. Given up, it is one nobody answered, as
+ * with a lost connection, and the next request names it.
+ */
+export const answerWithinMs = 60_000
+
+/** What a request is sent with. */
+export interface Asked extends RequestInit {
+  /**
+   * For a change the server may rightly work on for longer than
+   * `answerWithinMs`: an import, a question to a mail server. A file on its way
+   * there needs no word; it waits without an end as well.
+   */
+  readonly patient?: boolean
+}
+
+/** Does the work of a change, and gives it up when there is no answer in time. */
+async function inTime<Answer>(work: (signal: AbortSignal) => Promise<Answer>): Promise<Answer> {
+  const waiting = new AbortController()
+  const timer = setTimeout(() => {
+    waiting.abort()
+  }, answerWithinMs)
+
+  try {
+    return await work(waiting.signal)
+  } catch (error) {
+    // Cut off by us: for whoever asked it is a connection that was lost.
+    if (waiting.signal.aborted && (error as { name?: unknown } | null)?.name === 'AbortError') {
+      throw new TypeError('No answer in time', { cause: error })
+    }
+
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function request<Answer>(path: string, asked: Asked = {}): Promise<Answer> {
+  const { patient = false, ...init } = asked
+  // Anything but text is a file, and how long that takes is up to the line.
+  const text = init.body === undefined || init.body === null || typeof init.body === 'string'
+
+  return isChange(init) && text && !patient && !init.signal
+    ? inTime((signal) => answerTo<Answer>(path, { ...init, signal }))
+    : answerTo<Answer>(path, init)
+}
+
+async function answerTo<Answer>(path: string, init: RequestInit): Promise<Answer> {
   const askedAt = accountChanges
   const sent: RequestInit = {
     // The session is a cookie. Without this it is simply not sent, and every
@@ -526,9 +575,9 @@ export async function request<Answer>(path: string, init?: RequestInit): Promise
     cache: 'no-store',
     headers: {
       Accept: 'application/json',
-      ...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...workingInHeaders(),
-      ...init?.headers,
+      ...init.headers,
     },
   }
   const response = await send(path, sent, isChange(init) ? uuidv7() : undefined)
@@ -559,7 +608,8 @@ export interface RequestedFile {
  * every other request, with the session and the tenant the page works in,
  * and refused with the sentence of the server, where a link followed in the
  * browser would show the raw answer in a tab. `POST` for a file whose making
- * the server records as something done.
+ * the server records as something done; it waits without an end, because the
+ * files of an audit take the time they take.
  */
 export async function requestFile(
   path: string,

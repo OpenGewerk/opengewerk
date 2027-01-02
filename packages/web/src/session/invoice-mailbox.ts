@@ -60,7 +60,7 @@ export function invoiceMailbox(): Promise<{
 export function saveInvoiceMailbox(
   values: MailboxSettings & { readonly password: string | null },
 ): Promise<unknown> {
-  return request(settings, { method: 'PUT', body: JSON.stringify(values) })
+  return request(settings, { patient: true, method: 'PUT', body: JSON.stringify(values) })
 }
 
 export function removeInvoiceMailbox(): Promise<unknown> {
@@ -69,7 +69,7 @@ export function removeInvoiceMailbox(): Promise<unknown> {
 
 /** Reads the mailbox now and not in five minutes. */
 export function readMailboxNow(): Promise<MailboxPass> {
-  return request(`${settings}/pass`, { method: 'POST', body: '{}' })
+  return request(`${settings}/pass`, { patient: true, method: 'POST', body: '{}' })
 }
 
 export function mailboxFiles(): Promise<{

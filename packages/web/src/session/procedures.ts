@@ -31,7 +31,7 @@ export function keepProcedureNotes(notes: Partial<ProcedureNotes>): Promise<unkn
 
 /** Compares now; the number of the new version, or null where nothing changed. */
 export function compareProcedures(): Promise<{ readonly number: number | null }> {
-  return request('/procedure-documentation/versions', { method: 'POST', body: '{}' })
+  return request('/procedure-documentation/versions', { patient: true, method: 'POST', body: '{}' })
 }
 
 export function procedurePdf(id: string): Promise<RequestedFile> {

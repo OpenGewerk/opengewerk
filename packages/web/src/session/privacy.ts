@@ -71,7 +71,7 @@ export async function finishErasures(
   try {
     return await request<{ readonly emptied: number; readonly records: number }>(
       '/privacy/unfinished-erasures/confirmed',
-      { method: 'POST', body: JSON.stringify(confirmed) },
+      { patient: true, method: 'POST', body: JSON.stringify(confirmed) },
     )
   } catch (error) {
     // What it says of an address it does not know tells nobody anything.
@@ -107,6 +107,7 @@ export async function privacyOverview(): Promise<PrivacyOverview> {
 /** Deletes the records of a kind the office confirmed, all of them or none. */
 export function erase(kind: ErasureKind, ids: readonly string[]): Promise<readonly Erasure[]> {
   return request<readonly Erasure[]>('/privacy/erasures', {
+    patient: true,
     method: 'POST',
     body: JSON.stringify({ kind, ids }),
   })
