@@ -1241,6 +1241,10 @@ export class SyncClient {
     form?: object,
   ): Promise<EditResult> {
     let unsure: { readonly unsure?: true } = {}
+    // Looked up before anything is waited for: the form may turn to another record any time
+    // after, also come back to this one, and what becomes of this save is none of its then.
+    const turned = form === undefined ? undefined : this.recordOf.get(form)
+    const sentBefore = this.sent(form)
 
     try {
       // Asked of the store first: the route takes the cookie of whoever is
@@ -1259,7 +1263,7 @@ export class SyncClient {
           Object.entries(values).filter(
             ([field, value]) =>
               !this.rules.isSetByServer(entity, field) &&
-              (held === null || this.sent(form).has(field) || !sameAsHeld(held[field], value)),
+              (held === null || sentBefore.has(field) || !sameAsHeld(held[field], value)),
           ),
         )
 
@@ -1267,9 +1271,6 @@ export class SyncClient {
           return { outcome: 'queued', id }
         }
 
-        // Not where the form has turned to another record by the time the answer comes, also
-        // where it came back to this one since.
-        const turned = form === undefined ? undefined : this.recordOf.get(form)
         const noteSent = (answered: boolean) => {
           if (form !== undefined && this.recordOf.get(form) === turned) {
             this.noteSent(form, sendable, answered)

@@ -84,20 +84,15 @@ export function OwnDetails() {
   }
 
   async function send() {
-    // Whether the address that waited is gone, whatever comes of the rest.
+    // Whether the address that waited may be gone, whatever comes of the rest.
     let discarded = false
 
     try {
       // Set back to the one in force: the one that may wait for its link must not
       // take effect any more, and a change that changes nothing leaves it.
       if (unsure.has('email') && !anotherEmail) {
-        // Read for it: what is shown may be from before, and not say what waits by now.
-        const waits = (await waitingAddress())?.email.toLowerCase()
-
-        if (waits === undefined || addresses.includes(waits)) {
-          await discardWaitingAddress()
-          discarded = true
-        }
+        await discardWaitingAddress(addresses)
+        discarded = true
       }
 
       const answer = await changeOwnAccount(change)

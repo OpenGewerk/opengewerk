@@ -2382,6 +2382,27 @@ describe('an exchange with the server', () => {
       expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'steel' }, { kind: 'glass' }])
     })
 
+    it('leaves it alone at another record the form turned to before the first save went out', async () => {
+      const client = await start(transport)
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [
+          row({ id: 's-1', name: 'Hall', kind: 'wood' }),
+          row({ id: 's-2', name: 'Hall', kind: 'wood', changeSequence: 2 }),
+        ],
+      })
+      vi.spyOn(writer, 'patch').mockRejectedValueOnce(lost)
+
+      const first = save(client, { ...opened, name: 'Cellar' })
+
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+      await first
+      await client.update('shelves', 's-2', { ...opened, kind: 'glass' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'glass' }])
+    })
+
     it('sends a field in doubt beside it as the form shows it, also where the device holds the same', async () => {
       const client = await afterLosing()
 

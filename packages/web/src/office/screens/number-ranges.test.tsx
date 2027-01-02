@@ -240,6 +240,7 @@ describe('a sequence around the reading after a save (#1365)', () => {
     await waitFor(() => {
       expect(pattern().value).toBe(invoices.pattern)
       expect(save().disabled).toBe(false)
+      expect(save().getAttribute('aria-disabled')).not.toBe('true')
     })
   })
 

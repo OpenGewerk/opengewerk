@@ -137,9 +137,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Angaben im Konto und in den Einstellungen der Instanz. Unter „Zugänge“, bei den Fristen und beim Lieferanten
   (Metallpreise, Artikel) zeigt die Seite danach auch gleich, was auf dem Server steht, etwa ob jemand wirklich
   gesperrt ist. Den Aufschlag eines Lieferanten liest sie neu, sobald du das Formular abbrichst oder die Seite wieder
-  öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es von vorher ist. Kommt die
-  Antwort zu einer Frist erst, wenn schon eine andere offen ist, bleibt diese jetzt offen, samt dem, was darin
-  eingetragen ist.
+  öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es von vorher ist. Die
+  Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt die Antwort zu
+  einer Frist erst, wenn schon eine andere offen ist, bleibt diese jetzt offen, samt dem, was darin eingetragen ist.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

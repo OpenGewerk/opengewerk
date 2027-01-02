@@ -1028,8 +1028,10 @@ describe('the access of somebody', () => {
    * on the screen is read anew then, and left alone where the server refused.
    */
   it('keeps the list where neither a change nor the reading after it is answered', async () => {
+    server.answer('GET', '/staff/invitations', [invitation])
     staffScreen()
     await screen.findByText('Max Mitglied')
+    await screen.findByText(invitation.email)
     server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
     server.answer('GET', '/staff', { message: 'Auch das nicht.' }, 503)
     server.answer('GET', '/staff/invitations', { message: 'Auch das nicht.' }, 503)
@@ -1046,6 +1048,11 @@ describe('the access of somebody', () => {
     expect(screen.getByText('Max Mitglied')).toBeTruthy()
     expect(screen.queryByText('Auch das nicht.')).toBeNull()
 
+    // The form sends the role the list says, so it does not open over an old one.
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' }).disabled,
+    ).toBe(true)
+
     // It says that the list is from before, once for the whole page, and reads all of it again.
     expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
     server.answer('GET', '/staff', [])
@@ -1055,6 +1062,7 @@ describe('the access of somebody', () => {
       expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
     })
     expect(screen.queryByText('Max Mitglied')).toBeNull()
+    expect(screen.queryByText(invitation.email)).toBeNull()
   })
 
   it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {
@@ -1383,32 +1391,6 @@ describe('the access of somebody', () => {
       expect(sent('PATCH', '/staff/u-2')).toHaveLength(1)
     })
 
-    it('takes back the address that waits by now, also where the list still says another one', async () => {
-      const waits = (pendingEmail: string) => [
-        lea,
-        { ...max, pendingEmail, pendingUntil: '2026-10-31T09:14:00.000Z' },
-      ]
-
-      server.answer('GET', '/staff', waits('m.alt@nord.example.de'))
-
-      const { person, dialog } = await afterLosing(
-        '/staff/u-2/account',
-        502,
-        typed('E-Mail', 'm.neu@nord.example.de'),
-      )
-
-      server.answer('GET', '/staff', waits('m.neu@nord.example.de'))
-      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
-      await typed('E-Mail', max.email)(dialog)
-      await save(person, dialog)
-      await untilClosed()
-
-      expect(written().slice(-2)).toEqual([
-        'DELETE /staff/u-2/account/address',
-        'PATCH /staff/u-2/account',
-      ])
-    })
-
     it('says no longer that an address waits which it took back, where the rest is refused', async () => {
       const waiting = {
         ...max,
@@ -1467,11 +1449,15 @@ describe('the access of somebody', () => {
       focusManager.setFocused(true)
       await within(dialog).findByText('mo@nord.example.de')
       server.answer('PATCH', '/staff/u-2/account', {})
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
       await typed('E-Mail', max.email)(dialog)
       await save(person, dialog)
       await untilClosed()
 
-      expect(written().filter((line) => line.startsWith('DELETE'))).toEqual([])
+      // The server takes back one of these, and leaves any other one.
+      expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+        { addresses: ['m.neu@nord.example.de'] },
+      ])
     })
 
     it('sends a last day set back that has passed once, and a role without it then', async () => {
@@ -1615,12 +1601,16 @@ describe('the access of somebody', () => {
           typed('E-Mail', 'm.neu@nord.example.de'),
         )
 
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
         await typed('E-Mail', max.email)(dialog)
         await untilWaits(dialog, 'mia@nord.example.de')
         await save(person, dialog)
         await untilClosed()
 
-        expect(discarded()).toEqual([])
+        // The server leaves one that is none of these.
+        expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+          { addresses: ['m.neu@nord.example.de'] },
+        ])
       })
 
       it('takes back its own address that the list says waits', async () => {

@@ -729,13 +729,15 @@ export async function correctAccount(
 
 /**
  * Takes back a corrected address that waits for its link (opengewerk#754),
- * for an account this tenant corrects, as `correctAccount` asks it.
+ * for an account this tenant corrects, as `correctAccount` asks it. With
+ * `named`, only one of those (`discardAddress`).
  */
 export async function discardCorrectedAddress(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
   identity: TenantIdentity,
   userId: string,
+  named?: readonly string[],
 ): Promise<void> {
   await database.forTenant(identity, (tx) => membershipOf(access, tx, identity.tenantId, userId))
 
@@ -743,7 +745,7 @@ export async function discardCorrectedAddress(
     throw new ConflictException(access.sentences.accountNotOnlyHere)
   }
 
-  await discardAddress(database, userId, identity.userId)
+  await discardAddress(database, userId, identity.userId, named)
 }
 
 /**

@@ -795,6 +795,61 @@ describe('the list of deadlines', () => {
     })
   })
 
+  it.each([
+    ['after the answer got lost', false],
+    ['before the answer was given up', true],
+  ])('sends a lead once only where the list said it %s (opengewerk#1522)', async (_, early) => {
+    const reads = () => server.heard.filter((call) => call.path === firstPage).length
+
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+    const person = () => screen.getByLabelText<HTMLSelectElement>('Verantwortlich')
+    const answered = globalThis.fetch
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await waitFor(() => {
+      expect([...person().options].map((option) => option.value)).toContain('u-1')
+    })
+    await user.clear(screen.getByLabelText('Vorlauf in Tagen'))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+    // It came through, and the list says so.
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 7 })]))
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (early && init?.method === 'PATCH') {
+        const before = reads()
+
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await waitFor(() => {
+          expect(reads()).toBeGreaterThan(before)
+        })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+
+      return answered(path, init)
+    })
+
+    const before = reads()
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    server.answer('PATCH', '/deadlines/d-1', aDeadline())
+    await user.selectOptions(person(), 'u-1')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(
+        server.heard.filter((call) => call.method === 'PATCH').map((call) => call.body),
+      ).toEqual([{ leadDays: 7 }, { responsibleUserId: 'u-1' }])
+    })
+  })
+
   it('opens the card again with what came through where the answer got lost (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
     server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)

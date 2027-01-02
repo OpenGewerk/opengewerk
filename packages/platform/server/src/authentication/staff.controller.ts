@@ -51,7 +51,7 @@ import {
   type StaffDevice,
   type StaffEntry,
 } from './administration.js'
-import type { PendingAddress } from './address-confirmation.js'
+import { addressesNamed, type PendingAddress } from './address-confirmation.js'
 import { INVITATION_MAILING, type InvitationMailing } from './invitation-mailing.js'
 import { lastDayFrom } from './last-day.js'
 import { rolesOfTenant } from './roles.js'
@@ -322,8 +322,15 @@ export class StaffController {
   async discardAddress(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('userId') userId: string,
+    @Body() body?: unknown,
   ): Promise<{ userId: string }> {
-    await discardCorrectedAddress(this.access, this.database, identity, userId)
+    await discardCorrectedAddress(
+      this.access,
+      this.database,
+      identity,
+      userId,
+      addressesNamed(body),
+    )
 
     return { userId }
   }

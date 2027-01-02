@@ -187,6 +187,9 @@ export function StaffScreen({
   })
 
   const you = account.data?.userId ?? null
+  // A box sends all of the roles, by what its row shows: nobody ticks one over a list
+  // that could not be read anew, where a colleague may have given one since (opengewerk#1522).
+  const held = roles.isPending || together(people).isError
 
   function rolesOf(person: StaffEntry, inBox = false) {
     return (
@@ -194,7 +197,7 @@ export function StaffScreen({
         person={person}
         roles={available}
         inBox={inBox}
-        disabled={!mayWrite || roles.isPending}
+        disabled={!mayWrite || held}
         onPick={(wanted) => {
           setTrouble(null)
           roles.mutate({ userId: person.userId, wanted })
@@ -350,7 +353,7 @@ export function StaffScreen({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
-      <FromBefore asked={together(people, known, invitations)} locked={roles.isPending} />
+      <FromBefore asked={together(people, known, invitations)} locked={mayWrite && held} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : people.data === undefined || missing(people) ? (

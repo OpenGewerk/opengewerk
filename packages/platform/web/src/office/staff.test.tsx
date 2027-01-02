@@ -503,8 +503,12 @@ describe('the staff screen', () => {
    * on the screen is read anew then, and left alone where the server refused.
    */
   it('keeps the list where neither a change nor the reading after it is answered', async () => {
+    server.answer('GET', '/staff/invitations', [
+      { ...invitation, id: 'i-1', name: 'Lina Link', mail: null },
+    ])
     staffScreen()
     await screen.findByText('Max Mitglied')
+    await screen.findByText(invitation.email)
     server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
     server.answer('GET', '/staff', { message: 'Auch das nicht.' }, 503)
     server.answer('GET', '/staff/invitations', { message: 'Auch das nicht.' }, 503)
@@ -521,6 +525,13 @@ describe('the staff screen', () => {
     expect(screen.getByText('Max Mitglied')).toBeTruthy()
     expect(screen.queryByText('Auch das nicht.')).toBeNull()
 
+    // A box sends all roles by what the list says, so none is ticked over an old one.
+    const boxes = within(
+      screen.getByRole('row', { name: /Max Mitglied/ }),
+    ).getAllByRole<HTMLInputElement>('checkbox')
+
+    expect(boxes.every((box) => box.disabled)).toBe(true)
+
     // It says that the list is from before, once for the whole page, and reads all of it again.
     expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
     server.answer('GET', '/staff', [])
@@ -530,6 +541,7 @@ describe('the staff screen', () => {
       expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
     })
     expect(screen.queryByText('Max Mitglied')).toBeNull()
+    expect(screen.queryByText(invitation.email)).toBeNull()
   })
 
   describe.each([

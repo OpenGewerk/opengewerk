@@ -34,6 +34,7 @@ import {
   markDeadlineDone,
   reopenDeadline,
 } from './deadline-requests.js'
+import { useDoubts } from './doubts.js'
 import { FromBefore, missing, together } from './from-before.js'
 import { Chip, Empty, FilterSelect, NoteBox, PageHead, Screen } from './kit.js'
 import { useTableExport } from './table-export.js'
@@ -827,10 +828,13 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   //
   // And what a save without an answer asked for (opengewerk#1522): it may have
   // come through, and set back it would look as if nothing had changed.
-  const [unsure, setUnsure] = useState<readonly string[]>([])
+  const unsure = useDoubts({
+    leadDays: String(deadline.ownLeadDays ?? ''),
+    responsibleUserId: deadline.ownResponsibleUserId ?? '',
+  })
   const change = {
-    ...(leadDays !== deadline.ownLeadDays || unsure.includes('leadDays') ? { leadDays } : {}),
-    ...(responsibleUserId !== deadline.ownResponsibleUserId || unsure.includes('responsibleUserId')
+    ...(leadDays !== deadline.ownLeadDays || unsure.has('leadDays') ? { leadDays } : {}),
+    ...(responsibleUserId !== deadline.ownResponsibleUserId || unsure.has('responsibleUserId')
       ? { responsibleUserId }
       : {}),
   }
@@ -845,13 +849,12 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
       refresh()
       onClose()
     },
-    onError: (error, sent) => {
+    onError: (error) => {
       const said = saidWhy(error, 'Die Frist ließ sich nicht speichern.')
 
       setTrouble(said)
 
       if (!isRefusedForGood(error)) {
-        setUnsure((before) => [...new Set([...before, ...Object.keys(sent)])])
         // It may have come through, and the list behind the card then says so.
         // With another person it can leave a list of the one from before, and
         // the card with it: the list says then what went wrong.
@@ -955,7 +958,22 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
           icon={Check}
           disabled={!changed || problem !== null || save.isPending}
           onClick={() => {
-            save.mutate(change)
+            save.mutate(change, {
+              // Here and not above, which would go by what the list says when the answer
+              // is given up, and that may be the change itself already.
+              onError: (error, sent) => {
+                if (!isRefusedForGood(error)) {
+                  unsure.add({
+                    ...(sent.leadDays === undefined
+                      ? {}
+                      : { leadDays: String(sent.leadDays ?? '') }),
+                    ...(sent.responsibleUserId === undefined
+                      ? {}
+                      : { responsibleUserId: sent.responsibleUserId ?? '' }),
+                  })
+                }
+              },
+            })
           }}
         >
           Speichern

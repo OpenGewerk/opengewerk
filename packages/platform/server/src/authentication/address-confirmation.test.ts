@@ -566,6 +566,49 @@ describe('an address corrected by whoever leads a tenant', () => {
   })
 })
 
+describe('an address taken back by whoever asked for it (opengewerk#1522)', () => {
+  const waitsFor = async (email: string) =>
+    (
+      await admin.query<{ email: string }>(
+        'select email from auth_address_confirmations where user_id = $1',
+        [idOf(nina)],
+      )
+    ).rows.some((row) => row.email === email)
+
+  it.each(['one’s own', 'corrected'])(
+    'goes where it is the one that waits, and leaves another one: %s',
+    async (whose) => {
+      const own = whose !== 'corrected'
+      const cookies = own
+        ? await visitors.signIn('nina.neu@nord.example.de')
+        : await visitors.workIn(lea.email, north)
+      const path = own ? '/auth/account' : `/staff/${idOf(nina)}/account`
+      const discard = (body: object, status = 200) =>
+        instance
+          .http()
+          .delete(`${path}/address`)
+          .set('cookie', cookies)
+          .set('origin', origin)
+          .send(body)
+          .expect(status)
+
+      if (own) {
+        await visitors.reconfirm('nina.neu@nord.example.de', cookies)
+      }
+
+      await patch(path, cookies, { email: 'nina.zwei@nord.example.de' }).expect(200)
+
+      await discard({ addresses: ['nina.eins@nord.example.de'] })
+      await discard({ addresses: [] })
+      await discard({ addresses: 'nina.zwei@nord.example.de' }, 400)
+      expect(await waitsFor('nina.zwei@nord.example.de')).toBe(true)
+
+      await discard({ addresses: ['nina.eins@nord.example.de', 'Nina.Zwei@nord.example.de'] })
+      expect(await waitsFor('nina.zwei@nord.example.de')).toBe(false)
+    },
+  )
+})
+
 describe('an account found through its address alone', () => {
   it('is appointed to run the instance only through a confirmed address', async () => {
     await admin.query('update auth_users set email_verified = false where id = $1', [idOf(nina)])

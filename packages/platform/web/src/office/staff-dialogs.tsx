@@ -209,6 +209,9 @@ export function StaffDialogsScreen<Value = undefined>({
   // Not before the roles of the tenant are known, and what the application
   // keeps: a dialog offers both.
   const ready = known.data !== undefined && (additions?.known ?? true)
+  // The form sends the role along with a last day alone, by what the list says: nobody
+  // opens it over a list that could not be read anew (opengewerk#1522).
+  const fromBefore = together(people).isError
 
   const block = useMutation({
     mutationFn: ({ userId, blocked }: { userId: string; blocked: boolean }) =>
@@ -275,7 +278,7 @@ export function StaffDialogsScreen<Value = undefined>({
           <Button
             size="small"
             aria-label={`${person.name} bearbeiten`}
-            disabled={!ready}
+            disabled={!ready || fromBefore}
             onClick={() => {
               setTrouble(null)
               setEditing(person.userId)
@@ -435,7 +438,7 @@ export function StaffDialogsScreen<Value = undefined>({
       {link ? <NewLink link={link} onDone={() => setLink(null)} /> : null}
       {mailedTo ? <MailedInvitation email={mailedTo} onDone={() => setMailedTo(null)} /> : null}
 
-      <FromBefore asked={together(people, known, invitations)} />
+      <FromBefore asked={together(people, known, invitations)} locked={mayWrite && fromBefore} />
       {people.isPending || known.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
       ) : people.data === undefined || missing(people) ? (
@@ -1033,8 +1036,8 @@ function EditAccess<Value>({
   }
 
   const taken = { name: answeredFor.name?.value, email: answeredFor.email?.value }
-  // The addresses this dialog asked for. One the list says is waiting and that is none of
-  // them is from somebody else, and no save from here takes it back.
+  // The addresses this dialog asked for. One that waits and is none of them is from
+  // somebody else, and no save from here takes it back.
   const [addresses, setAddresses] = useState<readonly string[]>([])
   const nameChanged =
     name.trim() !== person.name || name.trim() !== (taken.name ?? person.name) || unsure.has('name')
@@ -1065,7 +1068,7 @@ function EditAccess<Value>({
 
     // The fields of the request that is on its way.
     let asked: readonly ('name' | 'email' | 'role' | 'lastDay')[] = []
-    // Whether the address that waited is gone, whatever comes of the rest.
+    // Whether the address that waited may be gone, whatever comes of the rest.
     let discarded = false
     // Where it was taken or nobody answered: a refused one may be entered by somebody else.
     const addressAsked = () => {
@@ -1097,15 +1100,8 @@ function EditAccess<Value>({
           (unsure.has('email') || taken.email !== undefined) &&
           email.trim().toLowerCase() === person.email.toLowerCase()
         ) {
-          // Read for it: the list may be from before, and not say what waits by now.
-          const waits = (await staff())
-            .find(({ userId }) => userId === person.userId)
-            ?.pendingEmail?.toLowerCase()
-
-          if (waits === undefined || addresses.includes(waits)) {
-            await discardCorrectedAddress(person.userId)
-            discarded = true
-          }
+          await discardCorrectedAddress(person.userId, addresses)
+          discarded = true
         }
 
         const sent = {
