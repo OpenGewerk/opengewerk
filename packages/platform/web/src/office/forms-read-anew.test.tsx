@@ -376,6 +376,8 @@ describe('what somebody else saved meanwhile', () => {
       '/settings/deadlines/parcel.pickup',
       [withSetting({ leadDays: 3 })],
       '1',
+      // As the kind has it: nothing of its own is set.
+      { leadDays: null },
     ],
     [
       'the legal texts of the instance',
@@ -385,10 +387,11 @@ describe('what somebody else saved meanwhile', () => {
         privacy: { text: null, changedAt: null, changedBy: null },
       },
       '',
+      { imprint: '' },
     ],
   ])(
     'lets %s be set back where a save came through without its answer (opengewerk#1522)',
-    async (name, path, stands, before) => {
+    async (name, path, stands, before, body) => {
       const form = formOf(name)
 
       says('PUT', path, { message: 'Gerade nicht.' }, 503)
@@ -414,7 +417,7 @@ describe('what somebody else saved meanwhile', () => {
       await waitFor(() => {
         expect(bodies).toHaveLength(2)
       })
-      expect(bodies[1]).not.toEqual(bodies[0])
+      expect(bodies[1]).toEqual({ ...(bodies[0] as object), ...body })
     },
   )
 

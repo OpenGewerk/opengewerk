@@ -346,6 +346,41 @@ describe('a supplier', () => {
     })
   })
 
+  it.each([
+    ['sends what was typed, though it stood there for a while', '30', { basisPoints: 3000 }],
+    ['leaves alone what somebody else set and nobody touched here', null, {}],
+  ])('%s (#1522)', async (_, into, more) => {
+    const standing = (basisPoints: number) => {
+      serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+        basisPoints,
+        business: 2500,
+        pending: false,
+      })
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('PUT', /^\/suppliers\/s-1\/markup$/, {})
+    standing(2200)
+    await mount('/lieferanten/s-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+
+    if (into !== null) {
+      await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+      await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), into)
+    }
+
+    standing(3000)
+    await act(() => queries.invalidateQueries({ queryKey: ['supplier-markup', 's-1'] }))
+    expect(await screen.findByText(/^Bisher 30 %/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { markupOnMetal: null, ...more },
+      ])
+    })
+  })
+
   it('sends a markup set back again where the answer to it got lost (#1522)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

@@ -316,7 +316,7 @@ describe('the measures of the instance', () => {
     await waitFor(() => {
       expect(sent()).toHaveLength(2)
     })
-    expect(sent()[1]).not.toMatchObject({ encryptionDisks: true })
+    expect(sent()[1]).toEqual({ measures: kept.measures, subprocessors: kept.subprocessors })
   })
 
   it('take a tick back without a change, and send a box left empty as nothing', async () => {

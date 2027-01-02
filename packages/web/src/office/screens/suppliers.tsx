@@ -331,6 +331,8 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
     queryFn: () => supplierMarkup(supplierId),
   })
   const [typed, setTyped] = useState<string | null>(null)
+  // The markup the form opened with. What is read since may be somebody else's by now.
+  const [opened, setOpened] = useState<number | null>(null)
   // The word on the markup on the metal surcharge (#462): '' for the business's.
   const [metalWord, setMetalWord] = useState('')
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -432,6 +434,7 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
                 // Given up after a lost answer: not before it is read what stands there.
                 disabled={stale}
                 onClick={() => {
+                  setOpened(basisPoints)
                   setTyped(basisPoints === null ? '' : String(basisPoints / 100).replace('.', ','))
                   setMetalWord(onMetal === null ? '' : onMetal ? 'on' : 'off')
                 }}
@@ -472,7 +475,7 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
               // An unchanged markup is not sent, so that no selling price is
               // worked out anew for a word on the metal alone.
               save.mutate(
-                read.basisPoints === basisPoints && !unsure
+                read.basisPoints === opened && !unsure
                   ? { markupOnMetal }
                   : { basisPoints: read.basisPoints, markupOnMetal },
               )
