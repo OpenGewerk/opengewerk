@@ -1160,6 +1160,41 @@ describe('the access of somebody', () => {
     },
   )
 
+  it('opens no dialog after a save before the list is read anew (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const through = globalThis.fetch
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === '/staff' && (init?.method ?? 'GET') === 'GET') {
+        await reading
+      }
+
+      return through(path, init)
+    })
+    await person.click(within(dialog).getByRole('radio', { name: 'Gast' }))
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['guest'] }])
+    await save(person, dialog)
+    await untilClosed()
+
+    const edit = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' })
+
+    expect(edit().disabled || edit().getAttribute('aria-disabled') === 'true').toBe(true)
+    read()
+    await waitFor(() => {
+      expect(edit().disabled || edit().getAttribute('aria-disabled') === 'true').toBe(false)
+    })
+    expect(isPicked(await accessOfMax(person), 'Gast')).toBe(true)
+  })
+
   it.each([
     // A colleague gave another role meanwhile, and that one goes out with the day.
     ['a list', '/staff', 'lead'],

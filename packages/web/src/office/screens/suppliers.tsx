@@ -369,9 +369,11 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
       setTyped(null)
       setTrouble(null)
       setUnsure(false)
-      setStale(false)
-      void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
-      void queries.invalidateQueries({ queryKey: ['articles'] })
+      // Opened again before it is read, the form would go by the markup from before.
+      setStale(true)
+      void readAnew(queries, ['supplier-markup', supplierId], ['articles']).then(() => {
+        setStale(false)
+      })
     },
     onError: (error, said) => {
       if (!isRefusedForGood(error)) {

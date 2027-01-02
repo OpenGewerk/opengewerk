@@ -34,7 +34,7 @@ import {
 } from '../session/session.js'
 import type { InvitationEntry, StaffEntry } from '../session/session.js'
 import { rolesInWords } from '../session/who.js'
-import { readWhereLost } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import { useDoubts } from './doubts.js'
 import { FromBefore, missing, together } from './from-before.js'
@@ -192,9 +192,14 @@ export function StaffDialogsScreen<Value = undefined>({
   const [resetting, setResetting] = useState<{ userId: string; name: string } | null>(null)
   const [withdrawing, setWithdrawing] = useState<{ id: string; email: string } | null>(null)
 
+  // Changed here, and not read since: a dialog opened now would go by what stood there before.
+  const [unread, setUnread] = useState(false)
+
   function refresh() {
-    void queries.invalidateQueries({ queryKey: ['staff'] })
-    void queries.invalidateQueries({ queryKey: ['invitations'] })
+    setUnread(true)
+    void readAnew(queries, ['staff'], ['invitations']).then(() => {
+      setUnread(false)
+    })
     additions?.refresh()
   }
 
@@ -279,7 +284,7 @@ export function StaffDialogsScreen<Value = undefined>({
           <Button
             size="small"
             aria-label={`${person.name} bearbeiten`}
-            disabled={!ready || fromBefore}
+            disabled={!ready || fromBefore || unread}
             onClick={() => {
               setTrouble(null)
               setEditing(person.userId)

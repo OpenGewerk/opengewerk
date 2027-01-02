@@ -346,6 +346,56 @@ describe('a supplier', () => {
     })
   })
 
+  it('is changed again after a save only once it is read anew (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/markup$/
+    const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, standing(2200))
+    serverSays('PUT', path, {})
+    await mount('/lieferanten/s-1')
+
+    const change = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Ändern' })
+    const field = () => screen.getByLabelText<HTMLInputElement>('Eigener Aufschlag')
+    const through = globalThis.fetch
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(field())
+    await userEvent.type(field(), '30')
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') {
+        await reading
+      }
+
+      return through(asked, init)
+    })
+    serverSays('GET', path, standing(3000))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(change().disabled).toBe(true)
+    })
+    read()
+    await waitFor(() => {
+      expect(change().disabled).toBe(false)
+    })
+    await userEvent.click(change())
+    expect(field().value).toBe('30')
+    await userEvent.clear(field())
+    await userEvent.type(field(), '22')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { basisPoints: 3000, markupOnMetal: null },
+        { basisPoints: 2200, markupOnMetal: null },
+      ])
+    })
+  })
+
   it.each([
     ['sends what was typed, though it stood there for a while', '30', { basisPoints: 3000 }],
     ['leaves alone what somebody else set and nobody touched here', null, {}],
