@@ -16,6 +16,7 @@ import {
   Outlet,
 } from '@tanstack/react-router'
 
+import { anewForEachRecord } from '../app/anew.js'
 import { InstanceShell } from './instance/shell.js'
 import { OfficeShell } from './shell.js'
 import { BackupScreen } from './screens/backup.js'
@@ -770,4 +771,5 @@ export const officeRouter = createRouter({
   // memory. There is nothing to wait for between routes, so there is nothing
   // to show while waiting.
   defaultPendingMs: 0,
+  defaultRemountDeps: anewForEachRecord,
 })

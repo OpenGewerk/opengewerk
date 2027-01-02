@@ -655,25 +655,35 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
           ) : null
         }
         lead={
-          adding ? (
-            <MetalPriceForm
-              onSave={async (price) => {
-                try {
-                  await addMetalPrice(supplierId, price)
-                } catch (error) {
-                  // The form says why; the price may stand in the list all the same (#1522).
-                  readLost(error)
-                  throw error
-                }
+          adding || trouble ? (
+            <div className="flex flex-col gap-3">
+              {/* Above the list and not in it: a phone shows cards in place of the table (#1531). */}
+              {trouble ? (
+                <p role="alert" className="text-[13px] font-semibold text-conflict">
+                  {trouble}
+                </p>
+              ) : null}
+              {adding ? (
+                <MetalPriceForm
+                  onSave={async (price) => {
+                    try {
+                      await addMetalPrice(supplierId, price)
+                    } catch (error) {
+                      // The form says why; the price may stand in the list all the same (#1522).
+                      readLost(error)
+                      throw error
+                    }
 
-                setAdding(false)
-                setPage(0)
-                await refresh()
-              }}
-              onCancel={() => {
-                setAdding(false)
-              }}
-            />
+                    setAdding(false)
+                    setPage(0)
+                    await refresh()
+                  }}
+                  onCancel={() => {
+                    setAdding(false)
+                  }}
+                />
+              ) : null}
+            </div>
           ) : null
         }
         cards={rows.map((price) => ({
@@ -724,15 +734,6 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
               </tr>
             ))
           )}
-          {trouble ? (
-            <tr>
-              <Cell colSpan={keeps ? 5 : 4}>
-                <span role="alert" className="text-[13px] font-semibold text-conflict">
-                  {trouble}
-                </span>
-              </Cell>
-            </tr>
-          ) : null}
         </tbody>
       </TablePanel>
     </>

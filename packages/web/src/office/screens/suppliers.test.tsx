@@ -15,6 +15,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { anewForEachRecord } from '../../app/anew.js'
 import type { SupplierArticlePage } from '../../session/articles.js'
 import { SyncClient } from '../../sync/client.js'
 import { EditSupplierScreen, NewSupplierScreen, SupplierList, SupplierScreen } from './suppliers.js'
@@ -117,6 +118,7 @@ function makeRouter(path: string) {
       }),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
+    defaultRemountDeps: anewForEachRecord,
   })
 }
 
@@ -604,6 +606,29 @@ describe('a supplier', () => {
     })
   })
 
+  it('hands nothing typed for one supplier on to the next (#1530)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-\d\/articles\?/, sold(0, true))
+    serverSays('GET', /^\/suppliers\/s-\d\/markup$/, {
+      basisPoints: 2200,
+      business: 2500,
+      pending: false,
+    })
+    await mount('/lieferanten/s-1')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    await userEvent.click(await screen.findByRole('button', { name: 'Weiter' }))
+    await screen.findByText('26 bis 30 von 30')
+    await act(() => router.navigate({ to: '/lieferanten/s-2' }))
+
+    expect(await screen.findByRole('heading', { name: 'Kurpfalz Elektrohandel KG' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Ändern' })).toBeTruthy()
+    expect(screen.queryByLabelText('Eigener Aufschlag')).toBeNull()
+    await screen.findByText('1 bis 25 von 30')
+  })
+
   it('opens no form again without a connection before it is read what stands there (#1522)', async () => {
     const standing = (basisPoints: number) => {
       serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
@@ -834,6 +859,29 @@ describe('a supplier', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(screen.getByText('Auch nicht.')).toBeTruthy()
     expect(screen.getByText('1.395,10 €')).toBeTruthy()
+  })
+
+  it('says on a phone too why a metal price could not be removed (#1531)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /\/metal-prices\?/, {
+      total: 1,
+      current: ['m-1'],
+      rows: [{ id: 'm-1', metal: 'copper', validFrom: '2026-10-29', priceCents: 139_510 }],
+    })
+    serverSays('DELETE', /\/metal-prices\/m-1$/, { message: 'Gerade nicht.' }, 409)
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    await mount('/lieferanten/s-1')
+    await screen.findByText('1.395,10 €')
+    // Cards, and no table a message could stand in.
+    expect(screen.queryByRole('table', { name: 'Metallpreise des Lieferanten' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Kupfer ab .* entfernen$/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Gerade nicht.')
   })
 
   it('keeps its articles where reading them again after a lost answer fails (#1522)', async () => {
