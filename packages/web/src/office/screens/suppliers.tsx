@@ -340,6 +340,11 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
       if (!isRefusedForGood(error)) {
         setStale(true)
         setUnsure((before) => before || 'basisPoints' in said)
+        // Whoever leaves the page with the form open finds it read anew on the way back.
+        void queries.invalidateQueries({
+          queryKey: ['supplier-markup', supplierId],
+          refetchType: 'none',
+        })
       }
 
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))

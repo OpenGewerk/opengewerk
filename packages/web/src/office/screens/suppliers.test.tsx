@@ -120,7 +120,7 @@ function makeRouter(path: string) {
   })
 }
 
-async function mount(path: string) {
+async function mount(path: string, staleTime = 0) {
   client = await SyncClient.start({
     store: await openLocalStore(`lieferanten${String((counter += 1))}`),
     transport: server,
@@ -135,7 +135,7 @@ async function mount(path: string) {
 
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })}
     >
       <SyncProvider client={client}>
         <RouterProvider router={router} />
@@ -691,6 +691,27 @@ describe('a supplier', () => {
       await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
     ).toBeTruthy()
     expect(table.isConnected).toBe(true)
+  })
+
+  it('reads the markup again for whoever left the page after its answer got lost (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/markup$/
+    const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, standing(2200))
+    serverSays('PUT', path, { message: 'Gerade nicht.' }, 502)
+    // What was just read counts for a while, as in the application.
+    await mount('/lieferanten/s-1', 30_000)
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+    serverSays('GET', path, standing(3000))
+    await act(() => router.navigate({ to: '/lieferanten' }))
+    await act(() => router.navigate({ to: '/lieferanten/s-1' }))
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
   })
 
   it('says why the markup stays locked where reading it again fails, and offers to (#1522)', async () => {

@@ -247,6 +247,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     setRefusal(null)
   }
 
+  /** Left or ended, a deadline has nothing to say any more of what went wrong with it before. */
+  const settled = (id: string | null) => {
+    setRefusal((before) => (before?.deadline.id === id ? null : before))
+  }
+
   const unseen =
     refusal !== null && !rows.some((row) => row.id === refusal.deadline.id) ? refusal : null
   const opened = rows.find((row) => row.id === editing) ?? null
@@ -365,6 +370,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               }}
               onRefused={setRefusal}
               onClose={() => {
+                settled(opened.id)
                 setEditing(null)
               }}
             />
@@ -374,6 +380,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
             : props.ownDone?.dialog(ending, {
                 onDone: () => {
                   refresh()
+                  settled(ending.id)
                   setEditing((id) => (id === ending.id ? null : id))
                 },
                 // Only itself: an answer that comes late finds another one open by then.
@@ -394,7 +401,13 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               rows={rows}
               empty={rows.length === 0 && !narrowed ? status : null}
               selected={editing}
-              onEdit={setEditing}
+              onEdit={(id) => {
+                if (id !== editing) {
+                  settled(editing)
+                }
+
+                setEditing(id)
+              }}
               onEnd={setEnding}
               onRefused={setRefusal}
               props={props}

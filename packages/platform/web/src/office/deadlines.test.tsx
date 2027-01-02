@@ -1,4 +1,9 @@
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
@@ -885,6 +890,58 @@ describe('the list of deadlines', () => {
       expect(screen.queryByLabelText('Vorlauf in Tagen')).toBeNull()
     })
     expect((await screen.findByRole('alert')).textContent).toMatch(/P-0042.*: Gerade nicht\.$/)
+  })
+
+  it.each([
+    ['its card was closed', 'Abbrechen'],
+    ['another one was opened', 'Frist zu P-0043 ändern'],
+    ['it was ended by its own record', 'Unterschrift'],
+  ])('says nothing any more of a lost save once %s (opengewerk#1522)', async (_, button) => {
+    const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 }), other]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list(undefined, {
+      applies: (deadline) => deadline.id === 'd-1',
+      label: 'Unterschrift',
+      dialog: (_deadline, on) => (
+        <button
+          type="button"
+          onClick={() => {
+            on.onDone()
+            on.onClose()
+          }}
+        >
+          Unterschrieben
+        </button>
+      ),
+    })
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+
+    // It leaves the list later, signed here or ended by a colleague.
+    const before = asked(firstPage)
+
+    server.answer('GET', firstPage, aPage([other]))
+    await user.click(screen.getAllByRole('button', { name: button })[0]!)
+
+    if (button === 'Unterschrift') {
+      await user.click(screen.getByRole('button', { name: 'Unterschrieben' }))
+    } else {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    }
+
+    await waitFor(() => {
+      expect(asked(firstPage)).toBeGreaterThan(before)
+      expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+    })
+    expect(screen.queryByText(/Gerade nicht/)).toBeNull()
   })
 
   it('offers no lead on the card of a kind that waits for its day (opengewerk#1335)', async () => {
