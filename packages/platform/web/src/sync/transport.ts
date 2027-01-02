@@ -447,6 +447,10 @@ export function isOtherAccount(error: unknown): boolean {
  * (opengewerk#1532). One of them may still be on its way and would overtake
  * the next change, and write what nobody wants any more. Every request names
  * them until the server has said that they can do nothing any more.
+ *
+ * They are those of whoever is signed in. Where somebody else signs in on the
+ * same page they are forgotten: signing out has ended the session they came
+ * with, and a late one is turned away with it.
  */
 const givenUp = new Set<string>()
 
@@ -524,8 +528,9 @@ export const answerWithinMs = 60_000
 export interface Asked extends RequestInit {
   /**
    * For a change the server may rightly work on for longer than
-   * `answerWithinMs`: an import, a question to a mail server. A file on its way
-   * there needs no word; it waits without an end as well.
+   * `answerWithinMs`, or that is long on its way: an import, a mail that goes
+   * out before the answer, the outbox. A file on its way there needs no word;
+   * it waits without an end as well.
    */
   readonly patient?: boolean
 }
@@ -724,6 +729,8 @@ export const httpTransport: SyncTransport = {
   /** The operations at `POST /sync`, with the person they wait for in the body and the header. */
   async push(deviceId, operations, account) {
     const answer = await request<{ receipts: readonly OperationReceipt[] }>('/sync', {
+      // Up to a megabyte, over whatever line there is where somebody works.
+      patient: true,
       method: 'POST',
       headers: accountHeader(account),
       body: JSON.stringify({

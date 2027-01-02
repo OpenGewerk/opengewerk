@@ -61,7 +61,8 @@ describe('the changes a page has given up', () => {
       void changes.giveUp('mia', [change])
     }
 
-    expect(status(() => changes.begin('mia', late[0]!, '/customers/1'))).toBe(200)
+    expect(status(() => changes.begin('mia', late[1]!, '/customers/1'))).toBe(200)
+    expect(status(() => changes.begin('mia', late[2]!, '/customers/1'))).toBe(409)
     expect(status(() => changes.begin('mia', late[201]!, '/customers/1'))).toBe(409)
   })
 
@@ -116,6 +117,32 @@ describe('the changes a page has given up', () => {
     // Counted from the first time, so this one does not wait another ten minutes.
     expect(await changes.giveUp('mia', [slow])).toEqual([])
     void first
+  })
+
+  it('are waited for each for its own time, whatever else has run for long', async () => {
+    const { changes, clock } = changesAt(200)
+    const [old, recent] = [newId<'change'>(), newId<'change'>()]
+
+    changes.begin('mia', old, '/imports')
+    await changes.giveUp('mia', [old])
+    clock.now += 30_000
+
+    const end = changes.begin('mia', recent, '/customers/1')
+
+    setTimeout(end, 50)
+    expect(await changes.giveUp('mia', [old, recent])).toEqual([recent])
+  })
+
+  it('are not waited for where every request that carries them could be stopped', async () => {
+    const { changes } = changesAt()
+    const [stopped, half] = [newId<'change'>(), newId<'change'>()]
+
+    changes.begin('mia', stopped, '/sync', () => true)
+    changes.begin('mia', half, '/sync', () => true)
+    changes.begin('mia', half, '/sync', () => false)
+
+    expect(await changes.giveUp('mia', [stopped], '/sync')).toEqual([stopped])
+    expect(await refusalOf(changes.giveUp('mia', [half], '/sync'))).toBe(503)
   })
 })
 

@@ -1,4 +1,5 @@
-import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common'
+import { BadRequestException, ConflictException, HttpException, HttpStatus } from '@nestjs/common'
+import { changeGivenUp } from '@opengewerk/platform-domain'
 import type { Request } from 'express'
 
 import { bodyBytesOf } from './body-bytes.js'
@@ -63,6 +64,34 @@ export const bodyTooSlow = 'Die Daten kamen zu langsam an und wurden nicht angen
 
 /** The sentence for a body whose sender broke off. */
 export const bodyBrokenOff = 'Die Daten kamen nicht vollständig an und wurden nicht angenommen.'
+
+/** The refusal of a change that arrives after its page has given it up (`LostChanges`). */
+export function lateChange(): ConflictException {
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    code: changeGivenUp,
+    message: 'Diese Änderung kam zu spät an und gilt nicht mehr.',
+  })
+}
+
+/** The requests whose body is still coming in, and whether their page has given them up since. */
+const comingIn = new WeakMap<object, { givenUp: boolean }>()
+
+/**
+ * Gives up a request whose body is still coming in, as on a line that went
+ * dead halfway: its route has not begun, and should the rest arrive after
+ * all it is refused (`lateChange`). Returns whether it was one of those.
+ */
+export function giveUpBody(request: object): boolean {
+  const body = comingIn.get(request)
+
+  if (body === undefined) {
+    return false
+  }
+
+  body.givenUp = true
+  return true
+}
 
 function refused(message: string): HttpException {
   return new HttpException(
@@ -140,6 +169,7 @@ class BodyReads {
    * @throws HttpException 429 when too much is being read already, or the account waits
    * @throws HttpException 408 when the body came too slowly
    * @throws BadRequestException when its sender broke off
+   * @throws ConflictException when its page gave the change up before it was in
    */
   read(request: Request, most: number, holder?: BodyHolder): Promise<Buffer | null> {
     return this.holding(request, most, (body) => Promise.resolve(body), holder)
@@ -227,7 +257,10 @@ class BodyReads {
     this.byAccount.add(account, charge)
 
     try {
+      const reading = { givenUp: false }
       let body: Buffer | null
+
+      comingIn.set(request, reading)
 
       try {
         body =
@@ -242,6 +275,12 @@ class BodyReads {
         this.cutAt.set(account, performance.now())
 
         throw error
+      } finally {
+        comingIn.delete(request)
+      }
+
+      if (reading.givenUp) {
+        throw lateChange()
       }
 
       return await use(body)

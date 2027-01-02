@@ -1,7 +1,10 @@
 import type { INestApplication } from '@nestjs/common'
+import type { NestExpressApplication } from '@nestjs/platform-express'
 import { Test } from '@nestjs/testing'
 import { changeGivenUp, changeHeader, givenUpHeader } from '@opengewerk/domain'
-import { Database, newId } from '@opengewerk/platform-server'
+import { Database, newId, readJsonBodiesOnly } from '@opengewerk/platform-server'
+import { request as open } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -36,7 +39,11 @@ beforeAll(async () => {
     imports: [ApiModule.create(database, identities)],
   }).compile()
 
-  app = built.createNestApplication()
+  // The outbox is read by its route, as on an instance.
+  const application = built.createNestApplication<NestExpressApplication>({ bodyParser: false })
+
+  readJsonBodiesOnly(application)
+  app = application
   await app.listen(0, '127.0.0.1')
 })
 
@@ -153,6 +160,59 @@ describe('a change whose answer got lost', () => {
     } finally {
       holder.release()
     }
+  })
+
+  it('holds up no outbox while it is still on its way, and is refused should the rest arrive', async () => {
+    const lost = newId<'change'>()
+    const outbox = JSON.stringify({ deviceId: newId<'device'>(), operations: [] })
+    const headers = {
+      'x-test-identity': office,
+      'Content-Type': 'application/json',
+    }
+    let first: { status: number | undefined; body: string } | undefined
+    const sending = open({
+      port: (app.getHttpServer().address() as AddressInfo).port,
+      host: '127.0.0.1',
+      path: '/sync',
+      method: 'POST',
+      headers: { ...headers, 'Content-Length': outbox.length, [changeHeader]: lost },
+    })
+    const answered = new Promise<void>((resolve, reject) => {
+      sending.on('error', reject)
+      sending.on('response', (response) => {
+        let body = ''
+
+        response.setEncoding('utf8')
+        response.on('data', (part: string) => (body += part))
+        response.on('end', () => {
+          first = { status: response.statusCode, body }
+          resolve()
+        })
+      })
+    })
+
+    sending.write(outbox.slice(0, 10))
+    // Long enough for its route to begin reading.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    const asked = performance.now()
+
+    await request(app.getHttpServer())
+      .post('/sync')
+      .set(headers)
+      .set(changeHeader, newId<'change'>())
+      .set(givenUpHeader, lost)
+      .send(outbox)
+      .expect(({ status, headers }) => {
+        expect(status).toBeLessThan(300)
+        expect(headers[givenUpHeader]).toBe(lost)
+      })
+    expect(performance.now() - asked).toBeLessThan(5000)
+
+    sending.end(outbox.slice(10))
+    await answered
+    expect(first?.status).toBe(409)
+    expect((JSON.parse(first?.body ?? '{}') as { code: string }).code).toBe(changeGivenUp)
   })
 
   it('of another account is nobody else’s to give up', async () => {

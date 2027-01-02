@@ -113,8 +113,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   geladene Seite: Sie weiß nicht mehr, was vorher ohne Antwort blieb.
 - Kommt auf eine Änderung eine Minute lang keine Antwort, hört die Seite auf zu warten (#1537). Warum: Bei einer
   hängenden Verbindung blieb ein Dialog, der gerade speichert, minutenlang gesperrt, und nach dem Neuladen war die
-  Eingabe weg. Ohne diese Grenze laufen weiter: Dateien, Importe, das Löschen nach der Aufbewahrungsfrist, der Vergleich
-  der Verfahrensdokumentation und alles, was erst einen Mailserver fragt.
+  Eingabe weg. Ohne diese Grenze laufen weiter: Dateien, der Abgleich eines Geräts, Importe, das Löschen nach der
+  Aufbewahrungsfrist, der Vergleich der Verfahrensdokumentation, der Push-Test und alles, was erst einen Mailserver
+  fragt.
 - Nach der Rücknahme einer Migration läuft das nächste Update wieder durch (#1525). Warum: Bei 39 Migrationen brach es
   ab, weil die Rücknahme einen Datenbanktyp dem Superuser überließ oder einen neuen Wert darin stehen ließ. Betroffen
   war nur, wer von Hand auf eine ältere Fassung zurückging; Daten gingen dabei nicht verloren. Nimmt

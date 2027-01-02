@@ -79,6 +79,7 @@ export function setOccasion(occasion: string, on: boolean): Promise<readonly Pus
 
 export function sendTestPush(): Promise<{ readonly sent: number; readonly failed: number }> {
   return request<{ readonly sent: number; readonly failed: number }>('/push/test', {
+    patient: true,
     method: 'POST',
   })
 }

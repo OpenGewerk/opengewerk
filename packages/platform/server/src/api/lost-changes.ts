@@ -1,21 +1,16 @@
 import {
   type CallHandler,
-  ConflictException,
   type ExecutionContext,
   Injectable,
   type NestInterceptor,
   ServiceUnavailableException,
 } from '@nestjs/common'
-import {
-  changeGivenUp,
-  changeHeader,
-  givenUpHeader,
-  mostGivenUp,
-} from '@opengewerk/platform-domain'
+import { changeHeader, givenUpHeader, mostGivenUp } from '@opengewerk/platform-domain'
 import type { Request, Response } from 'express'
 import { finalize, type Observable } from 'rxjs'
 
 import { isUuid } from '../database/identifier.js'
+import { giveUpBody, lateChange } from './body-reads.js'
 import { identityProperty, type RequestWithIdentity, userProperty } from './identity.js'
 
 /** How long the next request waits for a change the page has given up, counted once per change. */
@@ -25,14 +20,20 @@ const refusedForMs = 60 * 60 * 1000
 /** How many given up changes are kept per account; the oldest goes first. */
 const keptPerAccount = 200
 
+/** Gives a request up that has not begun to change anything; false for one that may have. */
+type GiveUp = () => boolean
+
 interface RunningChange {
   readonly id: string
   readonly address: string
   readonly ended: Promise<void>
   /** When a page first said that it had given this change up. */
   givenUpAt?: number
-  /** How many requests carry it: a browser or a proxy may send one a second time. */
-  requests: number
+  /**
+   * The requests that carry it: a browser or a proxy may send one a second
+   * time. Each gives itself up where it can, and says whether it could.
+   */
+  readonly requests: Set<GiveUp>
   readonly end: () => void
 }
 
@@ -75,20 +76,23 @@ export class LostChanges {
 
       const found = this.running.get(keyOf(account, change))
 
-      if (found === undefined) {
+      // One whose body is still coming in writes nothing any more: nothing to wait for.
+      if (found === undefined || [...found.requests].map((stop) => stop()).every(Boolean)) {
         return []
       }
 
       found.givenUpAt ??= this.now()
-      return [found]
+      return [{ change: found, until: found.givenUpAt + this.patienceMs }]
     })
 
-    if (running.length === 0) {
-      return changes
-    }
-
-    const first = Math.min(...running.map((change) => change.givenUpAt ?? this.now()))
-    const overtaking = await stillRunning(running, first + this.patienceMs - this.now())
+    // Each for its own time, so that one that has run for long takes none from a newer one.
+    const waited = await Promise.all(
+      running.map(async ({ change, until }) => ({
+        change,
+        ended: await endsWithin(change, until - this.now()),
+      })),
+    )
+    const overtaking = waited.filter(({ ended }) => !ended).map(({ change }) => change)
 
     if (overtaking.some((change) => change.address === changing)) {
       throw new ServiceUnavailableException(
@@ -100,25 +104,29 @@ export class LostChanges {
   }
 
   /** Lets a change run and returns what says that it has ended, or refuses one that was given up. */
-  begin(account: string, change: string, address: string): () => void {
+  begin(
+    account: string,
+    change: string,
+    address: string,
+    giveUp: GiveUp = () => false,
+  ): () => void {
     if ((this.refused.get(account)?.get(change) ?? 0) > this.now()) {
-      throw new ConflictException({
-        statusCode: 409,
-        code: changeGivenUp,
-        message: 'Diese Änderung kam zu spät an und gilt nicht mehr.',
-      })
+      throw lateChange()
     }
 
     const key = keyOf(account, change)
     const running = this.running.get(key) ?? started(change, address)
 
-    running.requests += 1
+    // A function of its own for each request, so that the same one counts twice.
+    const request = () => giveUp()
+
+    running.requests.add(request)
     this.running.set(key, running)
 
     return () => {
-      running.requests -= 1
+      running.requests.delete(request)
 
-      if (running.requests === 0) {
+      if (running.requests.size === 0) {
         this.running.delete(key)
         running.end()
       }
@@ -128,6 +136,11 @@ export class LostChanges {
   /** Takes this change no more should it arrive, for as long as that is kept. */
   refuse(account: string, change: string): void {
     const now = this.now()
+    const own = this.refused.get(account) ?? new Map<string, number>()
+
+    own.delete(change)
+    own.set(change, now + refusedForMs)
+    this.refused.set(account, own)
 
     for (const [other, kept] of this.refused) {
       for (const [id, until] of kept) {
@@ -143,12 +156,6 @@ export class LostChanges {
         this.refused.delete(other)
       }
     }
-
-    const kept = this.refused.get(account) ?? new Map<string, number>()
-
-    kept.delete(change)
-    kept.set(change, now + refusedForMs)
-    this.refused.set(account, kept)
   }
 }
 
@@ -158,34 +165,28 @@ function started(id: string, address: string): RunningChange {
     end = resolve
   })
 
-  return { id, address, ended, requests: 0, end }
+  return { id, address, ended, requests: new Set(), end }
 }
 
 function keyOf(account: string, change: string): string {
   return `${account} ${change}`
 }
 
-/** Waits until all of these have ended, no longer than this, and returns those that have not. */
-async function stillRunning(
-  changes: readonly RunningChange[],
-  waitMs: number,
-): Promise<readonly RunningChange[]> {
-  const left = new Set(changes)
-  const ended = Promise.all(
-    changes.map(async (change) => {
-      await change.ended
-      left.delete(change)
-    }),
-  )
+/** Waits until this one has ended, no longer than that, and says whether it has. */
+async function endsWithin(change: RunningChange, waitMs: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined
-  const tired = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, Math.max(waitMs, 0))
+  const tired = new Promise<false>((resolve) => {
+    timer = setTimeout(
+      () => {
+        resolve(false)
+      },
+      Math.max(waitMs, 0),
+    )
   })
+  const ended = await Promise.race([change.ended.then(() => true), tired])
 
-  await Promise.race([ended, tired])
   clearTimeout(timer)
-
-  return [...left]
+  return ended
 }
 
 const changing = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -245,7 +246,7 @@ export class LostChangeInterceptor implements NestInterceptor {
       return next.handle()
     }
 
-    const ended = this.changes.begin(account, change, address)
+    const ended = this.changes.begin(account, change, address, () => giveUpBody(request))
 
     return next.handle().pipe(finalize(ended))
   }
