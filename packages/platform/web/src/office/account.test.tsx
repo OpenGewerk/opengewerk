@@ -264,6 +264,41 @@ describe('the own details on the account screen', () => {
     expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'Mia@nord.example.de' }])
   })
 
+  it('are read again where the answer got lost, as the change may stand there (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'Gerade nicht.' }, 502)
+    await account()
+
+    const details = card('Eigene Angaben')
+
+    await details.findByDisplayValue('Mia Mitglied')
+    await userEvent.clear(details.getByLabelText('E-Mail'))
+    await userEvent.type(details.getByLabelText('E-Mail'), 'mia.neu@nord.example.de')
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+    const confirming = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+
+    await userEvent.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    // It came through all the same, and waits for its link.
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    await userEvent.click(confirming.getByRole('button', { name: 'Weiter' }))
+
+    expect((await details.findByRole('status')).textContent).toContain(
+      'Neue Adresse mia.neu@nord.example.de wartet auf Bestätigung',
+    )
+
+    await waitFor(() => {
+      const asked = server.heard.map((call) => `${call.method} ${call.path}`)
+
+      expect(asked.slice(asked.indexOf('PATCH /auth/account'))).toContain(
+        'GET /api/auth/get-session',
+      )
+    })
+  })
+
   it('send nothing set back where the server refused it (opengewerk#1522)', async () => {
     server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
     server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)

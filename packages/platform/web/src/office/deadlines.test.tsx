@@ -760,6 +760,36 @@ describe('the list of deadlines', () => {
     })
   })
 
+  it.each([
+    ['sends the person set back again where the answer got lost', 503, ['u-1', null]],
+    ['has nothing to send for the person set back after a refusal', 422, ['u-1']],
+  ])('%s (opengewerk#1522)', async (_, status, people) => {
+    server.answer('GET', firstPage, aPage([aDeadline()]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, status)
+    list()
+
+    const user = userEvent.setup()
+    const person = () => screen.getByLabelText<HTMLSelectElement>('Verantwortlich')
+    const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await waitFor(() => {
+      expect([...person().options].map((option) => option.value)).toContain('u-1')
+    })
+    await user.selectOptions(person(), 'u-1')
+    await user.click(save())
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    server.answer('PATCH', '/deadlines/d-1', aDeadline())
+    await user.selectOptions(person(), '')
+    expect(save().disabled).toBe(people.length === 1)
+    await user.click(save())
+    await waitFor(() => {
+      expect(
+        server.heard.filter((call) => call.method === 'PATCH').map((call) => call.body),
+      ).toEqual(people.map((responsibleUserId) => ({ responsibleUserId })))
+    })
+  })
+
   it('opens the card again with what came through where the answer got lost (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
     server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)

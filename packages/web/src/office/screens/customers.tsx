@@ -1480,6 +1480,9 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
           client.doubt(form, ['objectionNoticeAddress'])
 
           if (!noticeTouched) {
+            setTrouble(
+              `${refusalFor(result)} Ob die Bestätigung zum Widerspruchsrecht noch gilt, ist offen. Soll sie gelten, setze den Haken neu.`,
+            )
             setDraft((current) =>
               current.noticeUses === usesAtStart
                 ? { ...current, objectionNoticeAddress: '' }

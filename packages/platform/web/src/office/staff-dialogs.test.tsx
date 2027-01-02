@@ -1187,6 +1187,22 @@ describe('the access of somebody', () => {
       expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
     })
 
+    it('sends a name set back only once, where the role behind it fails', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, typed('Name', 'Mo'))
+
+      server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 502)
+      await typed('Name', max.name)(dialog)
+      await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Gerade nicht.')).toBeTruthy()
+      server.answer('PATCH', '/staff/u-2', {})
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ name: 'Mo' }, { name: max.name }])
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(2)
+    })
+
     it('sends nothing set back where the server refused it', async () => {
       const { person, dialog } = await afterLosing('/staff/u-2/account', 409, typed('Name', 'Mo'))
 

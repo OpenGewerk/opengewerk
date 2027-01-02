@@ -788,7 +788,9 @@ describe('the reminders of a customer (#316)', () => {
       await user.type(email, 'x')
       server.patch = () => Promise.reject(new TypeError('Failed to fetch'))
       await save()
-      expect(await screen.findByRole('alert')).toBeTruthy()
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        'Soll sie gelten, setze den Haken neu.',
+      )
 
       server.patch = through
       await user.type(email, '{Backspace}')
