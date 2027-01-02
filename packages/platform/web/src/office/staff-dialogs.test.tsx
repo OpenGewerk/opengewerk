@@ -1762,9 +1762,10 @@ describe('the access of somebody', () => {
         await save(person, dialog)
         await untilClosed()
         // Its own one may wait all the same, and is taken back with the save.
-        expect(sent('DELETE', '/staff/u-2/account/address')).toHaveLength(
-          waits === 'm.neu@nord.example.de' ? 1 : 2,
-        )
+        expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+          { addresses: [waits] },
+          ...(waits === 'm.neu@nord.example.de' ? [] : [{ addresses: ['m.neu@nord.example.de'] }]),
+        ])
       },
     )
 
