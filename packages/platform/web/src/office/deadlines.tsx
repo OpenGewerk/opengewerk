@@ -198,8 +198,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // moved to a later day, the deadline may be behind what is loaded, and the
   // refusal would go with it and look like a success.
   const [refusal, setRefusal] = useState<Refusal<View> | null>(null)
-  // The same from the card, which has something to say only while it is open.
-  const [cardRefusal, setCardRefusal] = useState<Refusal<View> | null>(null)
+  // A save on the card whose answer got lost, which says something only while that is open.
+  const [lost, setLost] = useState<Refusal<View> | null>(null)
   const refresh = useRefresh(props.afterChange)
   const wanted = useDeferredValue(search.trim())
   const { people } = props.usePeople()
@@ -249,10 +249,20 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     setRefusal(null)
   }
 
-  // From the card only of the deadline it is open for: left or ended, that has nothing to
-  // say any more, also where its answer gets lost only after that.
+  const onRefused = (refused: Refusal<View> | null) => {
+    setRefusal(refused)
+    setLost(null)
+  }
+  /** What the card said before it was left has been read. What comes after that has not. */
+  const readOn = (id: string | null) => {
+    const others = (before: Refusal<View> | null) => (before?.deadline.id === id ? null : before)
+
+    setRefusal(others)
+    setLost(others)
+  }
+
   const unseen =
-    [refusal, cardRefusal?.deadline.id === editing ? cardRefusal : null].find(
+    [refusal, lost?.deadline.id === editing ? lost : null].find(
       (each) => each !== null && !rows.some((row) => row.id === each.deadline.id),
     ) ?? null
   const opened = rows.find((row) => row.id === editing) ?? null
@@ -291,7 +301,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onChange={(event) => {
                 setSearch(event.target.value)
                 setRefusal(null)
-                setCardRefusal(null)
+                setLost(null)
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -370,15 +380,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onEnd={() => {
                 setEnding(opened)
               }}
-              onRefused={(refused) => {
-                setCardRefusal(refused)
-
-                if (refused === null) {
-                  setRefusal(null)
-                }
-              }}
+              onRefused={onRefused}
+              onLost={setLost}
               // Only itself: an answer that comes late finds another one open by then.
               onClose={() => {
+                readOn(opened.id)
                 setEditing((id) => (id === opened.id ? null : id))
               }}
             />
@@ -410,19 +416,13 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               selected={editing}
               onEdit={(id) => {
                 if (id !== editing) {
-                  setCardRefusal(null)
+                  readOn(editing)
                 }
 
                 setEditing(id)
               }}
               onEnd={setEnding}
-              onRefused={(refused) => {
-                setRefusal(refused)
-
-                if (refused === null) {
-                  setCardRefusal(null)
-                }
-              }}
+              onRefused={onRefused}
               props={props}
               footer={
                 first?.total === null && !pages.hasNextPage ? null : (
@@ -686,8 +686,9 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
 
       setTrouble(said)
       onRefused({ deadline, said })
-      // Refused, the deadline is another one than the list shows.
-      reread()
+      // Refused, the deadline is another one than the list shows. Without an answer
+      // it may be done all the same, and with it what the application keeps beside it.
+      ;(isRefusedForGood(error) ? reread : refresh)()
     },
   })
 
@@ -780,6 +781,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   props,
   onEnd,
   onRefused,
+  onLost,
   onClose,
 }: {
   readonly deadline: View
@@ -787,6 +789,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   readonly props: DeadlineListProps<View, Kind>
   readonly onEnd: () => void
   readonly onRefused: (refusal: Refusal<View> | null) => void
+  /** A save whose answer got lost, which is of no interest once the card is left. */
+  readonly onLost: (refusal: Refusal<View>) => void
   readonly onClose: () => void
 }) {
   const refresh = useRefresh(props.afterChange)
@@ -841,8 +845,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         // It may have come through, and the list behind the card then says so.
         // With another person it can leave a list of the one from before, and
         // the card with it: the list says then what went wrong.
-        onRefused({ deadline, said })
-        reread()
+        onLost({ deadline, said })
+        refresh()
       }
     },
   })
@@ -861,8 +865,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
       setTrouble(said)
       onRefused({ deadline, said })
       // Due on another day by now: the card shows that day, and a second try
-      // is for it and not for the old one again.
-      reread()
+      // is for it and not for the old one again. Without an answer it may be done.
+      ;(isRefusedForGood(error) ? reread : refresh)()
     },
   })
 

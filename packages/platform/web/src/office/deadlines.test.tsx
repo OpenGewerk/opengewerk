@@ -892,20 +892,23 @@ describe('the list of deadlines', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/P-0042.*: Gerade nicht\.$/)
   })
 
-  it.each([
-    ['its card was closed', 'Abbrechen'],
-    ['another one was opened', 'Frist zu P-0043 ändern'],
-    ['its card was opened anew', 'Frist zu P-0043 ändern', 'Frist zu Paket P-0042 ändern'],
-    ['it was ended by its own record', 'Unterschrift'],
-  ])(
-    'says nothing any more of a lost save once %s (opengewerk#1522)',
-    async (_, button, then = '') => {
+  describe.each([
+    ['lost save', 'PATCH', '/deadlines/d-1', 503, 'Speichern'],
+    ['refusal', 'POST', '/deadlines/d-1/done', 409, 'Als erledigt markieren'],
+  ] as const)('read on the card, a %s', (_, method, path, status, press) => {
+    it.each([
+      ['its card was closed', 'Abbrechen'],
+      ['another one was opened', 'Frist zu P-0043 ändern'],
+      ['its card was opened anew', 'Frist zu P-0043 ändern', 'Frist zu Paket P-0042 ändern'],
+      ...(method === 'PATCH' ? [['it was ended by its own record', 'Unterschrift']] : []),
+    ])('says nothing any more once %s (opengewerk#1522)', async (_, button, then = '') => {
       const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
 
       server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 }), other]))
-      server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+      server.answer(method, path, { message: 'Gerade nicht.' }, status)
       list(undefined, {
-        applies: (deadline) => deadline.id === 'd-1',
+        // Such a deadline is ended only by its record, and its card offers nothing else.
+        applies: (deadline) => deadline.id === 'd-1' && button === 'Unterschrift',
         label: 'Unterschrift',
         dialog: (_deadline, on) => (
           <button
@@ -924,7 +927,7 @@ describe('the list of deadlines', () => {
 
       await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
       await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
-      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await user.click(screen.getByRole('button', { name: press }))
       await screen.findByText('Gerade nicht.')
 
       // It leaves the list later, signed here or ended by a colleague.
@@ -949,6 +952,73 @@ describe('the list of deadlines', () => {
         expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
       })
       expect(screen.queryByText(/Gerade nicht/)).toBeNull()
+    })
+
+    it.each([
+      ['its card was closed', 'Abbrechen'],
+      ['another one was opened', 'Frist zu P-0043 ändern'],
+    ])('still says that a deadline was refused once %s before the answer', async (_, button) => {
+      const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+
+      server.answer('GET', firstPage, aPage([aDeadline(), other]))
+      server.answer('POST', '/deadlines/d-1/done', { message: 'Die Frist ist jetzt später.' }, 409)
+      list()
+
+      const user = userEvent.setup()
+
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+
+      const answered = globalThis.fetch
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          await held
+        }
+
+        return answered(path, init)
+      })
+      await user.click(screen.getByRole('button', { name: 'Als erledigt markieren' }))
+      await user.click(screen.getAllByRole('button', { name: button })[0]!)
+      // It is due later by now, and behind what is loaded.
+      server.answer('GET', firstPage, aPage([other], 2, true))
+      release()
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        'Die Frist ist jetzt später.',
+      )
+      expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+    })
+  })
+
+  it.each([
+    ['saving it', 'PATCH', '/deadlines/d-1', true, 'Speichern'],
+    ['ending it on its card', 'POST', '/deadlines/d-1/done', true, 'Als erledigt markieren'],
+    ['ending it in its row', 'POST', '/deadlines/d-1/done', false, 'Erledigt'],
+  ] as const)(
+    'tells the application too where the answer to %s got lost (opengewerk#1522)',
+    async (_, method, path, onCard, button) => {
+      server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+      server.answer(method, path, { message: 'Gerade nicht.' }, 503)
+      list()
+
+      const user = userEvent.setup()
+      const change = await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' })
+
+      if (onCard) {
+        await user.click(change)
+        await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+      }
+
+      await user.click(
+        within(onCard ? document.body : screen.getByRole('table')).getByRole('button', {
+          name: button,
+        }),
+      )
+      await screen.findByText(/Gerade nicht/)
+      expect(afterChange).toHaveBeenCalledOnce()
     },
   )
 
