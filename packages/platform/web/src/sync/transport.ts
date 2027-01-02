@@ -493,14 +493,18 @@ async function send(path: string, init: RequestInit, change?: string): Promise<R
     throw error
   }
 
-  // A proxy that got no answer, or a server on its way down: nobody knows
-  // what became of it, as with a lost connection.
-  if (response.status > 500) {
-    giveUp(change)
+  // First what is settled, so that nothing still open goes to make room for it.
+  const settled = (response.headers.get(givenUpHeader) ?? '').split(',')
+
+  for (const id of settled) {
+    givenUp.delete(id)
   }
 
-  for (const settled of (response.headers.get(givenUpHeader) ?? '').split(',')) {
-    givenUp.delete(settled)
+  // A proxy that got no answer, or a server on its way down: nobody knows what
+  // became of it, as with a lost connection. Not where the server says that it
+  // never began, as another one to the same address was still running.
+  if (response.status > 500 && !(change !== undefined && settled.includes(change))) {
+    giveUp(change)
   }
 
   return response
@@ -563,13 +567,14 @@ export async function requestFile(
   method: 'GET' | 'POST' = 'GET',
 ): Promise<RequestedFile> {
   const askedAt = accountChanges
-  const response = await fetch(path, {
+  const sent: RequestInit = {
     method,
     credentials: 'include',
     // Past the HTTP cache, as every request (`request`).
     cache: 'no-store',
     headers: { Accept: `${accept}, application/json`, ...workingInHeaders() },
-  })
+  }
+  const response = await send(path, sent, isChange(sent) ? uuidv7() : undefined)
 
   if (!response.ok) {
     throw stillRefused(askedAt, await refusal(response))

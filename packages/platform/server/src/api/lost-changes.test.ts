@@ -1,6 +1,6 @@
 import { type CallHandler, type ExecutionContext, HttpException } from '@nestjs/common'
 import { changeHeader, givenUpHeader } from '@opengewerk/platform-domain'
-import { lastValueFrom, type Observable, of, throwError } from 'rxjs'
+import { lastValueFrom, NEVER, type Observable, of, throwError } from 'rxjs'
 import { describe, expect, it } from 'vitest'
 
 import { newId } from '../database/identifier.js'
@@ -82,6 +82,17 @@ describe('the changes a page has given up', () => {
     expect(await changes.giveUp('mia', [slow], '/customers/1')).toEqual([slow])
   })
 
+  it('run until the last request that carries them has ended', async () => {
+    const { changes } = changesAt()
+    const twice = newId<'change'>()
+    const [first, second] = [1, 2].map(() => changes.begin('mia', twice, '/customers/1'))
+
+    first?.()
+    expect(await refusalOf(changes.giveUp('mia', [twice], '/customers/1'))).toBe(503)
+    second?.()
+    expect(await changes.giveUp('mia', [twice], '/customers/1')).toEqual([twice])
+  })
+
   it('are waited for once and not by every request anew', async () => {
     const { changes, clock } = changesAt(10 * minute)
     const slow = newId<'change'>()
@@ -151,6 +162,18 @@ describe('the interceptor of lost changes', () => {
       settled: late,
     })
     expect((await through(interceptor, { userId: 'mia', change: late })).code).toBe(409)
+  })
+
+  it('says of a change it held off that it never began', async () => {
+    const interceptor = made()
+    const [slow, next] = [newId<'change'>(), newId<'change'>()]
+
+    void through(interceptor, { userId: 'mia', change: slow, answer: NEVER })
+
+    expect(await through(interceptor, { userId: 'mia', change: next, givenUp: slow })).toEqual({
+      code: 503,
+      settled: next,
+    })
   })
 
   it('ends a change that failed, so that the next one does not wait for it', async () => {

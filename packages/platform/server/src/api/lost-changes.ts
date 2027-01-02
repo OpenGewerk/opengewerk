@@ -31,6 +31,9 @@ interface RunningChange {
   readonly ended: Promise<void>
   /** When a page first said that it had given this change up. */
   givenUpAt?: number
+  /** How many requests carry it: a browser or a proxy may send one a second time. */
+  requests: number
+  readonly end: () => void
 }
 
 /**
@@ -105,16 +108,18 @@ export class LostChanges {
     }
 
     const key = keyOf(account, change)
-    let end: () => void = () => undefined
-    const ended = new Promise<void>((resolve) => {
-      end = resolve
-    })
+    const running = this.running.get(key) ?? started(change, address)
 
-    this.running.set(key, { id: change, address, ended })
+    running.requests += 1
+    this.running.set(key, running)
 
     return () => {
-      this.running.delete(key)
-      end()
+      running.requests -= 1
+
+      if (running.requests === 0) {
+        this.running.delete(key)
+        running.end()
+      }
     }
   }
 
@@ -142,6 +147,15 @@ export class LostChanges {
     kept.set(change, now + refusedForMs)
     this.refused.set(account, kept)
   }
+}
+
+function started(id: string, address: string): RunningChange {
+  let end: () => void = () => undefined
+  const ended = new Promise<void>((resolve) => {
+    end = resolve
+  })
+
+  return { id, address, ended, requests: 0, end }
 }
 
 function keyOf(account: string, change: string): string {
@@ -201,13 +215,22 @@ export class LostChangeInterceptor implements NestInterceptor {
       .map((id) => id.trim())
       .filter((id) => isUuid(id))
 
-    if (givenUp.length > 0) {
-      const settled = await this.changes.giveUp(account, givenUp, address)
-
-      http.getResponse<Response>().setHeader(givenUpHeader, settled.join(','))
-    }
-
     const change = request.header(changeHeader)
+
+    if (givenUp.length > 0) {
+      const say = (settled: readonly string[]) =>
+        http.getResponse<Response>().setHeader(givenUpHeader, settled.join(','))
+
+      try {
+        say(await this.changes.giveUp(account, givenUp, address))
+      } catch (error) {
+        // Refused before it began, so there is nothing open about this one. The page would
+        // otherwise count it among those without an answer, and attempt after attempt would
+        // push out the one that still runs.
+        say(isUuid(change) ? [change] : [])
+        throw error
+      }
+    }
 
     if (address === undefined || !isUuid(change)) {
       return next.handle()

@@ -514,6 +514,42 @@ describe('a change nobody answered', () => {
     expect(sent[3]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
   })
 
+  it('is not pushed out by attempts the server held off, however many', async () => {
+    answer = lost
+
+    for (let n = 0; n < mostGivenUp; n += 1) {
+      await save()
+    }
+
+    const open = sent.map((headers) => headers[changeHeader])
+
+    // What the server says while one of them still runs: this one never began.
+    answer = () =>
+      Promise.resolve(
+        new Response('{}', {
+          status: 503,
+          headers: { [givenUpHeader]: sent.at(-1)?.[changeHeader] ?? '' },
+        }),
+      )
+    await save()
+    await save()
+    answer = settled
+    await save()
+
+    expect(sent.at(-1)?.[givenUpHeader]?.split(',')).toEqual(open)
+  })
+
+  it('is one as well where the server was to make a file', async () => {
+    answer = lost
+    await requestFile('/reports/1', 'application/pdf', 'POST').catch(() => undefined)
+    await requestFile('/reports/1', 'application/pdf').catch(() => undefined)
+    answer = settled
+    await save()
+
+    expect(sent[0]?.[changeHeader]).toBeDefined()
+    expect(sent[2]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+  })
+
   it('is no request that only reads', async () => {
     answer = lost
     await request('/customers', { method: 'GET' }).catch(() => undefined)
