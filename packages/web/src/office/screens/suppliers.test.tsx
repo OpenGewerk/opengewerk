@@ -903,6 +903,64 @@ describe('a supplier', () => {
     expect(shown).toEqual(['Gerade nicht.', 'Gerade nicht.'])
   })
 
+  it('brings the message into sight for each of two prices that could not be removed (#1531)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /\/metal-prices\?/, {
+      total: 2,
+      current: ['m-1'],
+      rows: [
+        { id: 'm-1', metal: 'copper', validFrom: '2026-10-29', priceCents: 139_510 },
+        { id: 'm-2', metal: 'copper', validFrom: '2026-10-01', priceCents: 131_000 },
+      ],
+    })
+    serverSays('DELETE', /\/metal-prices\/m-\d$/, { message: 'Gerade nicht.' }, 409)
+
+    // Both are asked for before the first is refused.
+    const through = globalThis.fetch
+    const refuse: (() => void)[] = []
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        await new Promise<void>((resolve) => {
+          refuse.push(resolve)
+        })
+      }
+
+      return through(path, init)
+    })
+    await mount('/lieferanten/s-1')
+
+    const shown: (string | null)[] = []
+
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this.textContent)
+    }
+
+    try {
+      for (const button of await screen.findAllByRole('button', {
+        name: /^Kupfer ab .* entfernen$/,
+      })) {
+        await userEvent.click(button)
+      }
+
+      await waitFor(() => {
+        expect(refuse).toHaveLength(2)
+      })
+
+      for (const [index, answer] of refuse.entries()) {
+        answer()
+        await waitFor(() => {
+          expect(shown).toHaveLength(index + 1)
+        })
+      }
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+
+    expect(shown).toEqual(['Gerade nicht.', 'Gerade nicht.'])
+  })
+
   it('keeps its articles where reading them again after a lost answer fails (#1522)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))

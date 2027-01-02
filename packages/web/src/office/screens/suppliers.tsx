@@ -63,7 +63,7 @@ import {
 } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Pencil, Plus, Trash2, Truck } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { addressLine, countryOptions } from '../../app/format.js'
 import { useMay } from '../../app/queries.js'
@@ -559,11 +559,6 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   )
 }
 
-/** Brings a message into sight when it comes up, above cards somebody has scrolled far down. */
-function intoSight(message: HTMLElement | null) {
-  message?.scrollIntoView?.({ block: 'nearest' })
-}
-
 /**
  * "Metallpreise" (#462): the supplier's price for a metal from a day on, as
  * the wholesaler shows it in its portal, newest first. A position takes the
@@ -575,12 +570,21 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   const queries = useQueryClient()
   const [page, setPage] = useState(0)
   const [adding, setAdding] = useState(false)
-  const [trouble, setTrouble] = useState<string | null>(null)
+  // An object, so that a second refusal in the same words counts as a new one.
+  const [trouble, setTrouble] = useState<{ readonly why: string } | null>(null)
+  const message = useRef<HTMLParagraphElement>(null)
   const listed = useQuery({
     queryKey: ['metal-prices', supplierId, page],
     queryFn: () => metalPrices(supplierId, page * pageSize, pageSize),
     placeholderData: keepPreviousData,
   })
+
+  // The message stands above cards somebody may have scrolled far down.
+  useEffect(() => {
+    if (trouble) {
+      message.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [trouble])
 
   const refresh = async () => {
     await queries.invalidateQueries({ queryKey: ['metal-prices', supplierId] })
@@ -600,7 +604,9 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
       await removeMetalPrice(supplierId, price.id)
       await refresh()
     } catch (error) {
-      setTrouble(saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'))
+      setTrouble({
+        why: saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'),
+      })
       readLost(error)
     }
   }
@@ -666,11 +672,11 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
               {/* Above the list and not in it: a phone shows cards in place of the table (#1531). */}
               {trouble ? (
                 <p
-                  ref={intoSight}
+                  ref={message}
                   role="alert"
                   className="scroll-mt-20 text-[13px] font-semibold text-conflict"
                 >
-                  {trouble}
+                  {trouble.why}
                 </p>
               ) : null}
               {adding ? (
