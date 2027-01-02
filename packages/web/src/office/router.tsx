@@ -16,6 +16,7 @@ import {
   Outlet,
 } from '@tanstack/react-router'
 
+import { anewForEachRecord, staysForEachRecord } from '../app/anew.js'
 import { InstanceShell } from './instance/shell.js'
 import { OfficeShell } from './shell.js'
 import { BackupScreen } from './screens/backup.js'
@@ -166,10 +167,8 @@ const StockStoreScreen = lazyRouteComponent(screens.stock, 'StockStoreScreen')
 const NewPersonFileScreen = lazyRouteComponent(screens.people, 'NewPersonFileScreen')
 const PeopleList = lazyRouteComponent(screens.people, 'PeopleList')
 const PersonFileScreen = lazyRouteComponent(screens.people, 'PersonFileScreen')
-const BoardScreen = lazyRouteComponent(screens.structure, 'BoardScreen')
-const CircuitScreen = lazyRouteComponent(screens.structure, 'CircuitScreen')
-const InverterScreen = lazyRouteComponent(screens.pvStructure, 'InverterScreen')
-const PvStringScreen = lazyRouteComponent(screens.pvStructure, 'PvStringScreen')
+const StructurePage = lazyRouteComponent(screens.structure, 'StructurePage')
+const PvStructurePage = lazyRouteComponent(screens.pvStructure, 'PvStructurePage')
 const TaskListScreen = lazyRouteComponent(screens.tasks, 'TaskListScreen')
 const AbsencePersonScreen = lazyRouteComponent(screens.absences, 'AbsencePersonScreen')
 const AbsencesScreen = lazyRouteComponent(screens.absences, 'AbsencesScreen')
@@ -362,25 +361,31 @@ const routes = [
   }),
   // The address on a QR label (#308), which a phone's camera opens here.
   createRoute({ getParentRoute: () => office, path: '/a/$code', component: LabelLandingScreen }),
+  // The structure of an installation stays beside its tree, which is gone through part
+  // by part: one screen for both kinds of parts, and the same one from record to record.
   createRoute({
     getParentRoute: () => office,
     path: '/verteiler/$boardId',
-    component: BoardScreen,
+    component: StructurePage,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/stromkreise/$circuitId',
-    component: CircuitScreen,
+    component: StructurePage,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/wechselrichter/$inverterId',
-    component: InverterScreen,
+    component: PvStructurePage,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
     path: '/strings/$stringId',
-    component: PvStringScreen,
+    component: PvStructurePage,
+    remountDeps: staysForEachRecord,
   }),
   createRoute({
     getParentRoute: () => office,
@@ -770,4 +775,5 @@ export const officeRouter = createRouter({
   // memory. There is nothing to wait for between routes, so there is nothing
   // to show while waiting.
   defaultPendingMs: 0,
+  defaultRemountDeps: anewForEachRecord,
 })

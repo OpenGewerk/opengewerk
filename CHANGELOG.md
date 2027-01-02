@@ -158,6 +158,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Erst wer es an `client.update` weiterreicht, kann einen Wert nach einer verlorenen Antwort wieder zurückstellen.
   `discardWaitingAddress` und `discardCorrectedAddress` verlangen jetzt die Adressen, die verworfen werden sollen. Warum:
   Sonst träfe „Verwerfen“ auch eine Adresse, die inzwischen jemand anderes eingetragen hat.
+- Ein offenes Formular bleibt nicht mehr stehen, wenn du direkt zum nächsten Datensatz wechselst (#1530). Warum: Ein
+  getippter Aufschlag oder Metallpreis stand danach beim nächsten Lieferanten im Formular, und „Speichern“ hätte ihn dort
+  eingetragen. Jetzt öffnet die Seite eines Datensatzes frisch, auch ihre Listen beginnen wieder vorn. Der Baum der
+  Anlagenstruktur und die Tage unter „Zeiten“ bleiben stehen, damit du darin weitergehen kannst; ein offenes Formular
+  für einen neuen Teil der Anlage schließt sich, sobald du einen anderen wählst.
+- Lässt sich ein Metallpreis nicht entfernen, steht der Grund jetzt auch auf dem Telefon da (#1531). Warum: Die Meldung
+  stand nur in der Tabelle, und auf dem Telefon zeigt die Seite Karten. Dort blieb der Preis einfach stehen.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.

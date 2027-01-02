@@ -100,40 +100,31 @@ export const detailAnchor = 'auswahl'
 
 type Making = { readonly kind: 'board' } | { readonly kind: 'circuit'; readonly boardId: string }
 
-export function BoardScreen() {
-  const { boardId } = useParams({ strict: false }) as { boardId?: string }
-  const board = useRecord('distribution_boards', boardId)
-
-  if (!board || !boardId) {
-    return <Missing what="Diesen Verteiler" />
+/**
+ * The structure at the address of a board and at that of a circuit. One screen for both:
+ * with one each, the way from a board to its circuit would put up the tree anew, and the
+ * focus would begin at the top again (#1530).
+ */
+export function StructurePage() {
+  const { boardId, circuitId } = useParams({ strict: false }) as {
+    boardId?: string
+    circuitId?: string
   }
-
-  return (
-    <StructureScreen
-      installationId={text(board, 'installationId')}
-      boardId={boardId}
-      circuitId={null}
-    />
-  )
-}
-
-export function CircuitScreen() {
-  const { circuitId } = useParams({ strict: false }) as { circuitId?: string }
   const circuit = useRecord('circuits', circuitId)
   const board = useRecord(
     'distribution_boards',
-    maybeText(circuit, 'distributionBoardId') ?? undefined,
+    circuitId === undefined ? boardId : (maybeText(circuit, 'distributionBoardId') ?? undefined),
   )
 
-  if (!circuit || !circuitId || !board) {
-    return <Missing what="Diesen Stromkreis" />
+  if (!board) {
+    return <Missing what={circuitId === undefined ? 'Diesen Verteiler' : 'Diesen Stromkreis'} />
   }
 
   return (
     <StructureScreen
       installationId={text(board, 'installationId')}
       boardId={String(board['id'])}
-      circuitId={circuitId}
+      circuitId={circuitId ?? null}
     />
   )
 }
@@ -223,6 +214,23 @@ export function useScrollToDetail(making: unknown) {
   return narrow
 }
 
+/**
+ * What is being made on the page of a structure. The page stays from part to part, so
+ * that the focus stays in the tree, and another part chosen there closes the form: it
+ * would otherwise cover what was chosen, and take what was typed along (#1530).
+ */
+export function useMaking<Made>(chosen: string) {
+  const [making, setMaking] = useState<Made | null>(null)
+  const [beside, setBeside] = useState(chosen)
+
+  if (beside !== chosen) {
+    setBeside(chosen)
+    setMaking(null)
+  }
+
+  return [making, setMaking] as const
+}
+
 function StructureScreen({
   installationId,
   boardId,
@@ -234,7 +242,7 @@ function StructureScreen({
 }) {
   const installation = useRecord('installations', installationId)
   const writes = useMay('installation.write')
-  const [making, setMaking] = useState<Making | null>(null)
+  const [making, setMaking] = useMaking<Making>(circuitId ?? boardId)
   const narrow = useScrollToDetail(making)
 
   const detail =
@@ -289,6 +297,9 @@ function StructureScreen({
           boardId={making ? null : boardId}
           circuitId={making ? null : circuitId}
           hash={narrow ? detailAnchor : undefined}
+          onChoose={() => {
+            setMaking(null)
+          }}
           onNewBoard={
             writes
               ? () => {
@@ -365,6 +376,7 @@ function StructureTree({
   circuitId,
   hash,
   onNewBoard,
+  onChoose,
 }: {
   readonly installation: RecordState | null
   readonly installationId: string
@@ -373,6 +385,8 @@ function StructureTree({
   /** Where a link of the tree scrolls to, on a phone and a tablet. */
   readonly hash: string | undefined
   readonly onNewBoard: (() => void) | undefined
+  /** A board was chosen, perhaps the one the address names already. */
+  readonly onChoose: () => void
 }) {
   const boards = useBoards(installationId)
   const sections = useRecords('board_sections')
@@ -415,6 +429,7 @@ function StructureTree({
               <TreeItem
                 to={`/verteiler/${id}`}
                 hash={hash}
+                onChoose={onChoose}
                 level={0}
                 chevron={open ? 'down' : 'right'}
                 strong
@@ -499,6 +514,7 @@ const indents = ['pl-2.5', 'pl-7', 'pl-[46px]'] as const
 export function TreeItem({
   to,
   hash,
+  onChoose,
   level,
   chevron,
   strong = false,
@@ -509,6 +525,7 @@ export function TreeItem({
 }: {
   readonly to?: string
   readonly hash?: string | undefined
+  readonly onChoose?: () => void
   readonly level: 0 | 1 | 2
   readonly chevron?: 'down' | 'right'
   readonly strong?: boolean
@@ -548,7 +565,18 @@ export function TreeItem({
   )
 
   return to ? (
-    <Link to={to} hash={hash} aria-current={selected ? 'page' : undefined} className={className}>
+    <Link
+      to={to}
+      hash={hash}
+      aria-current={selected ? 'page' : undefined}
+      className={className}
+      // Opened in another tab, the part leaves this page and its form as they are.
+      onClick={(event) => {
+        if (!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey)) {
+          onChoose?.()
+        }
+      }}
+    >
       {inner}
     </Link>
   ) : (

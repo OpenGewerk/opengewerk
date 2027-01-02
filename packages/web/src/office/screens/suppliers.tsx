@@ -63,7 +63,7 @@ import {
 } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Pencil, Plus, Trash2, Truck } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { addressLine, countryOptions } from '../../app/format.js'
 import { useMay } from '../../app/queries.js'
@@ -570,12 +570,21 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   const queries = useQueryClient()
   const [page, setPage] = useState(0)
   const [adding, setAdding] = useState(false)
-  const [trouble, setTrouble] = useState<string | null>(null)
+  // An object, so that a second refusal in the same words counts as a new one.
+  const [trouble, setTrouble] = useState<{ readonly why: string } | null>(null)
+  const message = useRef<HTMLParagraphElement>(null)
   const listed = useQuery({
     queryKey: ['metal-prices', supplierId, page],
     queryFn: () => metalPrices(supplierId, page * pageSize, pageSize),
     placeholderData: keepPreviousData,
   })
+
+  // The message stands above cards somebody may have scrolled far down.
+  useEffect(() => {
+    if (trouble) {
+      message.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [trouble])
 
   const refresh = async () => {
     await queries.invalidateQueries({ queryKey: ['metal-prices', supplierId] })
@@ -589,12 +598,15 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
   }
 
   async function remove(price: MetalPriceView) {
+    setTrouble(null)
+
     try {
       await removeMetalPrice(supplierId, price.id)
-      setTrouble(null)
       await refresh()
     } catch (error) {
-      setTrouble(saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'))
+      setTrouble({
+        why: saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'),
+      })
       readLost(error)
     }
   }
@@ -655,25 +667,39 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
           ) : null
         }
         lead={
-          adding ? (
-            <MetalPriceForm
-              onSave={async (price) => {
-                try {
-                  await addMetalPrice(supplierId, price)
-                } catch (error) {
-                  // The form says why; the price may stand in the list all the same (#1522).
-                  readLost(error)
-                  throw error
-                }
+          adding || trouble ? (
+            <div className="flex flex-col gap-3">
+              {/* Above the list and not in it: a phone shows cards in place of the table (#1531). */}
+              {trouble ? (
+                <p
+                  ref={message}
+                  role="alert"
+                  className="scroll-mt-20 text-[13px] font-semibold text-conflict"
+                >
+                  {trouble.why}
+                </p>
+              ) : null}
+              {adding ? (
+                <MetalPriceForm
+                  onSave={async (price) => {
+                    try {
+                      await addMetalPrice(supplierId, price)
+                    } catch (error) {
+                      // The form says why; the price may stand in the list all the same (#1522).
+                      readLost(error)
+                      throw error
+                    }
 
-                setAdding(false)
-                setPage(0)
-                await refresh()
-              }}
-              onCancel={() => {
-                setAdding(false)
-              }}
-            />
+                    setAdding(false)
+                    setPage(0)
+                    await refresh()
+                  }}
+                  onCancel={() => {
+                    setAdding(false)
+                  }}
+                />
+              ) : null}
+            </div>
           ) : null
         }
         cards={rows.map((price) => ({
@@ -724,15 +750,6 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
               </tr>
             ))
           )}
-          {trouble ? (
-            <tr>
-              <Cell colSpan={keeps ? 5 : 4}>
-                <span role="alert" className="text-[13px] font-semibold text-conflict">
-                  {trouble}
-                </span>
-              </Cell>
-            </tr>
-          ) : null}
         </tbody>
       </TablePanel>
     </>
