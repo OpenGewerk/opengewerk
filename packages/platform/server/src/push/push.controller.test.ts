@@ -193,14 +193,14 @@ beforeAll(async () => {
       imports: [ProbePushModule.create(database, { vapid, post: pushService.post, resolve })],
     }).compile()
   ).createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
 
   keyless = (
     await Test.createTestingModule({
       imports: [ProbePushModule.create(database, null)],
     }).compile()
   ).createNestApplication()
-  await keyless.init()
+  await keyless.listen(0, '127.0.0.1')
 }, 60_000)
 
 beforeEach(async () => {

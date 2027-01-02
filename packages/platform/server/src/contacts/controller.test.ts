@@ -286,7 +286,7 @@ beforeAll(async () => {
   app = (
     await Test.createTestingModule({ imports: [ProbeContactModule.create(database)] }).compile()
   ).createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
 }, 60_000)
 
 beforeEach(async () => {
@@ -752,7 +752,7 @@ describe('the contacts of a record kept by its own right', () => {
         imports: [ProbeContactModule.create(database, keptRoutes)],
       }).compile()
     ).createNestApplication()
-    await kept.init()
+    await kept.listen(0, '127.0.0.1')
   })
 
   afterAll(async () => {

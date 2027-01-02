@@ -265,7 +265,7 @@ beforeAll(async () => {
   }).compile()
 
   app = built.createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
 
   customer = (await post('/customers', { kind: 'private', name: 'Familie Arslan', ...invoiceable }))
     .id

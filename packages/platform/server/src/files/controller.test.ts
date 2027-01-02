@@ -173,7 +173,7 @@ async function started(
     }).compile()
   ).createNestApplication()
 
-  await started.init()
+  await started.listen(0, '127.0.0.1')
 
   return started
 }

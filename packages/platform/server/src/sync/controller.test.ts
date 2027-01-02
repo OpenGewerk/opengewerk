@@ -161,7 +161,7 @@ async function instanceWith<Sender = FoundIdentity<ProbeSyncIdentity>>(
     readJsonBodiesOnly(instance)
   }
 
-  await instance.init()
+  await instance.listen(0, '127.0.0.1')
 
   return instance
 }
@@ -409,11 +409,6 @@ describe('asking whether something changed', () => {
 
   it('says the same on a line that stays open', async () => {
     const server = app.getHttpServer() as Server
-
-    if (!server.listening) {
-      await app.listen(0, '127.0.0.1')
-    }
-
     const { port } = server.address() as AddressInfo
     const hangUp = new AbortController()
     const line = await fetch(`http://127.0.0.1:${String(port)}/sync/changes`, {
@@ -440,11 +435,6 @@ describe('asking whether something changed', () => {
   // A proxy takes an answer to HEAD for complete and hands the connection on.
   it('keeps no connection where only the head of a line is asked for', async () => {
     const server = app.getHttpServer() as Server
-
-    if (!server.listening) {
-      await app.listen(0, '127.0.0.1')
-    }
-
     const { port } = server.address() as AddressInfo
     const agent = new Agent({ keepAlive: true, maxSockets: 1 })
     const ask = (method: string, path: string, who: string) =>

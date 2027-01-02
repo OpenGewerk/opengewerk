@@ -251,7 +251,7 @@ beforeAll(async () => {
   }).compile()
 
   app = built.createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
   await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
     north,
     'Elektro Nord GmbH',

@@ -111,7 +111,7 @@ beforeAll(async () => {
 
   app = built.createNestApplication()
   app.use(authenticationPath, toNodeHandler(authentication))
-  await app.init()
+  await app.listen(0, '127.0.0.1')
 })
 
 afterAll(async () => {
@@ -223,7 +223,7 @@ describe('an instance nobody has used yet', () => {
       ],
     }).compile()
     const withoutCode = built.createNestApplication()
-    await withoutCode.init()
+    await withoutCode.listen(0, '127.0.0.1')
 
     try {
       const refused = await request(withoutCode.getHttpServer())

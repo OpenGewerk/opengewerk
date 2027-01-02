@@ -159,7 +159,7 @@ beforeAll(async () => {
   }).compile()
 
   app = built.createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
   await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [north.id])
 
   supplier = await planted('insert into suppliers (tenant_id, name) values ($1, $2)', [

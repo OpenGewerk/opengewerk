@@ -105,7 +105,7 @@ beforeAll(async () => {
 
   app = built.createNestApplication({ bodyParser: false })
   app.use('/tax-firms', (await import('express')).default.json())
-  await app.init()
+  await app.listen(0, '127.0.0.1')
 })
 
 beforeEach(async () => {
@@ -437,9 +437,6 @@ describe('a token', () => {
 
   it('is asked for by others while one of them breaks off in the middle', async () => {
     const { pair } = await connected()
-
-    await app.listen(0, '127.0.0.1')
-
     const socket = dial((app.getHttpServer().address() as AddressInfo).port, '127.0.0.1')
 
     await once(socket, 'connect')

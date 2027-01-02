@@ -263,7 +263,7 @@ beforeAll(async () => {
   }).compile()
 
   app = built.createNestApplication()
-  await app.init()
+  await app.listen(0, '127.0.0.1')
   // Accrual accounting in the north, cash accounting in the east, both SKR03.
   north = await business('Elektro Nord GmbH', { chart: 'skr03' })
   east = await business('Elektro Ost GmbH', { chart: 'skr03', cash: true })
