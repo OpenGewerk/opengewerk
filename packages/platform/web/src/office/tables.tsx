@@ -47,6 +47,7 @@ export function readTableFile(path: string, file: File): Promise<TableFile> {
 /** Sends a sheet with what was decided about it, under the type such a request has. */
 export function sendTable<Answer>(path: string, body: unknown): Promise<Answer> {
   return request<Answer>(path, {
+    patient: true,
     method: 'POST',
     body: JSON.stringify(body),
     headers: { 'Content-Type': tableBodyType },

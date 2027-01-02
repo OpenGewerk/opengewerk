@@ -1,6 +1,9 @@
 import {
+  changeHeader,
   fileDamaged,
   fileNotChecked,
+  givenUpHeader,
+  mostGivenUp,
   type Operation,
   type OperationReceipt,
   otherAccountSignedIn,
@@ -11,6 +14,7 @@ import {
   workingInHeader,
   workingInParameter,
 } from '@opengewerk/platform-domain'
+import { uuidv7 } from 'uuidv7'
 
 import { isAttended } from './attended.js'
 
@@ -438,9 +442,133 @@ export function isOtherAccount(error: unknown): boolean {
   )
 }
 
-export async function request<Answer>(path: string, init?: RequestInit): Promise<Answer> {
+/**
+ * The changes this page has sent and given up, because nobody answered
+ * (opengewerk#1532). One of them may still be on its way and would overtake
+ * the next change, and write what nobody wants any more. Every request names
+ * them until the server has said that they can do nothing any more.
+ *
+ * They are those of whoever is signed in. Where somebody else signs in on the
+ * same page they are forgotten: signing out has ended the session they came
+ * with, and a late one is turned away with it.
+ */
+const givenUp = new Set<string>()
+
+function giveUp(change: string | undefined): void {
+  if (change === undefined) {
+    return
+  }
+
+  givenUp.add(change)
+
+  // The oldest goes, see `mostGivenUp`.
+  for (const oldest of givenUp) {
+    if (givenUp.size <= mostGivenUp) {
+      break
+    }
+
+    givenUp.delete(oldest)
+  }
+}
+
+/** Whether a request changes something, and so gets a name of its own. */
+function isChange(init: RequestInit): boolean {
+  return init.method !== undefined && !['GET', 'HEAD'].includes(init.method.toUpperCase())
+}
+
+/**
+ * Sends a request with what the server needs to keep a change whose answer
+ * got lost from overtaking this one.
+ */
+async function send(path: string, init: RequestInit, change?: string): Promise<Response> {
+  let response: Response
+
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string>),
+        ...(change === undefined ? {} : { [changeHeader]: change }),
+        ...(givenUp.size === 0 ? {} : { [givenUpHeader]: [...givenUp].join(',') }),
+      },
+    })
+  } catch (error) {
+    giveUp(change)
+    throw error
+  }
+
+  // First what is settled, so that nothing still open goes to make room for it.
+  const settled = (response.headers.get(givenUpHeader) ?? '').split(',')
+
+  for (const id of settled) {
+    givenUp.delete(id)
+  }
+
+  // A proxy that got no answer, or a server on its way down: nobody knows what
+  // became of it, as with a lost connection. Not where the server says that it
+  // never began, as another one to the same address was still running.
+  if (response.status > 500 && !(change !== undefined && settled.includes(change))) {
+    giveUp(change)
+  }
+
+  return response
+}
+
+/**
+ * How long a change waits for its answer (opengewerk#1537). A line that stands
+ * and brings nothing would otherwise hold a dialog until the browser or a
+ * proxy gives up, which takes minutes. Given up, it is one nobody answered, as
+ * with a lost connection, and the next request names it. Not where the answer
+ * had begun: the server is through with the change by then, and it can
+ * overtake nothing.
+ */
+export const answerWithinMs = 60_000
+
+/** What a request is sent with. */
+export interface Asked extends RequestInit {
+  /**
+   * For a change the server may rightly work on for longer than
+   * `answerWithinMs`, or that is long on its way: an import, a mail that goes
+   * out before the answer, the outbox. A file on its way there needs no word;
+   * it waits without an end as well.
+   */
+  readonly patient?: boolean
+}
+
+/** Does the work of a change, and gives it up when there is no answer in time. */
+async function inTime<Answer>(work: (signal: AbortSignal) => Promise<Answer>): Promise<Answer> {
+  const waiting = new AbortController()
+  const timer = setTimeout(() => {
+    waiting.abort()
+  }, answerWithinMs)
+
+  try {
+    return await work(waiting.signal)
+  } catch (error) {
+    // Cut off by us: for whoever asked it is a connection that was lost.
+    if (waiting.signal.aborted && (error as { name?: unknown } | null)?.name === 'AbortError') {
+      throw new TypeError('No answer in time', { cause: error })
+    }
+
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function request<Answer>(path: string, asked: Asked = {}): Promise<Answer> {
+  const { patient = false, ...init } = asked
+  // Anything but text is a file, and how long that takes is up to the line.
+  const text = init.body === undefined || init.body === null || typeof init.body === 'string'
+
+  return isChange(init) && text && !patient && !init.signal
+    ? inTime((signal) => answerTo<Answer>(path, { ...init, signal }))
+    : answerTo<Answer>(path, init)
+}
+
+async function answerTo<Answer>(path: string, init: RequestInit): Promise<Answer> {
   const askedAt = accountChanges
-  const response = await fetch(path, {
+  const sent: RequestInit = {
     // The session is a cookie. Without this it is simply not sent, and every
     // call comes back as "not signed in" while the browser holds the cookie.
     credentials: 'include',
@@ -454,11 +582,12 @@ export async function request<Answer>(path: string, init?: RequestInit): Promise
     cache: 'no-store',
     headers: {
       Accept: 'application/json',
-      ...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...workingInHeaders(),
-      ...init?.headers,
+      ...init.headers,
     },
-  })
+  }
+  const response = await send(path, sent, isChange(init) ? uuidv7() : undefined)
 
   if (!response.ok) {
     throw stillRefused(askedAt, await refusal(response))
@@ -486,7 +615,8 @@ export interface RequestedFile {
  * every other request, with the session and the tenant the page works in,
  * and refused with the sentence of the server, where a link followed in the
  * browser would show the raw answer in a tab. `POST` for a file whose making
- * the server records as something done.
+ * the server records as something done; it waits without an end, because the
+ * files of an audit take the time they take.
  */
 export async function requestFile(
   path: string,
@@ -494,13 +624,14 @@ export async function requestFile(
   method: 'GET' | 'POST' = 'GET',
 ): Promise<RequestedFile> {
   const askedAt = accountChanges
-  const response = await fetch(path, {
+  const sent: RequestInit = {
     method,
     credentials: 'include',
     // Past the HTTP cache, as every request (`request`).
     cache: 'no-store',
     headers: { Accept: `${accept}, application/json`, ...workingInHeaders() },
-  })
+  }
+  const response = await send(path, sent, isChange(sent) ? uuidv7() : undefined)
 
   if (!response.ok) {
     throw stillRefused(askedAt, await refusal(response))
@@ -598,6 +729,8 @@ export const httpTransport: SyncTransport = {
   /** The operations at `POST /sync`, with the person they wait for in the body and the header. */
   async push(deviceId, operations, account) {
     const answer = await request<{ receipts: readonly OperationReceipt[] }>('/sync', {
+      // Up to a megabyte, over whatever line there is where somebody works.
+      patient: true,
       method: 'POST',
       headers: accountHeader(account),
       body: JSON.stringify({

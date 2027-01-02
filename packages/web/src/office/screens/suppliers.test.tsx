@@ -193,10 +193,18 @@ beforeEach(() => {
     city: 'Heidelberg',
     country: 'DE',
   })
+  // No articles unless a test names some, also for a supplier created in it.
+  serverSays('GET', /^\/suppliers\/[^/]+\/articles\?/, { total: 0, rows: [] })
+  // Nor a markup of its own.
+  serverSays('GET', /^\/suppliers\/[^/]+\/markup$/, {
+    basisPoints: null,
+    business: 1500,
+    pending: false,
+  })
   // No metal prices unless a test names some (#462).
-  serverSays('GET', /^\/suppliers\/s-\d\/metal-prices\?/, { total: 0, current: [], rows: [] })
+  serverSays('GET', /^\/suppliers\/[^/]+\/metal-prices\?/, { total: 0, current: [], rows: [] })
   // Nor any import (#297).
-  serverSays('GET', /^\/suppliers\/s-\d\/imports$/, [])
+  serverSays('GET', /^\/suppliers\/[^/]+\/imports$/, [])
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: /min-width:\s*(37\.5|64)rem/.test(query),
     media: query,

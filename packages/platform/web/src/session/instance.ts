@@ -101,13 +101,18 @@ export function saveInstanceMailServer(input: InstanceMailServerInput): Promise<
   readonly server: InstanceMailServerView
   readonly check: InstanceMailServerCheck
 }> {
-  return request('/instance/mail-server', { method: 'PUT', body: JSON.stringify(input) })
+  return request('/instance/mail-server', {
+    patient: true,
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
 }
 
 export function checkInstanceMailServer(
   input: InstanceMailServerInput,
 ): Promise<InstanceMailServerCheck> {
   return request<InstanceMailServerCheck>('/instance/mail-server/check', {
+    patient: true,
     method: 'POST',
     body: JSON.stringify(input),
   })

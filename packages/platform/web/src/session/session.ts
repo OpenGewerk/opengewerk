@@ -801,6 +801,8 @@ export async function correctAccount(
   wanted: { readonly name?: string; readonly email?: string },
 ): Promise<void> {
   await request(`/staff/${encodeURIComponent(userId)}/account`, {
+    // The mail with the link goes out before the answer.
+    patient: true,
     method: 'PATCH',
     body: JSON.stringify(wanted),
   })
@@ -861,6 +863,8 @@ export async function changeOwnAccount(change: {
   readonly email?: string
 }): Promise<{ name: string; email: string; pending: PendingAddress | null }> {
   return request<{ name: string; email: string; pending: PendingAddress | null }>('/auth/account', {
+    // The mail with the link goes out before the answer.
+    patient: true,
     method: 'PATCH',
     body: JSON.stringify(change),
   })
@@ -884,7 +888,7 @@ export async function waitingAddress(): Promise<PendingAddress | null> {
  * has where it was never confirmed.
  */
 export function sendAddressLink(): Promise<PendingAddress> {
-  return request<PendingAddress>('/auth/account/address', { method: 'POST' })
+  return request<PendingAddress>('/auth/account/address', { patient: true, method: 'POST' })
 }
 
 /**

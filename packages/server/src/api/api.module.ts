@@ -24,6 +24,8 @@ import {
   HealthController,
   type InstanceSettingsCache,
   type InstanceUpdates,
+  LostChangeInterceptor,
+  LostChanges,
   MAIL,
   type MailContext,
   mailSettingsParts,
@@ -528,6 +530,10 @@ export class ApiModule implements NestModule {
         { provide: APP_GUARD, useClass: SameOriginGuard },
         { provide: APP_GUARD, useClass: AuthorizationGuard },
         { provide: APP_FILTER, useClass: DatabaseExceptionFilter },
+        // A change whose answer got lost does not overtake the next one (#1532).
+        // The first of them, around everything a route does.
+        { provide: LostChanges, useValue: new LostChanges() },
+        { provide: APP_INTERCEPTOR, useClass: LostChangeInterceptor },
         // What an account writes within an hour, asked behind the guards,
         // which know the account, before the route writes anything.
         { provide: WriteLimits, useValue: options.writeLimits ?? new WriteLimits() },

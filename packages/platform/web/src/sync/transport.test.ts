@@ -1,7 +1,10 @@
 import {
+  changeHeader,
   type DeviceId,
   fileDamaged,
   fileNotChecked,
+  givenUpHeader,
+  mostGivenUp,
   type Operation,
   type OperationId,
   workingAsHeader,
@@ -11,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   accountChanged,
   accountTurn,
+  answerWithinMs,
   AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
@@ -23,6 +27,7 @@ import {
   RequestRefused,
   requestFile,
   stillTurn,
+  unreachable,
   workAs,
   workingInHeaders,
 } from './transport.js'
@@ -442,5 +447,230 @@ describe('an answer after another account took the page over', () => {
 
     expect(stillTurn(turn)).toBe(false)
     expect(stillTurn(accountTurn())).toBe(true)
+  })
+})
+
+describe('a change nobody answered', () => {
+  let sent: Record<string, string>[]
+  let answer: () => Promise<Response>
+
+  /** An answer of a server that has settled every given up change it was told of. */
+  const settled = () =>
+    Promise.resolve(
+      new Response('{}', {
+        status: 200,
+        headers: { [givenUpHeader]: sent.at(-1)?.[givenUpHeader] ?? '' },
+      }),
+    )
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'))
+  const save = () => request('/customers/1', { method: 'PATCH', body: '{}' }).catch(() => undefined)
+
+  beforeEach(async () => {
+    sent = []
+    answer = settled
+    vi.stubGlobal('fetch', (_path: string, init?: RequestInit) => {
+      sent.push(init?.headers as Record<string, string>)
+
+      return answer()
+    })
+    // What an earlier test left open is settled first.
+    await request('/customers')
+    sent = []
+  })
+
+  it('is named with the next request, until the server has settled it', async () => {
+    answer = lost
+    await save()
+    const change = sent[0]?.[changeHeader]
+
+    expect(change).toMatch(/^[0-9a-f-]{36}$/)
+    expect(sent[0]?.[givenUpHeader]).toBeUndefined()
+
+    // An answer of a server that says nothing about it leaves it open.
+    answer = () => Promise.resolve(new Response('{}', { status: 200 }))
+    await request('/customers')
+    answer = settled
+    await save()
+    await save()
+
+    expect(sent.map((headers) => headers[givenUpHeader])).toEqual([
+      undefined,
+      change,
+      change,
+      undefined,
+    ])
+    expect(sent[1]?.[changeHeader]).toBeUndefined()
+    expect(new Set(sent.map((headers) => headers[changeHeader])).size).toBe(4)
+  })
+
+  it('is one as well where a proxy answers for the server, and not where the server refuses', async () => {
+    answer = () => Promise.resolve(new Response('', { status: 504 }))
+    await save()
+    answer = () => Promise.resolve(new Response('{"message":"Nein."}', { status: 400 }))
+    await save()
+    answer = () => Promise.resolve(new Response('', { status: 500 }))
+    await save()
+    answer = settled
+    await save()
+
+    expect(sent[3]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+  })
+
+  it('is not pushed out by attempts the server held off, however many', async () => {
+    answer = lost
+
+    for (let n = 0; n < mostGivenUp; n += 1) {
+      await save()
+    }
+
+    const open = sent.map((headers) => headers[changeHeader])
+
+    // What the server says while one of them still runs: this one never began.
+    answer = () =>
+      Promise.resolve(
+        new Response('{}', {
+          status: 503,
+          headers: { [givenUpHeader]: sent.at(-1)?.[changeHeader] ?? '' },
+        }),
+      )
+    await save()
+    await save()
+    answer = settled
+    await save()
+
+    expect(sent.at(-1)?.[givenUpHeader]?.split(',')).toEqual(open)
+  })
+
+  it('is one as well where the server was to make a file', async () => {
+    answer = lost
+    await requestFile('/reports/1', 'application/pdf', 'POST').catch(() => undefined)
+    await requestFile('/reports/1', 'application/pdf').catch(() => undefined)
+    answer = settled
+    await save()
+
+    expect(sent[0]?.[changeHeader]).toBeDefined()
+    expect(sent[2]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+  })
+
+  it('is no request that only reads', async () => {
+    answer = lost
+    await request('/customers', { method: 'GET' }).catch(() => undefined)
+    answer = settled
+    await save()
+
+    expect(sent[1]?.[givenUpHeader]).toBeUndefined()
+  })
+
+  it('goes, the oldest first, where there are too many to name', async () => {
+    answer = lost
+
+    for (let n = 0; n <= mostGivenUp; n += 1) {
+      await save()
+    }
+
+    answer = settled
+    await save()
+
+    const named = sent.at(-1)?.[givenUpHeader]?.split(',')
+
+    expect(named).toEqual(sent.slice(1, mostGivenUp + 1).map((headers) => headers[changeHeader]))
+  })
+
+  describe('in time (opengewerk#1537)', () => {
+    /** What became of a request by the time a change is given up, on a line that brings nothing. */
+    async function afterTheTime(asking: Promise<unknown>): Promise<unknown> {
+      let became: unknown = 'still waiting'
+
+      asking.then(
+        () => {
+          became = 'answered'
+        },
+        (error: unknown) => {
+          became = error
+        },
+      )
+      await vi.advanceTimersByTimeAsync(answerWithinMs - 1)
+      expect(became).toBe('still waiting')
+      await vi.advanceTimersByTimeAsync(1)
+
+      return became
+    }
+
+    /** As a browser does it: silent, until whoever asked calls it off. */
+    const silent = (init?: RequestInit) =>
+      new Promise<never>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        })
+      })
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        sent.push(init?.headers as Record<string, string>)
+
+        return path === '/silent' ? silent(init) : answer()
+      })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('is given up like one on a lost connection, and named with the next request', async () => {
+      const became = await afterTheTime(request('/silent', { method: 'PATCH', body: '{}' }))
+
+      expect(unreachable(became)).toBe(true)
+      await request('/customers')
+      expect(sent[1]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+    })
+
+    it('is given up as well where the answer begins and does not go on, with nothing to name', async () => {
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        sent.push(init?.headers as Record<string, string>)
+
+        return path === '/silent'
+          ? Promise.resolve({
+              ok: true,
+              status: 200,
+              headers: new Headers(),
+              text: () => silent(init),
+            })
+          : answer()
+      })
+
+      expect(unreachable(await afterTheTime(request('/silent', { method: 'DELETE' })))).toBe(true)
+      // The server answers when it is through with a change, so this one overtakes nothing.
+      await request('/customers')
+      expect(sent[0]?.[changeHeader]).toBeDefined()
+      expect(sent[1]?.[givenUpHeader]).toBeUndefined()
+    })
+
+    it.each([
+      ['one that only reads', () => request('/silent')],
+      [
+        'one that may take long',
+        () => request('/silent', { method: 'POST', body: '{}', patient: true }),
+      ],
+      [
+        'a file on its way there',
+        () => request('/silent', { method: 'PUT', body: new Blob(['a']) }),
+      ],
+      ['a file the server makes', () => requestFile('/silent', 'application/zip', 'POST')],
+    ])('does not hold for %s', async (_, ask) => {
+      expect(await afterTheTime(ask())).toBe('still waiting')
+    })
+
+    it('leaves no timer behind once the answer is there', async () => {
+      await save()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('leaves a refusal as it is', async () => {
+      answer = () => Promise.resolve(new Response('{"message":"Nein."}', { status: 400 }))
+      await expect(request('/customers/1', { method: 'PATCH', body: '{}' })).rejects.toThrow(
+        'Nein.',
+      )
+    })
   })
 })

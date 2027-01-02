@@ -68,6 +68,8 @@ export async function addPasskey(name: string): Promise<void> {
   const response = await startRegistration({ optionsJSON })
 
   await request(`${authentication}/passkey/verify-registration`, {
+    // The mail that says so goes out before the answer.
+    patient: true,
     method: 'POST',
     body: JSON.stringify({ response, name: name.trim() }),
   })
