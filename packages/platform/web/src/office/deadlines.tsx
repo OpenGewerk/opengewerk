@@ -158,13 +158,19 @@ export interface DeadlineListProps<View extends DeadlineView, Kind extends Deadl
   readonly table?: boolean
 }
 
-/** Asks for the deadlines anew, then lets the application follow up. */
-function useRefresh(afterChange: (() => void) | undefined): () => void {
+/**
+ * Asks for the deadlines anew, then lets the application follow up. Waited for, it is done
+ * with the reading, also where that failed or waits for a connection.
+ */
+function useRefresh(afterChange: (() => void) | undefined): () => Promise<void> {
   const queries = useQueryClient()
 
   return () => {
-    void queries.invalidateQueries({ queryKey: ['deadlines'] })
+    const read = queries.invalidateQueries({ queryKey: ['deadlines'] })
+
     afterChange?.()
+
+    return read
   }
 }
 
@@ -204,7 +210,14 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // The deadline whose own ending is asked for (`ownDone`), as it was when it
   // was opened. Its dialog belongs to the screen: in a row it would take on
   // the look of its cell, and go with the row when the list is read again.
-  const [ending, setEnding] = useState<View | null>(null)
+  // With the card that was open then: an answer that comes late leaves one opened since alone.
+  const [ending, setEnding] = useState<{
+    readonly deadline: View
+    readonly over: typeof opening
+  } | null>(null)
+  const onEnd = (deadline: View) => {
+    setEnding({ deadline, over: opening })
+  }
   // What went wrong with a deadline, one per deadline: while one change of it is on its way
   // no other goes out. Its card says it while that is open, and its line otherwise. Where the
   // line is gone with it, moved to a later day for one, the list does: saying nothing would
@@ -310,7 +323,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               placeholder={props.words.searchPlaceholder}
               onChange={(event) => {
                 setSearch(event.target.value)
-                setFailures([])
+                // The card stays open over it, with what it says.
+                setFailures((before) => before.filter((each) => each.deadline.id === onCard))
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -392,7 +406,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               kind={openedKind}
               props={props}
               onEnd={() => {
-                setEnding(opened)
+                onEnd(opened)
               }}
               trouble={troubleOf(opened.id)}
               onTry={() => {
@@ -411,19 +425,24 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               }}
             />
           ) : null}
-          {ending === null
-            ? null
-            : props.ownDone?.dialog(ending, {
-                onDone: () => {
-                  refresh()
-                  forget(ending.id)
-                  setOpening((now) => (now?.id === ending.id ? null : now))
-                },
-                // Only itself: an answer that comes late finds another one open by then.
-                onClose: () => {
-                  setEnding((now) => (now === ending ? null : now))
-                },
-              })}
+          {ending === null || props.ownDone === undefined ? null : (
+            <OwnEnding
+              deadline={ending.deadline}
+              dialog={props.ownDone.dialog}
+              onDone={() => {
+                void refresh()
+
+                if (shown.current === ending.over) {
+                  forget(ending.deadline.id)
+                  setOpening((now) => (now?.id === ending.deadline.id ? null : now))
+                }
+              }}
+              // Only itself: an answer that comes late finds another one open by then.
+              onClose={() => {
+                setEnding((now) => (now === ending ? null : now))
+              }}
+            />
+          )}
 
           <FromBefore asked={together(pages)} />
           {pages.isPending ? (
@@ -443,7 +462,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                   setOpening({ id })
                 }
               }}
-              onEnd={setEnding}
+              onEnd={onEnd}
               troubleOf={(id) => (id === onCard ? null : troubleOf(id))}
               onTry={forget}
               onFailed={onFailed}
@@ -729,12 +748,13 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
     mutationFn: () =>
       deadline.status === 'done' ? reopenDeadline(deadline.id) : markDeadlineDone(deadline),
     onMutate: onTry,
+    // Locked until the list says so too: pressed again before, it would be refused.
     onSuccess: refresh,
     onError: (error) => {
       onFailed({ deadline, said: saidWhy(error, 'Das ließ sich nicht speichern.') })
       // Refused, the deadline is another one than the list shows. Without an answer
       // it may be done all the same, and with it what the application keeps beside it.
-      ;(isRefusedForGood(error) ? reread : refresh)()
+      void (isRefusedForGood(error) ? reread : refresh)()
     },
   })
 
@@ -784,6 +804,19 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
       ) : null}
     </span>
   )
+}
+
+/** The dialog of the application that ends a deadline in place of "Erledigt". */
+function OwnEnding<View extends DeadlineView>({
+  deadline,
+  dialog,
+  onDone,
+  onClose,
+}: DeadlineOwnDoneEnds & {
+  readonly deadline: View
+  readonly dialog: DeadlineOwnDone<View>['dialog']
+}) {
+  return dialog(deadline, { onDone, onClose })
 }
 
 /** What ends this deadline in place of "Erledigt", while it is open; null where nothing does. */
@@ -885,8 +918,9 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     mutationFn: (sent: typeof change) => changeDeadline(deadline.id, sent),
     onMutate: onTry,
     onSuccess: () => {
-      refresh()
       onSaved()
+
+      return refresh()
     },
     onError: (error) => {
       onFailed({ deadline, said: saidWhy(error, 'Die Frist ließ sich nicht speichern.') })
@@ -895,7 +929,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
         // It may have come through, and the list behind the card then says so.
         // With another person it can leave a list of the one from before, and
         // the card with it: the list says then what went wrong.
-        refresh()
+        void refresh()
       }
     },
   })
@@ -904,8 +938,9 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     mutationFn: () => markDeadlineDone(deadline),
     onMutate: onTry,
     onSuccess: () => {
-      refresh()
       onSaved()
+
+      return refresh()
     },
     onError: (error) => {
       onFailed({
@@ -914,7 +949,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
       })
       // Due on another day by now: the card shows that day, and a second try
       // is for it and not for the old one again. Without an answer it may be done.
-      ;(isRefusedForGood(error) ? reread : refresh)()
+      void (isRefusedForGood(error) ? reread : refresh)()
     },
   })
 

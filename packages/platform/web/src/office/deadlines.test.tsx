@@ -1507,6 +1507,98 @@ describe('the list of deadlines', () => {
     expect(screen.queryByText(/Gerade nicht/)).toBeNull()
   })
 
+  it('leaves a card opened since alone where the answer to an own ending comes late (opengewerk#1522)', async () => {
+    let ends: { onDone: () => void; onClose: () => void } | undefined
+
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list(undefined, {
+      applies: () => true,
+      label: 'Unterschrift',
+      dialog: (_deadline, on) => {
+        ends = on
+
+        return null
+      },
+    })
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Unterschrift' }))
+
+    const signed = ends!
+
+    act(() => {
+      signed.onClose()
+    })
+    await user.click(screen.getByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+
+    const before = asked(firstPage)
+
+    act(() => {
+      signed.onDone()
+    })
+    await waitFor(() => {
+      expect(asked(firstPage)).toBeGreaterThan(before)
+    })
+    expect(screen.getByText('Gerade nicht.')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen').value).toBe('27')
+  })
+
+  it('ends a deadline once, also where it is pressed again before the list is read anew (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline()]))
+    server.answer('POST', '/deadlines/d-1/done', {})
+    list()
+
+    const user = userEvent.setup()
+    const end = within(await screen.findByRole('table')).getByRole('button', { name: 'Erledigt' })
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const before = server.heard.length
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === firstPage) {
+        await held
+      }
+
+      return answered(path, init)
+    })
+    await user.click(end)
+    await waitFor(() => {
+      expect(afterChange).toHaveBeenCalledOnce()
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    await user.click(end)
+    release()
+    await waitFor(() => {
+      expect(end.getAttribute('aria-disabled')).not.toBe('true')
+    })
+    expect(server.heard.slice(before).filter((call) => call.method === 'POST')).toHaveLength(1)
+  })
+
+  it('keeps what an open card says while somebody searches (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('GET', '/deadlines?status=open&search=P&limit=50', aPage([aDeadline()]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+    await user.type(screen.getByLabelText('Fristen durchsuchen'), 'P')
+    expect(screen.getByLabelText<HTMLInputElement>('Vorlauf in Tagen').value).toBe('27')
+    expect(screen.getByText('Gerade nicht.')).toBeTruthy()
+  })
+
   it('keeps what was typed on a card where the filter in force is pressed once more (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
     list()

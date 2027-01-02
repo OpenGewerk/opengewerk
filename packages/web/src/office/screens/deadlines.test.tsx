@@ -390,7 +390,10 @@ describe('the list "Fristen"', () => {
       expect(calls.filter((call) => call.method === 'POST')).toEqual([])
     })
 
-    it('stays open when the answer to the one before comes late', async () => {
+    it.each([
+      ['says so once it is refused', 409],
+      ['closes once it is recorded', 201],
+    ])('cannot be left before its answer, and %s (#1522)', async (_, status) => {
       const answering = globalThis.fetch
       let release: () => void = () => {}
 
@@ -403,25 +406,38 @@ describe('the list "Fristen"', () => {
 
         return answering(path, init)
       })
-      serverSays('POST', '/sites/s-1/state-duties/duty-7/inspections', {}, 201)
+      serverSays(
+        'POST',
+        '/sites/s-1/state-duties/duty-7/inspections',
+        status === 409 ? { message: 'Die Frist ist jetzt später.' } : {},
+        status,
+      )
       render(inQueries(<DeadlineListScreen />))
 
-      const first = await opened('7')
+      const user = userEvent.setup()
+      const dialog = await opened('7')
+      const leave = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
 
-      await within(first).findByText('Zentrale 7')
-      await userEvent.setup().type(within(first).getByLabelText(/Geprüft am/), '2026-09-18')
-      await userEvent.setup().click(within(first).getByRole('button', { name: 'Eintragen' }))
-      await userEvent.setup().click(within(first).getByRole('button', { name: 'Abbrechen' }))
-
-      const second = await opened('8')
-
-      await within(second).findByText('Zentrale 8')
+      await within(dialog).findByText('Zentrale 7')
+      await user.type(within(dialog).getByLabelText(/Geprüft am/), '2026-09-18')
+      expect(leave.disabled).toBe(false)
+      await user.click(within(dialog).getByRole('button', { name: 'Eintragen' }))
+      expect(leave.disabled).toBe(true)
+      await user.keyboard('{Escape}')
+      expect(screen.getByRole('dialog')).toBe(dialog)
       await act(async () => {
         release()
         await new Promise((resolve) => setTimeout(resolve, 50))
       })
       expect(calls.some((call) => call.path.endsWith('/duty-7/inspections'))).toBe(true)
-      expect(within(screen.getByRole('dialog')).getByText('Zentrale 8')).toBeTruthy()
+
+      if (status === 409) {
+        expect(within(dialog).getByText('Die Frist ist jetzt später.')).toBeTruthy()
+        expect(leave.disabled).toBe(false)
+        await user.keyboard('{Escape}')
+      }
+
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 
