@@ -408,20 +408,21 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                   return
                 }
 
-                // What was said of it before is over, and only the newer is shown.
-                setRefusals((before) =>
-                  before.filter((each) => each.deadline.id !== now.deadline.id),
-                )
+                // A refusal from before this save went with its start. One that stands by now
+                // is the answer to another try meanwhile, and stays beside it.
                 setLost((before) => [
                   ...before.filter((each) => each.deadline.id !== now.deadline.id),
                   now,
                 ])
               }}
-              // Only itself: an answer that comes late finds another one open by then, and
-              // what is said of that one is not read yet.
               onClose={() => {
+                readOn(opened.id)
+                setOpening(null)
+              }}
+              // Only itself: an answer that comes late finds another one open by then. What
+              // is said of it stays, which is the answer to another try meanwhile.
+              onSaved={() => {
                 if (shown.current === opening) {
-                  readOn(opened.id)
                   setOpening(null)
                 }
               }}
@@ -820,6 +821,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   onRefused,
   onLost,
   onClose,
+  onSaved,
 }: {
   readonly deadline: View
   readonly kind: Kind
@@ -829,6 +831,8 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   /** A save whose answer got lost, which is of no interest once the card is left. */
   readonly onLost: (refusal: Refusal<View>) => void
   readonly onClose: () => void
+  /** The change or the ending came through. */
+  readonly onSaved: () => void
 }) {
   const refresh = useRefresh(props.afterChange)
   const reread = useRefresh(undefined)
@@ -873,7 +877,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     },
     onSuccess: () => {
       refresh()
-      onClose()
+      onSaved()
     },
     onError: (error) => {
       const said = saidWhy(error, 'Die Frist ließ sich nicht speichern.')
@@ -896,7 +900,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
     },
     onSuccess: () => {
       refresh()
-      onClose()
+      onSaved()
     },
     onError: (error) => {
       const said = saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.')

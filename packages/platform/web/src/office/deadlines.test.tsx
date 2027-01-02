@@ -1358,6 +1358,50 @@ describe('the list of deadlines', () => {
     expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
   })
 
+  it.each([
+    ['gets lost', 503],
+    ['comes through', 200],
+  ])(
+    'still says why an ending was refused once the save sent before it %s (opengewerk#1522)',
+    async (_, status) => {
+      server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+      server.answer('PATCH', '/deadlines/d-1', { message: 'Das Speichern nicht.' }, status)
+      server.answer('POST', '/deadlines/d-1/done', { message: 'Die Frist ist jetzt später.' }, 409)
+      list()
+
+      const user = userEvent.setup()
+      const answered = globalThis.fetch
+      let came = false
+      let release = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          await held
+          came = true
+        }
+
+        return answered(path, init)
+      })
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      server.answer('GET', firstPage, aPage([]))
+      await user.click(screen.getByRole('button', { name: 'Als erledigt markieren' }))
+      expect(await screen.findByText(/Die Frist ist jetzt später\./)).toBeTruthy()
+      release()
+      await waitFor(() => {
+        expect(came).toBe(true)
+      })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      // Without an answer it is said as well, beside it.
+      expect(screen.queryByText(/Das Speichern nicht\./) !== null).toBe(status === 503)
+      expect(screen.getByText(/Die Frist ist jetzt später\./)).toBeTruthy()
+    },
+  )
+
   it('is done with a refusal once the same one is tried again and comes through (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({})]))
     server.answer('POST', '/deadlines/d-1/done', { message: 'Die erste nicht.' }, 409)
