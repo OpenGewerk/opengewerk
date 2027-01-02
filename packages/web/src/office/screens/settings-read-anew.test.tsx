@@ -812,6 +812,53 @@ describe('the draft of a reminder, set to another level', () => {
     })
     expect(screen.queryByText('Gespeichert.') !== null).toBe(saved)
   })
+
+  it.each([
+    // Nobody answered, and the draft may stand at the second level by now.
+    [502, [2, 1, undefined]],
+    // Refused, the first level never was another one.
+    [400, [2, undefined, undefined]],
+  ])(
+    'sends the level set back only after a %i left open what stands (#1522)',
+    async (status, sent) => {
+      says('GET', '/dunning/levels', [
+        { ...levels[0], position: 1, name: 'Zahlungserinnerung' },
+        { ...levels[0], position: 2, name: 'Mahnung' },
+      ])
+      says('GET', '/dunning/notices/d-7', reminder)
+      says('PATCH', '/dunning/notices/d-7', { message: 'Gerade nicht.' }, status)
+
+      const through = globalThis.fetch
+      const asked: unknown[] = []
+
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          asked.push((JSON.parse(String(init.body)) as { levelPosition?: number }).levelPosition)
+        }
+
+        return through(path, init)
+      })
+
+      const person = open(() => <ReminderCard documentId="d-7" editable issued={false} />)
+      const save = async () => {
+        await person.click(screen.getByRole('button', { name: 'Speichern' }))
+      }
+
+      await screen.findByRole('option', { name: 'Mahnung' })
+      await person.selectOptions(screen.getByLabelText('Stufe'), 'Mahnung')
+      await save()
+      await screen.findByRole('alert')
+      says('PATCH', '/dunning/notices/d-7', { id: 'd-7' })
+      await person.selectOptions(screen.getByLabelText('Stufe'), 'Zahlungserinnerung')
+      await save()
+      await screen.findByText('Gespeichert.')
+      // Answered, it is known again.
+      await save()
+      await waitFor(() => {
+        expect(asked).toEqual(sent)
+      })
+    },
+  )
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */

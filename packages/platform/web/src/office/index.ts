@@ -202,6 +202,7 @@ export {
 // A page over what it asked the server for: what was read before stays, with
 // what is typed in it, where reading it anew failed.
 export { useChanges } from './changes.js'
+export { useDoubts } from './doubts.js'
 export { AsRead, changedSince, FromBefore, missing, together, UntilRead } from './from-before.js'
 
 // How a tenant sends mail: its mail server for whoever may see it, with the

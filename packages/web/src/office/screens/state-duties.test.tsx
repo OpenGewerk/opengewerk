@@ -662,6 +662,52 @@ describe('the inspections of the state at a site', () => {
     ).toBeNull()
   })
 
+  it.each([
+    // Nobody answered: it may have come through, and the next inspection would go by it.
+    [502, [{ lastInspectedOn: '2024-06-18' }, { lastInspectedOn: '2022-03-14' }]],
+    // Refused, nothing changed, and the day set back is no change.
+    [400, [{ lastInspectedOn: '2024-06-18' }]],
+  ])('sends a day set back only after a %i left open what stands (#1522)', async (status, sent) => {
+    const through = globalThis.fetch
+    let refusing = true
+
+    await mount()
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answered = await through(path, init)
+
+      return refusing && init?.method === 'PATCH'
+        ? answer({ message: 'Gerade nicht.' }, status)
+        : answered
+    })
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await within(await dutiesCard()).findByRole('button', {
+        name: 'Elektrische Anlagen bearbeiten',
+      }),
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const last = within(dialog).getByLabelText('Letzte Prüfung')
+    const save = async (day: string) => {
+      await user.clear(last)
+      await user.type(last, day)
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    }
+
+    await save('2024-06-18')
+    await within(dialog).findByRole('alert')
+    refusing = false
+    await save('2022-03-14')
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(calls.filter((call) => call.key.startsWith('PATCH')).map((call) => call.body)).toEqual(
+      sent,
+    )
+  })
+
   it('says how long the reports are kept at a suggestion asked under the rule for every building', async () => {
     roles = ['technician']
     duties = []

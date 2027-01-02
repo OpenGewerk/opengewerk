@@ -204,7 +204,7 @@ describe('the own details on the account screen', () => {
   })
 
   /** Asks for one change that gets no answer, with no connection for anything behind it either. */
-  async function losing(field: string, value: string) {
+  async function losing(field: string, value: string, answeredBefore?: string) {
     server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
     await account()
 
@@ -225,6 +225,18 @@ describe('the own details on the account screen', () => {
     let gone = false
 
     await details.findByDisplayValue('Mia Mitglied')
+
+    if (answeredBefore !== undefined) {
+      server.answer('PATCH', '/auth/account', {
+        name: 'Mia Mitglied',
+        email: 'mia@nord.example.de',
+        pending: { email: answeredBefore, expiresAt: '2026-10-31T09:14:00.000Z' },
+      })
+      await type(answeredBefore)
+      await confirm()
+      await details.findByDisplayValue('mia@nord.example.de')
+    }
+
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
       gone ||= init?.method === 'PATCH'
 
@@ -387,6 +399,22 @@ describe('the own details on the account screen', () => {
     letGo()
     await details.findByText('So nicht.')
     expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
+  })
+
+  it('take back the address answered before as well, where the next one got lost (opengewerk#1522)', async () => {
+    const { details, type, confirm } = await losing(
+      'E-Mail',
+      'mia.zweite@nord.example.de',
+      'mia.erste@nord.example.de',
+    )
+
+    server.answer('DELETE', '/auth/account/address', {})
+    await type('mia@nord.example.de')
+    await confirm()
+    expect(await details.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent('DELETE', '/auth/account/address')).toEqual([
+      { addresses: ['mia.erste@nord.example.de', 'mia.zweite@nord.example.de'] },
+    ])
   })
 
   it('stay in doubt about an address where another one was discarded (opengewerk#1522)', async () => {

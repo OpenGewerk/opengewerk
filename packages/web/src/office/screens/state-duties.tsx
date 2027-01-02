@@ -37,7 +37,8 @@ import {
   useBand,
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { FactList } from '@opengewerk/platform-web/office'
+import { FactList, useChanges } from '@opengewerk/platform-web/office'
+import { readWhereLost } from '@opengewerk/platform-web/session'
 import { maybeText, text, useRecord } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -825,6 +826,9 @@ function ChangeDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
+  // Only what changed in this dialog goes out, so that it writes nothing back that
+  // somebody else changed since it opened.
+  const changes = useChanges<Parameters<typeof changeDuty>[2]>(duty)
   const [installation, setInstallation] = useState(duty.installationId ?? '')
   const [last, setLast] = useState<string>(duty.lastInspectedOn ?? '')
   const [months, setMonths] = useState(String(duty.intervalMonths))
@@ -846,25 +850,24 @@ function ChangeDialog({
 
     setBusy(true)
 
+    const changed = changes.of({
+      installationId: installation === '' ? null : installation,
+      lastInspectedOn: last === '' ? null : (last as IsoDate),
+      ...(duty.intervalFromOrdinance ? {} : { intervalMonths: interval }),
+    })
+
     try {
-      // Only what changed in this dialog, so that it writes nothing back that
-      // somebody else changed since it opened.
-      await changeDuty(siteId, duty.id, {
-        ...(installation === (duty.installationId ?? '')
-          ? {}
-          : { installationId: installation === '' ? null : installation }),
-        ...(last === (duty.lastInspectedOn ?? '')
-          ? {}
-          : { lastInspectedOn: last === '' ? null : (last as IsoDate) }),
-        ...(duty.intervalFromOrdinance || interval === duty.intervalMonths
-          ? {}
-          : { intervalMonths: interval }),
-      })
+      if (changed !== null) {
+        await changeDuty(siteId, duty.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: dutiesKey(siteId) })
       onClose()
     } catch (error) {
+      changes.failed(error, changed)
       setBusy(false)
       setProblem(problemOf(error))
+      void readWhereLost(queries, error, dutiesKey(siteId))
     }
   }
 
@@ -883,6 +886,7 @@ function ChangeDialog({
       setBusy(false)
       setRemoving(false)
       setProblem(problemOf(error))
+      void readWhereLost(queries, error, dutiesKey(siteId))
     }
   }
 

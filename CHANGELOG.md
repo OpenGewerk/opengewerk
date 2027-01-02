@@ -132,15 +132,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Bricht beim Speichern die Verbindung ab, lässt sich ein Wert jetzt auch wieder zurückstellen (#1522). Warum: Die
   Änderung kann trotzdem angekommen sein. Wer danach den alten Wert eintrug und noch einmal speicherte, hatte für
   OpenGewerk nichts geändert. Das Formular ging zu, und auf dem Server blieb der Wert, den niemand mehr wollte. Das
-  betraf Kunden, Objekte, Lieferanten, Ansprechpartner, Zugänge und einzelne Fristen. In einigen Einstellungen blieb
-  in dem Fall „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen, beim Kontenrahmen, bei den eigenen
-  Angaben im Konto und in den Einstellungen der Instanz. Unter „Zugänge“, bei den Fristen und beim Lieferanten
-  (Metallpreise, Artikel) zeigt die Seite danach auch gleich, was auf dem Server steht, etwa ob jemand wirklich
-  gesperrt ist. Den Aufschlag eines Lieferanten liest sie neu, sobald du das Formular abbrichst oder die Seite wieder
-  öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es von vorher ist. Die
-  Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt die Antwort zu
-  einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt offen, samt dem, was
-  darin eingetragen ist.
+  betraf Kunden, Objekte, Lieferanten, Ansprechpartner, Zugänge, einzelne Fristen, übernommene Prüfpflichten und die
+  Stufe einer Mahnung. Bei den Prüfpflichten rechnete OpenGewerk die nächste Prüfung dann nach dem falschen Tag. In
+  einigen Einstellungen blieb in dem Fall „Speichern“ gesperrt: bei Feiertagen, Nummernkreisen, Fristen, beim
+  Kontenrahmen, bei den eigenen Angaben im Konto und in den Einstellungen der Instanz. Unter „Zugänge“, bei den
+  Fristen und beim Lieferanten (Metallpreise, Artikel) zeigt die Seite danach auch gleich, was auf dem Server steht,
+  etwa ob jemand wirklich gesperrt ist. Den Aufschlag eines Lieferanten liest sie neu, sobald du das Formular
+  abbrichst oder die Seite wieder öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es
+  von vorher ist. Die Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt
+  die Antwort zu einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt
+  offen, samt dem, was darin eingetragen ist.
 - Wer unter „Zugänge“ zwei Rollen schnell hintereinander anhakte, verlor die erste wieder (#1522). Die Kästen warten
   jetzt, bis die Liste neu gelesen ist.
 - Nach „Verwerfen“ einer wartenden E-Mail-Adresse zeigt das Feld wieder die geltende (#1522). Die verworfene blieb

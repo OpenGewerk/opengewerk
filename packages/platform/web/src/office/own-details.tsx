@@ -54,8 +54,8 @@ export function OwnDetails() {
     name: account.data?.name ?? '',
     email: account.data?.email.toLowerCase() ?? '',
   })
-  // The addresses among them. One that waits and is none of them was entered elsewhere, in
-  // another tab, and stays.
+  // The addresses asked for here, without an answer or waiting for their link. One that
+  // waits and is none of them was entered elsewhere, in another tab, and stays.
   const [addresses, setAddresses] = useState<readonly string[]>([])
 
   // What stands in the fields: what was typed, or else what the account says.
@@ -89,6 +89,11 @@ export function OwnDetails() {
   async function send() {
     // Whether the address that waited may be gone, whatever comes of the rest.
     let discarded = false
+    const addressAsked = () => {
+      if (change.email !== undefined) {
+        setAddresses((before) => [...before, shownEmail.trim().toLowerCase()])
+      }
+    }
 
     try {
       // Set back to the one in force: the one that may wait for its link must not
@@ -102,6 +107,11 @@ export function OwnDetails() {
       // A server from before opengewerk#754 answers without it, and changed it all.
       const waits = (answer.pending ?? null) !== null
 
+      if (waits) {
+        // Should the next one get lost, this one may still be the one that waits.
+        addressAsked()
+      }
+
       setName(null)
       setEmail(null)
       unsure.settle(['name', 'email'])
@@ -113,10 +123,7 @@ export function OwnDetails() {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Änderung kam nicht an.')
 
       if (!isRefusedForGood(error)) {
-        if (change.email !== undefined) {
-          setAddresses((before) => [...before, shownEmail.trim().toLowerCase()])
-        }
-
+        addressAsked()
         unsure.add({
           ...(change.name === undefined ? {} : { name: change.name.trim() }),
           ...(change.email === undefined ? {} : { email: change.email.trim().toLowerCase() }),
