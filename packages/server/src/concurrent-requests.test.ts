@@ -9,9 +9,12 @@ import { describe, expect, it } from 'vitest'
  * one that does not listen, supertest opens and closes it around each request,
  * and a request sent while another one closes it is reset (ECONNRESET): now
  * and then, and mostly where many run at once.
+ *
+ * It finds a test by `Promise.all`, `allSettled` and `race`, and not one that
+ * starts its requests one by one and awaits them later.
  */
 
-/** Opens its server in the tests that need it (`keepListening`), to close it under a request. */
+/** Keeps its server open itself, in the tests that send a request beside another (`keepListening`). */
 const opensItself = ['server/src/api/article-imports.test.ts']
 
 const packages = fileURLToPath(new URL('../..', import.meta.url))
