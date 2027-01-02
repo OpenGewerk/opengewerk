@@ -11,13 +11,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { anewForEachRecord, staysForEachRecord } from '../../app/anew.js'
 import { SyncClient } from '../../sync/client.js'
 import { InstallationScreen } from './installations.js'
-import { InverterScreen, PvStringScreen } from './pv-structure.js'
+import { PvStructurePage } from './pv-structure.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 
 /**
@@ -144,15 +145,18 @@ async function mount(path: string) {
       createRoute({
         getParentRoute: () => root,
         path: '/wechselrichter/$inverterId',
-        component: InverterScreen,
+        component: PvStructurePage,
+        remountDeps: staysForEachRecord,
       }),
       createRoute({
         getParentRoute: () => root,
         path: '/strings/$stringId',
-        component: PvStringScreen,
+        component: PvStructurePage,
+        remountDeps: staysForEachRecord,
       }),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
+    defaultRemountDeps: anewForEachRecord,
   })
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -386,6 +390,82 @@ describe('an inverter in the office', () => {
     expect(server.operations().map((operation) => [operation.entity, operation.kind])).toEqual([
       ['inverters', 'delete'],
     ])
+  })
+
+  it('stays with the focus in the tree from part to part, of either kind (#1530)', async () => {
+    const user = userEvent.setup()
+    const { router } = await mount('/wechselrichter/w-1')
+    const tree = await screen.findByRole('region', { name: 'Struktur der Anlage' })
+
+    for (const [name, path] of [
+      [/String 1/, '/strings/st-1'],
+      [/String 2/, '/strings/st-2'],
+      [/^WR 1/, '/wechselrichter/w-1'],
+    ] as const) {
+      const next = within(tree).getByRole('link', { name })
+
+      next.focus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe(path)
+      })
+      await waitFor(() => {
+        expect(next.getAttribute('aria-current')).toBe('page')
+      })
+      expect(tree.isConnected).toBe(true)
+      expect(document.activeElement).toBe(next)
+    }
+  })
+
+  it('closes what was being made when the part it was opened beside is chosen (#1530)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/wechselrichter/w-1')
+    await user.click(await screen.findByRole('button', { name: 'String' }))
+    await user.type(await screen.findByLabelText('Bezeichnung'), 'X9')
+
+    const part = screen.getByRole('link', { name: /^WR 1/ })
+
+    // In another tab it leaves this one alone, with what was typed.
+    await user.keyboard('{Control>}')
+    await user.click(part)
+    await user.keyboard('{/Control}')
+    expect(screen.getByLabelText<HTMLInputElement>('Bezeichnung').value).toMatch(/X9$/)
+
+    await user.click(part)
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
+    })
+  })
+
+  it('closes what was being made when another part is chosen, in the tree or with the way back (#1530)', async () => {
+    server.put('inverters', {
+      id: 'w-2',
+      installationId: 'pv-1',
+      designation: 'WR 2',
+      position: 1,
+    })
+
+    const user = userEvent.setup()
+    const { router } = await mount('/wechselrichter/w-1')
+
+    await user.click(await screen.findByRole('button', { name: 'String' }))
+    await user.type(await screen.findByLabelText('Bezeichnung'), 'X9')
+    await user.click(screen.getByRole('link', { name: /^WR 2/ }))
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('X9')).toBeNull()
+    })
+    expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'String' }))
+    await screen.findByLabelText('Bezeichnung')
+    act(() => {
+      router.history.back()
+    })
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/wechselrichter/w-1')
+    })
+    expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
   })
 
   it('takes a new string at an input of its own inverter', async () => {

@@ -6,6 +6,7 @@ import {
   lazyRouteComponent,
 } from '@tanstack/react-router'
 
+import { anewForEachRecord, staysForEachRecord } from '../app/anew.js'
 import { SiteJobList, SiteJobsLayout } from './screens/jobs.js'
 import { SiteTimeEntryScreen, SiteTimeScreen } from './screens/time.js'
 import { SiteShell } from './shell.js'
@@ -231,7 +232,14 @@ const routes = [
   // One's own time account, under "Zeiten" (#289).
   createRoute({ getParentRoute: () => root, path: '/zeitkonto', component: SiteTimeAccountScreen }),
   createRoute({ getParentRoute: () => root, path: '/termine', component: SiteAppointmentsScreen }),
-  createRoute({ getParentRoute: () => root, path: '/zeiten/$day', component: SiteTimeScreen }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/zeiten/$day',
+    component: SiteTimeScreen,
+    // Stays from day to day, as it is leafed through. What can be typed there belongs to
+    // one entry and goes with it.
+    remountDeps: staysForEachRecord,
+  }),
   createRoute({
     getParentRoute: () => root,
     path: '/zeiten/$day/nachtragen',
@@ -258,4 +266,5 @@ export const siteRouter = createRouter({
   routeTree: root.addChildren(routes),
   basepath: '/m',
   defaultPendingMs: 0,
+  defaultRemountDeps: anewForEachRecord,
 })

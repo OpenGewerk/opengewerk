@@ -11,13 +11,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { anewForEachRecord, staysForEachRecord } from '../../app/anew.js'
 import { SyncClient } from '../../sync/client.js'
 import { InstallationScreen } from './installations.js'
-import { BoardScreen, CircuitScreen } from './structure.js'
+import { StructurePage } from './structure.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 
 /**
@@ -131,15 +132,18 @@ async function mount(path: string, changed: Readonly<Record<string, RecordState[
       createRoute({
         getParentRoute: () => root,
         path: '/verteiler/$boardId',
-        component: BoardScreen,
+        component: StructurePage,
+        remountDeps: staysForEachRecord,
       }),
       createRoute({
         getParentRoute: () => root,
         path: '/stromkreise/$circuitId',
-        component: CircuitScreen,
+        component: StructurePage,
+        remountDeps: staysForEachRecord,
       }),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
+    defaultRemountDeps: anewForEachRecord,
   })
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -254,6 +258,84 @@ describe('a board in the office', () => {
     expect(screen.getByRole('link', { name: 'Stromkreisverzeichnis' }).getAttribute('href')).toBe(
       '/installations/i-1/circuit-chart?board=b-1',
     )
+  })
+
+  it('stays with the focus in the tree from part to part, of either kind (#1530)', async () => {
+    const user = userEvent.setup()
+    const { router } = await mount('/verteiler/b-1')
+    const tree = await screen.findByRole('region', { name: 'Struktur der Anlage' })
+
+    for (const [name, path] of [
+      [/F10/, '/stromkreise/k-10'],
+      [/^F2/, '/stromkreise/k-2'],
+      [/^HV/, '/verteiler/b-1'],
+    ] as const) {
+      const next = within(tree).getByRole('link', { name })
+
+      next.focus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe(path)
+      })
+      await waitFor(() => {
+        expect(next.getAttribute('aria-current')).toBe('page')
+      })
+      expect(tree.isConnected).toBe(true)
+      expect(document.activeElement).toBe(next)
+    }
+  })
+
+  it('closes what was being made when the part it was opened beside is chosen (#1530)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/verteiler/b-1')
+    await user.click(await screen.findByRole('button', { name: 'Stromkreis' }))
+    await user.type(await screen.findByLabelText('Bezeichnung'), 'X9')
+
+    const part = screen.getByRole('link', { name: /^HV/ })
+
+    // In another tab it leaves this one alone, with what was typed.
+    await user.keyboard('{Control>}')
+    await user.click(part)
+    await user.keyboard('{/Control}')
+    expect(screen.getByLabelText<HTMLInputElement>('Bezeichnung').value).toMatch(/X9$/)
+
+    await user.click(part)
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
+    })
+  })
+
+  it('closes what was being made when another part is chosen, in the tree or with the way back (#1530)', async () => {
+    server.put('distribution_boards', {
+      id: 'b-2',
+      installationId: 'i-1',
+      kind: 'sub_distribution',
+      designation: 'UV',
+      location: 'Dach',
+      position: 1,
+    })
+
+    const user = userEvent.setup()
+    const { router } = await mount('/verteiler/b-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Stromkreis' }))
+    await user.type(await screen.findByLabelText('Bezeichnung'), 'X9')
+    await user.click(screen.getByRole('link', { name: /^UV/ }))
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('X9')).toBeNull()
+    })
+    expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Stromkreis' }))
+    await screen.findByLabelText('Bezeichnung')
+    act(() => {
+      router.history.back()
+    })
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/verteiler/b-1')
+    })
+    expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
   })
 
   it('puts the next circuit into the section the last one went into', async () => {
