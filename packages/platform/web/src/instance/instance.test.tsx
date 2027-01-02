@@ -983,6 +983,13 @@ describe('the settings of the instance', () => {
     await user.type(time, settings.backupTime)
     expect(save().disabled).toBe(false)
     expect(save().getAttribute('aria-disabled')).not.toBe('true')
+    await user.click(save())
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toEqual([
+        { backupTime: '04:15' },
+        { backupTime: settings.backupTime },
+      ])
+    })
   })
 
   it('say why they could not be saved', async () => {

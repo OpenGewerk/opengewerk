@@ -410,6 +410,11 @@ describe('what somebody else saved meanwhile', () => {
       }
 
       expect(held(button())).toBe(false)
+      await person.click(button())
+      await waitFor(() => {
+        expect(bodies).toHaveLength(2)
+      })
+      expect(bodies[1]).not.toEqual(bodies[0])
     },
   )
 

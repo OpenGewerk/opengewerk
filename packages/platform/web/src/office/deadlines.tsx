@@ -13,7 +13,7 @@ import {
 } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, RotateCcw, TriangleAlert } from 'lucide-react'
-import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Button } from '../components/button.js'
 import { Field, SelectField } from '../components/field.js'
@@ -193,6 +193,13 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // Each opening of a card is one of its own, also of the same deadline again.
   const [opening, setOpening] = useState<{ readonly id: string } | null>(null)
   const editing = opening?.id ?? null
+  // The one that is open now, for an answer to one that is closed.
+  const shown = useRef(opening)
+
+  useEffect(() => {
+    shown.current = opening
+  }, [opening])
+
   // The deadline whose own ending is asked for (`ownDone`), as it was when it
   // was opened. Its dialog belongs to the screen: in a row it would take on
   // the look of its cell, and go with the row when the list is read again.
@@ -395,10 +402,13 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                   now,
                 ])
               }}
-              // Only itself: an answer that comes late finds another one open by then.
+              // Only itself: an answer that comes late finds another one open by then, and
+              // what is said of that one is not read yet.
               onClose={() => {
-                readOn(opened.id)
-                setOpening((now) => (now === opening ? null : now))
+                if (shown.current === opening) {
+                  readOn(opened.id)
+                  setOpening(null)
+                }
               }}
             />
           ) : null}

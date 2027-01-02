@@ -242,6 +242,12 @@ describe('a sequence around the reading after a save (#1365)', () => {
       expect(save().disabled).toBe(false)
       expect(save().getAttribute('aria-disabled')).not.toBe('true')
     })
+    await user.click(save())
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => ['PUT', 'PATCH'].includes(call.method)).map((call) => call.body),
+      ).toMatchObject([{ pattern: `${invoices.pattern}x` }, { pattern: invoices.pattern }])
+    })
   })
 
   it('keeps the pattern typed where the new state could not be read, held until it is', async () => {

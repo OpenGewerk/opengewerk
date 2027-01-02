@@ -716,6 +716,13 @@ describe('a choice whose answer got lost, and the reading after it too (#1522)',
 
     await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
     expect(locked(screen.getByRole('button', { name: 'Speichern' }))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { chart: 'skr04' },
+        { chart: 'skr03' },
+      ])
+    })
   })
 })
 

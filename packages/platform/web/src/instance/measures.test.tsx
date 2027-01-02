@@ -312,6 +312,11 @@ describe('the measures of the instance', () => {
     expect(box).toHaveProperty('checked', false)
     expect(save().disabled).toBe(false)
     expect(save().getAttribute('aria-disabled')).not.toBe('true')
+    await user.click(save())
+    await waitFor(() => {
+      expect(sent()).toHaveLength(2)
+    })
+    expect(sent()[1]).not.toMatchObject({ encryptionDisks: true })
   })
 
   it('take a tick back without a change, and send a box left empty as nothing', async () => {

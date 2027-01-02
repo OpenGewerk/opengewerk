@@ -1560,6 +1560,13 @@ describe('the holidays', () => {
     await waitFor(() => {
       expect(held(save())).toBe(false)
     })
+    await person.click(save())
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toMatchObject([
+        { state: 'DE-BY' },
+        { state: 'DE-HE' },
+      ])
+    })
   })
 
   /** Whatever is read without a state looked at fails once something is saved. */

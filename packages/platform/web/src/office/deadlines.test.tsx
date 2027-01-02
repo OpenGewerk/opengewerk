@@ -1231,6 +1231,61 @@ describe('the list of deadlines', () => {
     expect(days().value).toBe('9')
   })
 
+  it('still says that the save of a card opened again got lost once the answer to the first one came (opengewerk#1522)', async () => {
+    const first = aDeadline({ ownLeadDays: 2 })
+
+    server.answer('GET', firstPage, aPage([first]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Die zweite nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let saves = 0
+    let came = false
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH' && ++saves === 1) {
+        await held
+        server.answer('PATCH', '/deadlines/d-1', first)
+        came = true
+      }
+
+      return answered(path, init)
+    })
+
+    for (const days of ['7', '9']) {
+      await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+      await user.clear(screen.getByLabelText('Vorlauf in Tagen'))
+      await user.type(screen.getByLabelText('Vorlauf in Tagen'), days)
+
+      if (days === '9') {
+        // With its save the deadline leaves the list, and the card with it.
+        server.answer('GET', firstPage, aPage([]))
+      }
+
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+      if (days === '7') {
+        await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      }
+    }
+
+    expect(await screen.findByText(/Die zweite nicht\./)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Vorlauf in Tagen')).toBeNull()
+    })
+    release()
+    await waitFor(() => {
+      expect(came).toBe(true)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
+  })
+
   it.each([
     ['the save of a card closed before got lost too', 'PATCH', '/deadlines/d-1', 503, 'Speichern'],
     ['ending one before is refused', 'POST', '/deadlines/d-1/done', 409, 'Als erledigt markieren'],
