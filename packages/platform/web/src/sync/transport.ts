@@ -461,7 +461,7 @@ function giveUp(change: string | undefined): void {
 
   givenUp.add(change)
 
-  // The oldest goes: with no connection for a day, every attempt is one more.
+  // The oldest goes, see `mostGivenUp`.
   for (const oldest of givenUp) {
     if (givenUp.size <= mostGivenUp) {
       break

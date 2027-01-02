@@ -1,5 +1,5 @@
 import { type CallHandler, type ExecutionContext, HttpException } from '@nestjs/common'
-import { changeHeader, givenUpHeader } from '@opengewerk/platform-domain'
+import { changeHeader, givenUpHeader, mostGivenUp } from '@opengewerk/platform-domain'
 import { lastValueFrom, NEVER, type Observable, of, Subject, throwError } from 'rxjs'
 import { describe, expect, it } from 'vitest'
 
@@ -259,16 +259,25 @@ describe('the interceptor of lost changes', () => {
     })
   })
 
-  it('takes only names of changes, and twenty of them at most', async () => {
+  it('takes only names of changes, and no more than a page names', async () => {
     const interceptor = made()
-    const many = Array.from({ length: 21 }, () => newId<'change'>())
+    const many = Array.from({ length: mostGivenUp + 1 }, () => newId<'change'>())
 
     const noted = await through(interceptor, {
       userId: 'mia',
       givenUp: ['not a name', ...many].join(', '),
     })
 
-    expect(noted.settled?.split(',')).toEqual(many.slice(0, 19))
+    // What is no name takes one of the places.
+    expect(noted.settled?.split(',')).toEqual(many.slice(0, mostGivenUp - 1))
+
+    const arrived = await Promise.all(
+      many.map((change) => through(interceptor, { userId: 'mia', change })),
+    )
+
+    expect(arrived.map(({ code }) => code)).toEqual(
+      many.map((_, at) => (at < mostGivenUp - 1 ? 409 : 200)),
+    )
   })
 
   it('keeps nothing for a request without an account', async () => {

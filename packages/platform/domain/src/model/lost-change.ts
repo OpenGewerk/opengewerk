@@ -20,8 +20,14 @@ export const changeHeader = 'x-change'
  */
 export const givenUpHeader = 'x-given-up'
 
-/** How many given up changes a page names at most, the latest ones. */
-export const mostGivenUp = 20
+/**
+ * How many given up changes a page names at most, the latest ones. Without a
+ * network every attempt is one more, and after so many of them with no answer
+ * in between a request from before the first is not on its way any more. Not
+ * more, as the server answers with the list: a proxy may take no more than
+ * four kilobytes of headers in all, and this is about half of that.
+ */
+export const mostGivenUp = 50
 
 /** The code of the refusal of a change that arrived after the page had given it up. */
 export const changeGivenUp = 'change_given_up'
