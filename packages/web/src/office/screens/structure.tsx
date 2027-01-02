@@ -570,7 +570,12 @@ export function TreeItem({
       hash={hash}
       aria-current={selected ? 'page' : undefined}
       className={className}
-      onClick={onChoose}
+      // Opened in another tab, the part leaves this page and its form as they are.
+      onClick={(event) => {
+        if (!(event.metaKey || event.altKey || event.ctrlKey || event.shiftKey)) {
+          onChoose?.()
+        }
+      }}
     >
       {inner}
     </Link>

@@ -422,8 +422,17 @@ describe('an inverter in the office', () => {
 
     await mount('/wechselrichter/w-1')
     await user.click(await screen.findByRole('button', { name: 'String' }))
-    await screen.findByLabelText('Bezeichnung')
-    await user.click(screen.getByRole('link', { name: /^WR 1/ }))
+    await user.type(await screen.findByLabelText('Bezeichnung'), 'X9')
+
+    const part = screen.getByRole('link', { name: /^WR 1/ })
+
+    // In another tab it leaves this one alone, with what was typed.
+    await user.keyboard('{Control>}')
+    await user.click(part)
+    await user.keyboard('{/Control}')
+    expect(screen.getByLabelText<HTMLInputElement>('Bezeichnung').value).toMatch(/X9$/)
+
+    await user.click(part)
     await waitFor(() => {
       expect(screen.queryByLabelText('Bezeichnung')).toBeNull()
     })

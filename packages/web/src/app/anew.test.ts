@@ -37,6 +37,16 @@ describe('a screen', () => {
     expect(key('2')).toBe('{}')
   })
 
+  it('is one and the same for both kinds of parts of a structure (#1530)', () => {
+    const at = (path: keyof typeof officeRouter.routesByPath) =>
+      officeRouter.routesByPath[path].options.component
+
+    expect(at('/stromkreise/$circuitId')).toBe(at('/verteiler/$boardId'))
+    expect(at('/strings/$stringId')).toBe(at('/wechselrichter/$inverterId'))
+    expect(at('/verteiler/$boardId')).toBeDefined()
+    expect(at('/verteiler/$boardId')).not.toBe(at('/strings/$stringId'))
+  })
+
   it('stays where the days of the times are leafed through (#1530)', () => {
     const key = (day: string) =>
       JSON.stringify(
