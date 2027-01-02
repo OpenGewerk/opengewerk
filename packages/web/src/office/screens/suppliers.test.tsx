@@ -471,6 +471,7 @@ describe('a supplier', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    expect(screen.getAllByText(/^Der neue Stand ließ sich nicht laden/).length).toBeGreaterThan(0)
 
     vi.stubGlobal('fetch', through)
     standing(3000)
@@ -610,10 +611,14 @@ describe('a supplier', () => {
 
     const reads = () =>
       calls.filter((call) => call.method === 'GET' && call.path.includes('/metal-prices?')).length
+    // With a price the selling prices change, which the list of its articles shows.
+    const readsOfArticles = () =>
+      calls.filter((call) => call.method === 'GET' && call.path.includes('/articles?')).length
 
     await screen.findByText('1.395,10 €')
 
     const before = reads()
+    const articlesBefore = readsOfArticles()
 
     await userEvent.click(screen.getByRole('button', { name: 'Metallpreis eintragen' }))
 
@@ -624,11 +629,100 @@ describe('a supplier', () => {
     expect(await within(form).findByText('Gerade nicht.')).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(reads()).toBe(before + more)
+    expect(readsOfArticles()).toBe(articlesBefore + more)
 
     await userEvent.click(screen.getAllByRole('button', { name: /entfernen/i })[0]!)
     expect(await screen.findByText('Auch nicht.')).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(reads()).toBe(before + 2 * more)
+  })
+
+  it('keeps the metal prices and the form where reading them again fails as well (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/metal-prices\?offset=0&limit=25$/
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, {
+      total: 1,
+      current: ['m-1'],
+      rows: [{ id: 'm-1', metal: 'copper', validFrom: '2026-10-29', priceCents: 139_510 }],
+    })
+    serverSays('POST', /^\/suppliers\/s-1\/metal-prices$/, { message: 'Gerade nicht.' }, 502)
+    serverSays('DELETE', /\/metal-prices\/m-1$/, { message: 'Auch nicht.' }, 502)
+    await mount('/lieferanten/s-1')
+    await screen.findByText('1.395,10 €')
+    await userEvent.click(screen.getByRole('button', { name: 'Metallpreis eintragen' }))
+
+    const price = screen.getByLabelText<HTMLInputElement>('Preis in Euro je 100 kg')
+
+    await userEvent.type(price, '262,10')
+    serverSays('GET', path, { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Preis anlegen' }))
+
+    expect(
+      await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
+    ).toBeTruthy()
+    expect(screen.getByText('Gerade nicht.')).toBeTruthy()
+    expect(price.isConnected).toBe(true)
+    expect(price.value).toBe('262,10')
+
+    await userEvent.click(screen.getAllByRole('button', { name: /entfernen/i })[0]!)
+    expect(await screen.findByText('Auch nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByText('Auch nicht.')).toBeTruthy()
+    expect(screen.getByText('1.395,10 €')).toBeTruthy()
+  })
+
+  it('keeps its articles where reading them again after a lost answer fails (#1522)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('POST', /^\/suppliers\/s-1\/metal-prices$/, { message: 'Gerade nicht.' }, 502)
+    serverSays('GET', /\/metal-prices\?/, { total: 0, current: [], rows: [] })
+    await mount('/lieferanten/s-1')
+
+    const table = await screen.findByRole('table', { name: 'Artikel des Lieferanten' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Metallpreis eintragen' }))
+    await userEvent.type(screen.getByLabelText('Preis in Euro je 100 kg'), '262,10')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Preis anlegen' }))
+
+    expect(
+      await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
+    ).toBeTruthy()
+    expect(table.isConnected).toBe(true)
+  })
+
+  it('says why the markup stays locked where reading it again fails, and offers to (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/markup$/
+    const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, standing(2200))
+    serverSays('PUT', path, { message: 'Gerade nicht.' }, 502)
+    await mount('/lieferanten/s-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+    serverSays('GET', path, { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+
+    expect(
+      await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
+    ).toBeTruthy()
+    expect(screen.getByText(/^22 %, ein eigener Aufschlag/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+
+    serverSays('GET', path, standing(3000))
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    })
+    expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
   })
 
   it('reads the markup again when the form is given up after the word on the metal alone got lost (#1522)', async () => {
