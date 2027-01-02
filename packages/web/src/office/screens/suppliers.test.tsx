@@ -66,14 +66,19 @@ interface Call {
 }
 
 let calls: Call[]
-let answers: { readonly method: string; readonly test: RegExp; readonly body: unknown }[]
+let answers: {
+  readonly method: string
+  readonly test: RegExp
+  readonly body: unknown
+  readonly status: number
+}[]
 let server: Server
 let client: SyncClient
 let router: ReturnType<typeof makeRouter>
 let counter = 0
 
-function serverSays(method: string, test: RegExp, body: unknown): void {
-  answers.unshift({ method, test, body })
+function serverSays(method: string, test: RegExp, body: unknown, status = 200): void {
+  answers.unshift({ method, test, body, status })
 }
 
 function signedInAs(...roles: RoleKey[]) {
@@ -208,7 +213,7 @@ beforeEach(() => {
 
     return Promise.resolve(
       new Response(JSON.stringify(found?.body ?? {}), {
-        status: 200,
+        status: found?.status ?? 200,
         headers: { 'Content-Type': 'application/json' },
       }),
     )
@@ -581,6 +586,87 @@ describe('a supplier', () => {
         priceCents: 31_840,
       })
     })
+  })
+
+  it.each([
+    ['reads the metal prices again where the answer got lost', 502, 1],
+    ['leaves them alone where the server refused', 422, 0],
+  ])('%s (#1522)', async (_, status, more) => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /^\/suppliers\/s-1\/metal-prices\?offset=0&limit=25$/, {
+      total: 1,
+      current: ['m-1'],
+      rows: [{ id: 'm-1', metal: 'copper', validFrom: '2026-10-29', priceCents: 139_510 }],
+    })
+    serverSays('POST', /^\/suppliers\/s-1\/metal-prices$/, { message: 'Gerade nicht.' }, status)
+    serverSays(
+      'DELETE',
+      /^\/suppliers\/s-1\/metal-prices\/m-1$/,
+      { message: 'Auch nicht.' },
+      status,
+    )
+    await mount('/lieferanten/s-1')
+
+    const reads = () =>
+      calls.filter((call) => call.method === 'GET' && call.path.includes('/metal-prices?')).length
+
+    await screen.findByText('1.395,10 €')
+
+    const before = reads()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Metallpreis eintragen' }))
+
+    const form = screen.getByRole('form', { name: 'Neuer Metallpreis' })
+
+    await userEvent.type(within(form).getByLabelText('Preis in Euro je 100 kg'), '318,40')
+    await userEvent.click(within(form).getByRole('button', { name: 'Preis anlegen' }))
+    expect(await within(form).findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+
+    await userEvent.click(screen.getAllByRole('button', { name: /entfernen/i })[0]!)
+    expect(await screen.findByText('Auch nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + 2 * more)
+  })
+
+  it('reads the markup again when the form is given up after the word on the metal alone got lost (#1522)', async () => {
+    const standing = (markupOnMetal: boolean | null) => {
+      serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+        basisPoints: 2200,
+        business: 2500,
+        markupOnMetal,
+        businessOnMetal: false,
+        pending: false,
+      })
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    standing(null)
+    serverSays('PUT', /^\/suppliers\/s-1\/markup$/, { message: 'Gerade nicht.' }, 502)
+    await mount('/lieferanten/s-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), 'on')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+
+    // The markup itself was never sent, and is not worked out anew for it.
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+        { markupOnMetal: true },
+        { markupOnMetal: true },
+      ])
+    })
+    await screen.findByText('Gerade nicht.')
+    standing(true)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Abbrechen' })).toHaveProperty('disabled', false)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(await screen.findByText(/Auf den Metallzuschlag: mit Aufschlag/)).toBeTruthy()
   })
 
   it('refuses a metal price of nothing before it is sent (#462)', async () => {

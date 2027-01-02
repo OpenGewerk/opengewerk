@@ -37,7 +37,7 @@ import {
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, readWhereLost } from '@opengewerk/platform-web/session'
 import {
   asTextOrNull,
   maybeText,
@@ -314,6 +314,9 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   const [trouble, setTrouble] = useState<string | null>(null)
   // Whether a markup was sent and its answer got lost (#1522): it may stand there by now.
   const [unsure, setUnsure] = useState(false)
+  // Whether any save got no answer, also one of the word on the metal alone: what is
+  // shown may be from before it.
+  const [stale, setStale] = useState(false)
 
   const save = useMutation({
     mutationFn: (said: {
@@ -326,11 +329,16 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
       setTyped(null)
       setTrouble(null)
       setUnsure(false)
+      setStale(false)
       void queries.invalidateQueries({ queryKey: ['supplier-markup', supplierId] })
       void queries.invalidateQueries({ queryKey: ['articles'] })
     },
     onError: (error, said) => {
-      setUnsure((before) => before || ('basisPoints' in said && !isRefusedForGood(error)))
+      if (!isRefusedForGood(error)) {
+        setStale(true)
+        setUnsure((before) => before || 'basisPoints' in said)
+      }
+
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
     },
   })
@@ -372,7 +380,7 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
               size="small"
               icon={Pencil}
               // Given up after a lost answer: not before it is read what stands there.
-              disabled={unsure}
+              disabled={stale}
               onClick={() => {
                 setTyped(basisPoints === null ? '' : String(basisPoints / 100).replace('.', ','))
                 setMetalWord(onMetal === null ? '' : onMetal ? 'on' : 'off')
@@ -471,8 +479,9 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
 
               // Opened again, the form shows what stands there by then, and sends
               // only what is changed in it.
-              if (unsure) {
+              if (stale) {
                 void readAnew(queries, ['supplier-markup', supplierId]).then(() => {
+                  setStale(false)
                   setUnsure(false)
                 })
               }
@@ -521,6 +530,7 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
       await refresh()
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Metallpreis ließ sich nicht entfernen. Keine Verbindung.'))
+      void readWhereLost(queries, error, ['metal-prices', supplierId])
     }
   }
 
@@ -580,7 +590,14 @@ function MetalPricesPanel({ supplierId }: { readonly supplierId: string }) {
         adding ? (
           <MetalPriceForm
             onSave={async (price) => {
-              await addMetalPrice(supplierId, price)
+              try {
+                await addMetalPrice(supplierId, price)
+              } catch (error) {
+                // The form says why; the price may stand in the list all the same (#1522).
+                void readWhereLost(queries, error, ['metal-prices', supplierId])
+                throw error
+              }
+
               setAdding(false)
               setPage(0)
               await refresh()

@@ -1170,6 +1170,10 @@ function EditAccess<Value>({
                   setTrouble(null)
                   discardCorrectedAddress(person.userId).then(onSaved, (error: unknown) => {
                     setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
+
+                    if (!isRefusedForGood(error)) {
+                      onSaved()
+                    }
                   })
                 }}
               >

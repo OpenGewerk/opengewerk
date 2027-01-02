@@ -124,6 +124,7 @@ export function OwnDetails() {
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Mail kam nicht an.')
+      void readWhereLost(queries, error, ['waiting-address'])
     }
   }
 
@@ -136,6 +137,7 @@ export function OwnDetails() {
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')
+      void readWhereLost(queries, error, ['waiting-address'])
     }
   }
 

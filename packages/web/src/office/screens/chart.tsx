@@ -424,6 +424,10 @@ function OwnPanel({
         // tab: the screen reads the chart again and no longer shows it.
         if (error instanceof RequestRefused && error.status === 404) {
           await readAgain(queries)
+        } else if (!isRefusedForGood(error)) {
+          // Without an answer it may have come through (#1522). Nobody waits for it:
+          // without a connection the rows would stay locked until there is one.
+          void readAgain(queries)
         }
       }
     })
@@ -637,6 +641,9 @@ function NewOwnPanel({ chart, writing: busy }: { readonly chart: Chart } & Writi
         // was begun under until both fields are emptied.
         if (error instanceof RequestRefused && error.status === 409) {
           await readAgain(queries)
+        } else if (!isRefusedForGood(error)) {
+          // It may stand there all the same (#1522), and nobody waits for that.
+          void readAgain(queries)
         }
       }
     })

@@ -987,6 +987,37 @@ describe('the access of somebody', () => {
     })
   })
 
+  it.each([
+    ['no longer shows it where the answer to taking it back got lost', 503, 1],
+    ['leaves it there where the server refused to take it back', 409, 0],
+  ])('%s (opengewerk#1522)', async (_, status, more) => {
+    server.answer('GET', '/staff', [
+      lea,
+      {
+        ...max,
+        pendingEmail: 'm.neu@nord.example.de',
+        pendingUntil: '2026-10-31T09:14:00.000Z',
+      },
+    ])
+    server.answer('DELETE', '/staff/u-2/account/address', { message: 'Gerade nicht.' }, status)
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const reads = () =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === '/staff').length
+    const before = reads()
+
+    server.answer('GET', '/staff', [lea, max])
+    await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+    expect(await within(dialog).findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+    await waitFor(() => {
+      expect(within(dialog).queryAllByRole('button', { name: 'Verwerfen' })).toHaveLength(1 - more)
+    })
+  })
+
   /**
    * A request nobody answered may have come through (opengewerk#1522): what stands
    * on the screen is read anew then, and left alone where the server refused.

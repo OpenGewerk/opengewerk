@@ -376,6 +376,39 @@ describe('the own details on the account screen', () => {
     })
   })
 
+  it.each([
+    ['no longer show a waiting address where the answer to taking it back got lost', 503, 1],
+    ['keep showing it where the server refused to take it back', 409, 0],
+  ])('%s (opengewerk#1522)', async (_, status, more) => {
+    const waiting = { email: 'mia.neu@nord.example.de', expiresAt: '2026-10-31T09:14:00.000Z' }
+
+    server.answer('GET', '/auth/account/address', waiting)
+    server.answer('DELETE', '/auth/account/address', { message: 'Gerade nicht.' }, status)
+    server.answer('POST', '/auth/account/address', { message: 'Keine Mail.' }, status)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const waits = await details.findByRole('status')
+    const reads = () =>
+      server.heard.filter((call) => call.method === 'GET' && call.path === '/auth/account/address')
+        .length
+    const before = reads()
+
+    await userEvent.click(within(waits).getByRole('button', { name: 'Mail erneut senden' }))
+    expect(await details.findByText('Keine Mail.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + more)
+
+    server.answer('GET', '/auth/account/address', undefined)
+    await userEvent.click(details.getByRole('button', { name: 'Verwerfen' }))
+    expect(await details.findByText('Gerade nicht.')).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads()).toBe(before + 2 * more)
+    await waitFor(() => {
+      expect(details.queryAllByRole('button', { name: 'Verwerfen' })).toHaveLength(1 - more)
+    })
+  })
+
   it('offer a link to an address that was never confirmed, and nothing for one that was', async () => {
     server.answer('GET', '/api/auth/get-session', {
       user: {
