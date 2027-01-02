@@ -1207,6 +1207,44 @@ describe('the roles of the tenant', () => {
     ])
   })
 
+  /** Left before the answer, that would close the form begun by then, with what is in it. */
+  it('keep the form of a new access until the answer is there', async () => {
+    server.answer('POST', '/staff', { link: '/einladung/eins' })
+    staffScreen()
+    await screen.findByRole('table', { name: 'Konten des Mandanten' })
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Zugang anlegen' }))
+
+    const form = inviteForm()
+    const leave = within(form).getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+    const through = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        await held
+      }
+
+      return through(path, init)
+    })
+    await person.type(within(form).getByLabelText('Name'), 'Lina Link')
+    await person.type(within(form).getByLabelText('E-Mail'), 'lina@nord.example.de')
+    expect(leave.disabled).toBe(false)
+    await person.click(within(form).getByRole('button', { name: 'Link erzeugen' }))
+    expect(leave.disabled).toBe(true)
+    await person.click(leave)
+    expect(form.isConnected).toBe(true)
+    letGo()
+    await waitFor(() => {
+      expect(form.isConnected).toBe(false)
+    })
+  })
+
   /** Which box starts ticked is the application's to say: what a new colleague usually is. */
   it('start the form with what the application suggests', async () => {
     staffScreen({ suggestedRoles: ['books'] })

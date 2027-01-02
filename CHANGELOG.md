@@ -140,9 +140,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   öffnest. Scheitert auch dieses Lesen, bleibt alles stehen, mit dem Hinweis, dass es von vorher ist. Die
   Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt die Antwort zu
   einer Frist erst, wenn schon eine andere offen ist, bleibt diese jetzt offen, samt dem, was darin eingetragen ist.
-- Wer „Zugang bearbeiten“ oder „Zugang anlegen“ mit Escape verließ, während noch gespeichert wurde, und gleich den
-  nächsten Dialog öffnete, verlor ihn samt Eingabe, sobald die Antwort kam (#1522). Er bleibt jetzt offen. Und lehnt
-  der Mailserver den Link an eine neue E-Mail-Adresse spät ab, bleibt eine Adresse stehen, die inzwischen danach
+- Wer „Zugang anlegen“ verließ, während noch gespeichert wurde, und gleich den nächsten anlegte, verlor dessen
+  Eingabe, sobald die Antwort kam (#1522). Das Formular lässt sich jetzt erst nach der Antwort verlassen. Und lehnt der
+  Mailserver den Link an eine neue E-Mail-Adresse spät ab, bleibt eine Adresse stehen, die inzwischen danach
   eingetragen wurde.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.

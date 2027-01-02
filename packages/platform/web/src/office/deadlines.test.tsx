@@ -1248,6 +1248,12 @@ describe('the list of deadlines', () => {
       })
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
       expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
+
+      // Nor does a try at the other one take it away.
+      await user.click(
+        within(screen.getByRole('table')).getByRole('button', { name: 'Erledigt' }),
+      )
+      expect(await screen.findByText(/Die zweite nicht\./)).toBeTruthy()
     },
   )
 

@@ -368,10 +368,13 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
         setStale(true)
         setUnsure((before) => before || 'basisPoints' in said)
         // Whoever leaves the page with the form open finds it read anew on the way back.
-        void queries.invalidateQueries({
-          queryKey: ['supplier-markup', supplierId],
-          refetchType: 'none',
-        })
+        // One that is being read right now may still say what stood there before the save,
+        // and would pass for new.
+        const queryKey = ['supplier-markup', supplierId]
+
+        void queries
+          .cancelQueries({ queryKey })
+          .then(() => queries.invalidateQueries({ queryKey, refetchType: 'none' }))
         void queries.invalidateQueries({ queryKey: ['articles'] })
       }
 

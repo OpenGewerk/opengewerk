@@ -120,7 +120,10 @@ function makeRouter(path: string) {
   })
 }
 
+let queries: QueryClient
+
 async function mount(path: string, staleTime = 0) {
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })
   client = await SyncClient.start({
     store: await openLocalStore(`lieferanten${String((counter += 1))}`),
     transport: server,
@@ -134,9 +137,7 @@ async function mount(path: string, staleTime = 0) {
   router = makeRouter(path)
 
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
@@ -817,6 +818,56 @@ describe('a supplier', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     await screen.findByText('Gerade nicht.')
     serverSays('GET', path, standing(3000))
+    await act(() => router.navigate({ to: '/lieferanten' }))
+    await act(() => router.navigate({ to: '/lieferanten/s-1' }))
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
+  })
+
+  it('reads it again also where it was being read while the answer got lost (#1522)', async () => {
+    const path = /^\/suppliers\/s-1\/markup$/
+    const standing = (basisPoints: number) => ({ basisPoints, business: 2500, pending: false })
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', path, standing(2200))
+    serverSays('PUT', path, { message: 'Gerade nicht.' }, 502)
+    await mount('/lieferanten/s-1', 30_000)
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+
+    // Asked for before the save, and here only after it, with what stood there before.
+    const through = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+    let reading = false
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      const answer = await through(asked, init)
+
+      if (asked.endsWith('/suppliers/s-1/markup') && init?.method !== 'PUT') {
+        reading = true
+        await held
+      }
+
+      return answer
+    })
+    await act(() => {
+      void queries.invalidateQueries({ queryKey: ['supplier-markup', 's-1'] })
+
+      return Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(reading).toBe(true)
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Gerade nicht.')
+    vi.stubGlobal('fetch', through)
+    serverSays('GET', path, standing(3000))
+    letGo()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     await act(() => router.navigate({ to: '/lieferanten' }))
     await act(() => router.navigate({ to: '/lieferanten/s-1' }))
     expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()

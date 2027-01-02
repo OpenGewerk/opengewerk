@@ -252,12 +252,10 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     setLost([])
   }
 
-  const onRefused = (refused: Refusal<View> | null) => {
+  const onRefused = (id: string, refused: Refusal<View> | null) => {
     setRefusal(refused)
-    // An answer to one that comes late takes nothing away that is said of another one.
-    setLost((before) =>
-      refused === null ? [] : before.filter((each) => each.deadline.id !== refused.deadline.id),
-    )
+    // Neither a try at another one nor a late answer to it takes away what is said of this one.
+    setLost((before) => before.filter((each) => each.deadline.id !== id))
   }
   /** What the card said before it was left has been read. What comes after that has not. */
   const readOn = (id: string | null) => {
@@ -523,7 +521,7 @@ function DeadlineTable<View extends DeadlineView, Kind extends DeadlineKindView>
   readonly selected: string | null
   readonly onEdit: (id: string) => void
   readonly onEnd: (deadline: View) => void
-  readonly onRefused: (refusal: Refusal<View> | null) => void
+  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
   readonly props: DeadlineListProps<View, Kind>
   /** How many of how many are shown, and the way to the next page; null for none. */
   readonly footer: ReactNode
@@ -675,7 +673,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
   readonly deadline: View
   readonly onEdit: (id: string) => void
   readonly onEnd: (deadline: View) => void
-  readonly onRefused: (refusal: Refusal<View> | null) => void
+  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
   readonly props: DeadlineListProps<View, Kind>
 }) {
   const refresh = useRefresh(props.afterChange)
@@ -686,7 +684,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
     mutationFn: () =>
       deadline.status === 'done' ? reopenDeadline(deadline.id) : markDeadlineDone(deadline),
     onMutate: () => {
-      onRefused(null)
+      onRefused(deadline.id, null)
     },
     onSuccess: () => {
       setTrouble(null)
@@ -696,7 +694,7 @@ function RowActions<View extends DeadlineView, Kind extends DeadlineKindView>({
       const said = saidWhy(error, 'Das ließ sich nicht speichern.')
 
       setTrouble(said)
-      onRefused({ deadline, said })
+      onRefused(deadline.id, { deadline, said })
       // Refused, the deadline is another one than the list shows. Without an answer
       // it may be done all the same, and with it what the application keeps beside it.
       ;(isRefusedForGood(error) ? reread : refresh)()
@@ -799,7 +797,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   readonly kind: Kind
   readonly props: DeadlineListProps<View, Kind>
   readonly onEnd: () => void
-  readonly onRefused: (refusal: Refusal<View> | null) => void
+  readonly onRefused: (id: string, refusal: Refusal<View> | null) => void
   /** A save whose answer got lost, which is of no interest once the card is left. */
   readonly onLost: (refusal: Refusal<View>) => void
   readonly onClose: () => void
@@ -843,7 +841,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   const save = useMutation({
     mutationFn: (sent: typeof change) => changeDeadline(deadline.id, sent),
     onMutate: () => {
-      onRefused(null)
+      onRefused(deadline.id, null)
     },
     onSuccess: () => {
       refresh()
@@ -866,7 +864,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
   const done = useMutation({
     mutationFn: () => markDeadlineDone(deadline),
     onMutate: () => {
-      onRefused(null)
+      onRefused(deadline.id, null)
     },
     onSuccess: () => {
       refresh()
@@ -876,7 +874,7 @@ function DeadlineCard<View extends DeadlineView, Kind extends DeadlineKindView>(
       const said = saidWhy(error, 'Die Frist ließ sich nicht als erledigt markieren.')
 
       setTrouble(said)
-      onRefused({ deadline, said })
+      onRefused(deadline.id, { deadline, said })
       // Due on another day by now: the card shows that day, and a second try
       // is for it and not for the old one again. Without an answer it may be done.
       ;(isRefusedForGood(error) ? reread : refresh)()

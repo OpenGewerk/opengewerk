@@ -340,6 +340,8 @@ describe('the own details on the account screen', () => {
     await waitFor(() => {
       expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
     })
+    // The one that got lost never reached the server here, and no other went out.
+    expect(sent('PATCH', '/auth/account')).toEqual([])
   })
 
   it('are read again where the answer got lost, as the change may stand there (opengewerk#1522)', async () => {

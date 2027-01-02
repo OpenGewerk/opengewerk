@@ -307,7 +307,9 @@ describe('the measures of the instance', () => {
     await waitFor(() => {
       expect(save().getAttribute('aria-disabled')).toBe('true')
     })
+    expect(box).toHaveProperty('checked', true)
     await user.click(box)
+    expect(box).toHaveProperty('checked', false)
     expect(save().disabled).toBe(false)
     expect(save().getAttribute('aria-disabled')).not.toBe('true')
   })

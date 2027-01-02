@@ -685,7 +685,8 @@ function InviteForm({
         >
           {working === 'link' ? 'Einen Moment' : 'Link erzeugen'}
         </Button>
-        <Button type="button" onClick={onCancel}>
+        {/* Left before the answer, it would close the form begun by then. */}
+        <Button type="button" disabled={working !== null} onClick={onCancel}>
           Abbrechen
         </Button>
       </div>

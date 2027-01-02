@@ -1090,55 +1090,36 @@ describe('the access of somebody', () => {
     return letGo
   }
 
-  it('leaves the dialog of another one open where the answer to one left before comes late', async () => {
-    server.answer('PATCH', '/staff/u-2/account', {})
-    staffScreen()
+  /** Left before the answer, it would close whichever dialog is open when that comes. */
+  it.each(['Zugang anlegen', 'Zugang bearbeiten'])(
+    'is not left with Escape while it is being saved: %s',
+    async (title) => {
+      const created = title === 'Zugang anlegen'
 
-    const person = userEvent.setup()
-    const first = await accessOfMax(person)
-    const letGo = holdBack('PATCH', '/staff/u-2/account')
-    const reads = () => server.heard.filter((call) => call.path === '/staff').length
-    const before = reads()
+      server.answer('POST', '/staff', { link: '/einladung/eins' })
+      server.answer('PATCH', '/staff/u-2/account', {})
+      staffScreen()
 
-    await userEvent.type(within(first).getByLabelText('Name'), 'x')
-    await save(person, first)
-    await person.keyboard('{Escape}')
-    await untilClosed()
-    await person.click(screen.getByRole('button', { name: 'Lea Leitung bearbeiten' }))
+      const person = userEvent.setup()
+      const dialog = await (created ? newAccess(person) : accessOfMax(person))
+      const letGo = created ? holdBack('POST', '/staff') : holdBack('PATCH', '/staff/u-2/account')
 
-    const second = await screen.findByRole('dialog', { name: 'Zugang bearbeiten' })
+      await person.type(within(dialog).getByLabelText(/^Name/), 'Lina')
 
-    await userEvent.type(within(second).getByLabelText('Name'), 'y')
-    letGo()
-    await waitFor(() => {
-      expect(reads()).toBeGreaterThan(before)
-    })
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(within(second).getByLabelText<HTMLInputElement>('Name').value).toBe('Lea Leitungy')
-    expect(second.isConnected).toBe(true)
-  })
+      if (created) {
+        await person.type(within(dialog).getByLabelText(/^E-Mail/), 'lina@nord.example.de')
+      }
 
-  it('leaves a new access begun anew open where the one left before was made late', async () => {
-    server.answer('POST', '/staff', { link: '/einladung/eins' })
-    staffScreen()
-
-    const person = userEvent.setup()
-    const first = await newAccess(person)
-    const letGo = holdBack('POST', '/staff')
-
-    await userEvent.type(within(first).getByLabelText(/^Name/), 'Lina Link')
-    await userEvent.type(within(first).getByLabelText(/^E-Mail/), 'lina@nord.example.de')
-    await person.click(within(first).getByRole('button', { name: 'Link erzeugen' }))
-    await person.keyboard('{Escape}')
-    await untilClosed()
-
-    const second = await newAccess(person)
-
-    await userEvent.type(within(second).getByLabelText(/^Name/), 'Otto')
-    letGo()
-    expect(await screen.findByLabelText('Einmal-Link')).toBeTruthy()
-    expect(second.isConnected).toBe(true)
-  })
+      await person.click(
+        within(dialog).getByRole('button', { name: created ? 'Link erzeugen' : 'Speichern' }),
+      )
+      expect(within(dialog).getByRole('button', { name: 'Einen Moment' })).toBeTruthy()
+      await person.keyboard('{Escape}')
+      expect(screen.getByRole('dialog', { name: title })).toBe(dialog)
+      letGo()
+      await untilClosed()
+    },
+  )
 
   it('saves nothing from an open dialog over a list that could not be read anew', async () => {
     staffScreen()

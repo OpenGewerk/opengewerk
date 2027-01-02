@@ -150,7 +150,7 @@ export function OwnDetails() {
     try {
       await discardWaitingAddress([shown])
       setSent(false)
-      // Nothing asked for here waits any more.
+      // What was asked for here is given up. Should another one wait, it is shown.
       unsure.settle(['email'])
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
