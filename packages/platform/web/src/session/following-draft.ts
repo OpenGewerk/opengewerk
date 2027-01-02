@@ -77,14 +77,17 @@ interface Followed<Draft> {
  * back to what stood there from one that was never touched. Once the save is
  * over, what stands is gone through, so its answer has to be in the cache by then.
  *
- * The one but last says whether the form shows what was saved here: from that
+ * The one before it says whether the form shows what was saved here: from that
  * answer on, until something else is typed or read. Beside a value that somebody
  * else has set since, "saved" would be said of theirs.
  *
- * The last is for a save that failed, with the draft that was sent, and like
+ * The last but one is for a save that failed, with the draft that was sent, and like
  * `kept` from the render it was sent in. Without an answer it may have come
  * through all the same: a field that was in it stays as typed until something
  * else is read of it, also where somebody sets it back to what stood there before.
+ *
+ * And `follow` gives one field up: it shows what was read last, and goes on
+ * following, whatever was typed or sent of it before.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
@@ -95,6 +98,7 @@ export function useFollowingDraft<Draft extends object>(
   (sent: Draft, saved: Draft) => () => void,
   boolean,
   (error: unknown, sent: Draft) => void,
+  (field: keyof Draft) => void,
 ] {
   const [state, setState] = useState<Followed<Draft>>(() => ({
     draft: stands,
@@ -208,6 +212,15 @@ export function useFollowingDraft<Draft extends object>(
 
         return { ...current, back: [...new Set([...current.back, ...unsure])] }
       })
+    },
+    (field) => {
+      setState((current) => ({
+        ...current,
+        draft: { ...current.draft, [field]: current.base[field] },
+        sent: current.sent && { ...current.sent, [field]: current.base[field] },
+        back: current.back.filter((each) => each !== field),
+        typed: new Map([...current.typed].filter(([each]) => each !== field)),
+      }))
     },
   ]
 }

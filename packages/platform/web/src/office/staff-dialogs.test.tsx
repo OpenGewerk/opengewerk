@@ -4,6 +4,7 @@ import {
   onlineManager,
   QueryClient,
   QueryClientProvider,
+  notifyManager,
 } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -1160,6 +1161,76 @@ describe('the access of somebody', () => {
     },
   )
 
+  it('opens no dialog while the second of two readings is under way (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2/account', {})
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const through = globalThis.fetch
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    let firstRead = () => {}
+    const first = new Promise<void>((resolve) => {
+      firstRead = resolve
+    })
+    let read = () => {}
+    const second = new Promise<void>((resolve) => {
+      read = resolve
+    })
+    let reads = 0
+
+    // The role is answered after the first reading came, and before anybody is told of it.
+    notifyManager.setScheduler((told) => setTimeout(told, 100))
+
+    try {
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+
+        if (method === 'PATCH' && path === '/staff/u-2') {
+          await first
+          await pause(30)
+        }
+
+        if (method === 'GET' && path === '/staff') {
+          reads += 1
+
+          if (reads === 2) {
+            await second
+          }
+
+          const answer = await through(path, init)
+
+          firstRead()
+
+          return answer
+        }
+
+        return through(path, init)
+      })
+      await person.type(within(dialog).getByLabelText('Name'), 'x')
+      await person.click(within(dialog).getByRole('radio', { name: 'Gast' }))
+      await save(person, dialog)
+      await untilClosed()
+      await waitFor(() => {
+        expect(reads).toBe(2)
+      })
+      await pause(250)
+
+      const edit = () =>
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Max Mitglied bearbeiten' })
+      const locked = () => edit().disabled || edit().getAttribute('aria-disabled') === 'true'
+
+      expect(locked()).toBe(true)
+      read()
+      await waitFor(() => {
+        expect(locked()).toBe(false)
+      })
+    } finally {
+      notifyManager.setScheduler((told) => setTimeout(told, 0))
+    }
+  })
+
   it('opens no dialog after a save before the list is read anew (opengewerk#1522)', async () => {
     server.answer('PATCH', '/staff/u-2', {})
     staffScreen()
@@ -1653,6 +1724,50 @@ describe('the access of somebody', () => {
       expect(bodies[2]).not.toHaveProperty('lastDay')
     })
 
+    it.each([
+      [200, 'the one given up', 'm.neu@nord.example.de'],
+      [502, 'the one given up', 'm.neu@nord.example.de'],
+      [200, 'another one', 'm.erste@nord.example.de'],
+      [502, 'another one', 'm.erste@nord.example.de'],
+    ])(
+      'after a %i, discarding %s leaves only what was asked for of another one',
+      async (status, _, waits) => {
+        server.answer('GET', '/staff', [
+          lea,
+          { ...max, pendingEmail: waits, pendingUntil: '2026-10-31T09:14:00.000Z' },
+        ])
+        server.answer('PATCH', '/staff/u-2', null, 502)
+
+        const change = async (dialog: HTMLElement) => {
+          await typed('E-Mail', 'm.neu@nord.example.de')(dialog)
+          await userEvent.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+        }
+        const { person, dialog } = await (status === 200
+          ? (server.answer('PATCH', '/staff/u-2/account', {}),
+            afterLosing('/staff/u-2', 502, change))
+          : afterLosing('/staff/u-2/account', status, change))
+
+        server.answer('PATCH', '/staff/u-2', {})
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await typed('E-Mail', max.email)(dialog)
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([{ addresses: [waits] }])
+        })
+        await waitFor(() => {
+          expect(
+            within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled,
+          ).toBe(false)
+        })
+        await save(person, dialog)
+        await untilClosed()
+        // Its own one may wait all the same, and is taken back with the save.
+        expect(sent('DELETE', '/staff/u-2/account/address')).toHaveLength(
+          waits === 'm.neu@nord.example.de' ? 1 : 2,
+        )
+      },
+    )
+
     it('takes back an address set back, which may wait for its link by now', async () => {
       const { person, dialog } = await afterLosing(
         '/staff/u-2/account',
@@ -1718,6 +1833,27 @@ describe('the access of somebody', () => {
       }
 
       const discarded = () => written().filter((each) => each.startsWith('DELETE'))
+
+      it('follows the address confirmed by then where it is discarded too late', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+        server.answer('GET', '/staff', [lea, { ...max, email: 'm.neu@nord.example.de' }])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByRole('button', { name: 'Verwerfen' })).toBeNull()
+          expect(within(dialog).getByLabelText<HTMLInputElement>('E-Mail').value).toBe(
+            'm.neu@nord.example.de',
+          )
+        })
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(sent('PATCH', '/staff/u-2/account')).toEqual([{ email: 'm.neu@nord.example.de' }])
+      })
 
       it.each([
         ['a name alone', 'Name', 'Mo', { name: 'Mo' }],

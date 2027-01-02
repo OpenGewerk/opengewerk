@@ -156,8 +156,8 @@ export function OwnDetails() {
     try {
       await discardWaitingAddress([shown])
       setSent(false)
-      // What was asked for here is given up. Should another one wait, it is shown.
-      unsure.settle(['email'])
+      // This one is given up. Another one asked for here may have taken its place since.
+      unsure.settle(['email'], shown.toLowerCase())
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')
@@ -269,9 +269,7 @@ export function OwnDetails() {
         >
           <Reconfirmation
             narrow
-            onConfirmed={() => {
-              void send()
-            }}
+            onConfirmed={send}
             onCancel={() => {
               setConfirming(false)
             }}

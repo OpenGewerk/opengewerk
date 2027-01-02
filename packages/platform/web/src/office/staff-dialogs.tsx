@@ -193,12 +193,14 @@ export function StaffDialogsScreen<Value = undefined>({
   const [withdrawing, setWithdrawing] = useState<{ id: string; email: string } | null>(null)
 
   // Changed here, and not read since: a dialog opened now would go by what stood there before.
-  const [unread, setUnread] = useState(false)
+  // Two requests of one save ask for it one after the other.
+  const [readings, setReadings] = useState(0)
+  const unread = readings > 0
 
   function refresh() {
-    setUnread(true)
+    setReadings((before) => before + 1)
     void readAnew(queries, ['staff'], ['invitations']).then(() => {
-      setUnread(false)
+      setReadings((before) => before - 1)
     })
     additions?.refresh()
   }
@@ -1004,7 +1006,7 @@ function EditAccess<Value>({
   // Followed where nobody typed: the last day a colleague sets while this is
   // open would otherwise be taken back by a save that changes the role alone.
   const [working, setWorking] = useState(false)
-  const [draft, setDraft, , , lost] = useFollowingDraft(
+  const [draft, setDraft, , , lost, follow] = useFollowingDraft(
     {
       name: person.name,
       email: person.email,
@@ -1258,22 +1260,28 @@ function EditAccess<Value>({
                 type="button"
                 disabled={working}
                 onClick={() => {
+                  const discarded = (person.pendingEmail ?? '').toLowerCase()
+
                   setTrouble(null)
                   // Nothing is saved meanwhile: the answer ends the doubt about the address,
                   // and must not meet that of a later change.
                   setWorking(true)
                   // Left in the field, it would be asked for once more with the next save.
-                  setDraft((before) =>
-                    before.email.trim().toLowerCase() === person.pendingEmail?.toLowerCase()
-                      ? { ...before, email: person.email }
-                      : before,
-                  )
-                  discardCorrectedAddress(person.userId, [person.pendingEmail ?? '']).then(
+                  if (email.trim().toLowerCase() === discarded) {
+                    follow('email')
+                  }
+
+                  discardCorrectedAddress(person.userId, [discarded]).then(
                     () => {
                       setWorking(false)
-                      // What was asked for here is given up, and the next save leaves it at that.
-                      setAnsweredFor((before) => ({ ...before, email: undefined }))
-                      unsure.settle(['email'])
+                      // This one is given up, and the next save leaves it at that. Another
+                      // one asked for here may have taken its place since.
+                      setAnsweredFor((before) =>
+                        before.email?.value.toLowerCase() === discarded
+                          ? { ...before, email: undefined }
+                          : before,
+                      )
+                      unsure.settle(['email'], discarded)
                       onSaved()
                     },
                     (error: unknown) => {

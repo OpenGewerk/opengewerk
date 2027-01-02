@@ -62,10 +62,15 @@ export function useDoubts<Name extends string>(stands: Readonly<Record<Name, str
         return { ...now, doubts }
       })
     },
-    settle: (settled: readonly string[]) => {
+    /** With `value` only where that was asked for: the doubt about another one stays. */
+    settle: (settled: readonly string[], value?: string) => {
       setKnown((now) => ({
         ...now,
-        doubts: new Map([...now.doubts].filter(([name]) => !settled.includes(name))),
+        doubts: new Map(
+          [...now.doubts].filter(
+            ([name, asked]) => !settled.includes(name) || (value !== undefined && asked !== value),
+          ),
+        ),
       }))
     },
   }

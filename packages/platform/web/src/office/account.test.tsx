@@ -351,6 +351,66 @@ describe('the own details on the account screen', () => {
     })
   })
 
+  it('stay with their question until the change is answered (opengewerk#1522)', async () => {
+    server.answer('POST', '/api/auth/reconfirm', { reconfirmedUntil: '2026-10-14T10:10:00.000Z' })
+    server.answer('PATCH', '/auth/account', { message: 'So nicht.' }, 400)
+    await account()
+
+    const details = card('Eigene Angaben')
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    await userEvent.type(await details.findByDisplayValue('Mia Mitglied'), 'x')
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        await held
+      }
+
+      return reached(path, init)
+    })
+    await userEvent.click(details.getByRole('button', { name: 'Ändern' }))
+
+    const question = within(screen.getByRole('region', { name: 'Eigene Angaben bestätigen' }))
+    const leave = question.getByRole<HTMLButtonElement>('button', { name: 'Abbrechen' })
+
+    await userEvent.type(question.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
+    expect(leave.disabled).toBe(false)
+    await userEvent.click(question.getByRole('button', { name: 'Weiter' }))
+    await waitFor(() => {
+      expect(sent('POST', '/api/auth/reconfirm')).toHaveLength(1)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(leave.disabled).toBe(true)
+    letGo()
+    await details.findByText('So nicht.')
+    expect(screen.queryByRole('region', { name: 'Eigene Angaben bestätigen' })).toBeNull()
+  })
+
+  it('stay in doubt about an address where another one was discarded (opengewerk#1522)', async () => {
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.erste@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+
+    const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('DELETE', '/auth/account/address', {})
+    // It could not be read, and still says what waited before.
+    server.answer('GET', '/auth/account/address', { message: 'Gerade nicht.' }, 503)
+    await type('mia@nord.example.de')
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await waitFor(() => {
+      expect(sent('DELETE', '/auth/account/address')).toEqual([
+        { addresses: ['mia.erste@nord.example.de'] },
+      ])
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+  })
+
   it('send no change while a waiting address is being taken back (opengewerk#1522)', async () => {
     server.answer('GET', '/auth/account/address', {
       email: 'mia.neu@nord.example.de',

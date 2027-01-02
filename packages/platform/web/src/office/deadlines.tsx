@@ -262,7 +262,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   }
 
   const onRefused = (id: string, refused: Refusal<View> | null) => {
-    setRefusal(refused)
+    setRefusal((before) => (refused === null && before?.deadline.id !== id ? before : refused))
     // Neither a try at another one nor a late answer to it takes away what is said of this one.
     setLost((before) => before.filter((each) => each.deadline.id !== id))
   }
@@ -395,6 +395,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               }}
               onRefused={onRefused}
               onLost={(now) => {
+                // Opened again since, it says what came of its own saves.
+                if (shown.current !== opening) {
+                  return
+                }
+
                 // What was said of it before is over, and only the newer is shown.
                 setRefusal((before) => (before?.deadline.id === now.deadline.id ? null : before))
                 setLost((before) => [
