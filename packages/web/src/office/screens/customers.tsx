@@ -1495,6 +1495,13 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
       // sends again only what changes after it (CodeRabbit), the box too.
       if (editing) {
         setOpened(written)
+
+        // Taken away by the route along with the address or the ground (#1522):
+        // ticked again, it goes out also where no pull has brought that yet.
+        if (written.objectionNoticeAddress !== openedFor) {
+          client.setAlong(form, ['objectionNoticeAddress'])
+        }
+
         // The confirmation the customer holds after this write, as far as the
         // form can tell (the review): the route takes it away with another
         // ground or a new address, and `asCustomer` works out the same. The

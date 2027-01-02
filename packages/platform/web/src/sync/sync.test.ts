@@ -2405,6 +2405,40 @@ describe('an exchange with the server', () => {
     ])
   })
 
+  it('sends again what the route set along with a save no pull has brought yet (opengewerk#1522)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+
+    const form = {}
+    // The route took the kind away along with the name.
+    const saved = { name: 'Cellar', kind: null }
+
+    await client.update('shelves', 's-1', saved, { name: 'Hall', kind: null }, undefined, form)
+    client.setAlong(form, ['kind'])
+    expect(client.unanswered(form)).toEqual(new Set())
+    // Left alone it stays out, and asked for again it goes out.
+    await client.update('shelves', 's-1', { ...saved, name: 'Attic' }, saved, undefined, form)
+    await client.update(
+      'shelves',
+      's-1',
+      { name: 'Attic', kind: 'wood' },
+      { ...saved, name: 'Attic' },
+      undefined,
+      form,
+    )
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { name: 'Attic' },
+      { kind: 'wood' },
+    ])
+  })
+
   it('does not take a save back with a form that hands every field as the device holds it', async () => {
     const client = await start(transport)
 

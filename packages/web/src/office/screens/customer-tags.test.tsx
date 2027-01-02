@@ -787,6 +787,82 @@ describe('what a form and a device can know about tags', () => {
   })
 
   /**
+   * The same where no pull has brought the write yet (#1522, the review): the
+   * device then still holds the confirmation the route took away, and the same
+   * one given again went out as nothing changed.
+   */
+  it.each([
+    [
+      'address',
+      async (user: ReturnType<typeof userEvent.setup>, back: boolean) => {
+        await user.clear(screen.getByLabelText('E-Mail'))
+        await user.type(
+          screen.getByLabelText('E-Mail'),
+          back ? 'info@hv-sued.example' : 'neu@hv-sued.example',
+        )
+      },
+      { email: 'neu@hv-sued.example' },
+      { email: 'info@hv-sued.example' },
+    ],
+    [
+      'ground',
+      async (user: ReturnType<typeof userEvent.setup>, back: boolean) => {
+        await user.selectOptions(
+          screen.getByLabelText('Grundlage'),
+          back ? 'Bestandskunde nach § 7 Abs. 3 UWG' : 'Einwilligung',
+        )
+      },
+      { reminderGround: 'consent' },
+      { reminderGround: 'existing_customer' },
+    ],
+  ] as const)(
+    'sends a confirmation given again after another %s, also before a pull brought that (#1522)',
+    async (_, change, first, second) => {
+      business()
+      server.put('customers', {
+        ...customer('c-hv', 'Hausverwaltung Süd GmbH', 'property_management'),
+        email: 'info@hv-sued.example',
+        reminderGround: 'existing_customer',
+        reminderGroundOn: '2024-03-12',
+        objectionNoticeAddress: 'info@hv-sued.example',
+      })
+      tagAnswer = { status: 422, body: { message: 'Einen der Tags gibt es nicht mehr.' } }
+      const patch = vi.spyOn(writer, 'patch')
+      const exchange = vi.fn()
+
+      try {
+        await mount('/kunden/c-hv/bearbeiten')
+        const user = userEvent.setup()
+        const notice = () =>
+          screen.getByLabelText(/Widerspruchsrecht hingewiesen/) as HTMLInputElement
+
+        await screen.findByLabelText('Grundlage')
+        // Nothing reaches the device from here on.
+        vi.spyOn(syncClient, 'synchronise').mockImplementation(exchange)
+        await change(user, false)
+        await user.click(screen.getByRole('button', { name: 'Wallbox entfernen' }))
+        await user.click(screen.getByRole('button', { name: 'Speichern' }))
+        await screen.findByRole('alert')
+        await change(user, true)
+        expect(notice().checked).toBe(false)
+        await user.click(notice())
+        await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+        await waitFor(() => {
+          expect(patch).toHaveBeenCalledTimes(2)
+        })
+        expect(exchange).toHaveBeenCalled()
+        expect(patch.mock.calls.map((call) => call[2])).toEqual([
+          first,
+          { ...second, objectionNoticeAddress: 'info@hv-sued.example' },
+        ])
+      } finally {
+        patch.mockRestore()
+      }
+    },
+  )
+
+  /**
    * A confirmation given again while the write is on its way stays (CodeRabbit):
    * the box ends up as it started, and the end of the write still does not
    * take it back, so the next try sends it.

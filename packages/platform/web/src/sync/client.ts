@@ -1147,6 +1147,15 @@ export class SyncClient {
     this.noteSent(form, Object.fromEntries(fields.map((field) => [field, null])), false)
   }
 
+  /**
+   * Takes fields of a form as written, which an answered save did not carry itself:
+   * the route set them along with it. Until a pull brings that, the device holds the
+   * value of before, and the same one asked for again would stay out.
+   */
+  setAlong(form: object, fields: readonly string[]): void {
+    this.noteSent(form, Object.fromEntries(fields.map((field) => [field, null])), true)
+  }
+
   /** The fields of a form a save asked for without an answer: nobody knows what stands there. */
   unanswered(form: object | undefined): ReadonlySet<string> {
     return new Set([...this.sent(form)].flatMap(([field, answered]) => (answered ? [] : [field])))
