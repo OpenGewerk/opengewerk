@@ -1,6 +1,9 @@
 import {
+  changeHeader,
   fileDamaged,
   fileNotChecked,
+  givenUpHeader,
+  mostGivenUp,
   type Operation,
   type OperationReceipt,
   otherAccountSignedIn,
@@ -11,6 +14,7 @@ import {
   workingInHeader,
   workingInParameter,
 } from '@opengewerk/platform-domain'
+import { uuidv7 } from 'uuidv7'
 
 import { isAttended } from './attended.js'
 
@@ -438,9 +442,73 @@ export function isOtherAccount(error: unknown): boolean {
   )
 }
 
+/**
+ * The changes this page has sent and given up, because nobody answered
+ * (opengewerk#1532). One of them may still be on its way and would overtake
+ * the next change, and write what nobody wants any more. Every request names
+ * them until the server has said that they can do nothing any more.
+ */
+const givenUp = new Set<string>()
+
+function giveUp(change: string | undefined): void {
+  if (change === undefined) {
+    return
+  }
+
+  givenUp.add(change)
+
+  // The oldest goes: with no connection for a day, every attempt is one more.
+  for (const oldest of givenUp) {
+    if (givenUp.size <= mostGivenUp) {
+      break
+    }
+
+    givenUp.delete(oldest)
+  }
+}
+
+/** Whether a request changes something, and so gets a name of its own. */
+function isChange(init: RequestInit | undefined): boolean {
+  return init?.method !== undefined && !['GET', 'HEAD'].includes(init.method.toUpperCase())
+}
+
+/**
+ * Sends a request with what the server needs to keep a change whose answer
+ * got lost from overtaking this one.
+ */
+async function send(path: string, init: RequestInit, change?: string): Promise<Response> {
+  let response: Response
+
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string>),
+        ...(change === undefined ? {} : { [changeHeader]: change }),
+        ...(givenUp.size === 0 ? {} : { [givenUpHeader]: [...givenUp].join(',') }),
+      },
+    })
+  } catch (error) {
+    giveUp(change)
+    throw error
+  }
+
+  // A proxy that got no answer, or a server on its way down: nobody knows
+  // what became of it, as with a lost connection.
+  if (response.status > 500) {
+    giveUp(change)
+  }
+
+  for (const settled of (response.headers.get(givenUpHeader) ?? '').split(',')) {
+    givenUp.delete(settled)
+  }
+
+  return response
+}
+
 export async function request<Answer>(path: string, init?: RequestInit): Promise<Answer> {
   const askedAt = accountChanges
-  const response = await fetch(path, {
+  const sent: RequestInit = {
     // The session is a cookie. Without this it is simply not sent, and every
     // call comes back as "not signed in" while the browser holds the cookie.
     credentials: 'include',
@@ -458,7 +526,8 @@ export async function request<Answer>(path: string, init?: RequestInit): Promise
       ...workingInHeaders(),
       ...init?.headers,
     },
-  })
+  }
+  const response = await send(path, sent, isChange(init) ? uuidv7() : undefined)
 
   if (!response.ok) {
     throw stillRefused(askedAt, await refusal(response))

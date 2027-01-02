@@ -106,6 +106,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine Änderung, deren Antwort verloren ging, überholt die nächste nicht mehr (#1532). Hing sie noch in der Leitung,
+  während jemand den Wert zurückstellte und neu speicherte, konnte sie danach ankommen und den alten Wert wieder
+  eintragen, obwohl schon „Gespeichert.“ dastand. Jetzt wartet die neue Anfrage, bis die alte fertig ist, höchstens
+  zehn Sekunden. Kommt die alte erst später an, schreibt der Server sie nicht mehr. Nicht erfasst ist eine neu
+  geladene Seite: Sie weiß nicht mehr, was vorher ohne Antwort blieb.
 - Nach der Rücknahme einer Migration läuft das nächste Update wieder durch (#1525). Warum: Bei 39 Migrationen brach es
   ab, weil die Rücknahme einen Datenbanktyp dem Superuser überließ oder einen neuen Wert darin stehen ließ. Betroffen
   war nur, wer von Hand auf eine ältere Fassung zurückging; Daten gingen dabei nicht verloren. Nimmt

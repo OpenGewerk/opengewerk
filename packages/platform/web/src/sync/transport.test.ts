@@ -1,7 +1,10 @@
 import {
+  changeHeader,
   type DeviceId,
   fileDamaged,
   fileNotChecked,
+  givenUpHeader,
+  mostGivenUp,
   type Operation,
   type OperationId,
   workingAsHeader,
@@ -442,5 +445,96 @@ describe('an answer after another account took the page over', () => {
 
     expect(stillTurn(turn)).toBe(false)
     expect(stillTurn(accountTurn())).toBe(true)
+  })
+})
+
+describe('a change nobody answered', () => {
+  let sent: Record<string, string>[]
+  let answer: () => Promise<Response>
+
+  /** An answer of a server that has settled every given up change it was told of. */
+  const settled = () =>
+    Promise.resolve(
+      new Response('{}', {
+        status: 200,
+        headers: { [givenUpHeader]: sent.at(-1)?.[givenUpHeader] ?? '' },
+      }),
+    )
+  const lost = () => Promise.reject(new TypeError('Failed to fetch'))
+  const save = () => request('/customers/1', { method: 'PATCH', body: '{}' }).catch(() => undefined)
+
+  beforeEach(async () => {
+    sent = []
+    answer = settled
+    vi.stubGlobal('fetch', (_path: string, init?: RequestInit) => {
+      sent.push(init?.headers as Record<string, string>)
+
+      return answer()
+    })
+    // What an earlier test left open is settled first.
+    await request('/customers')
+    sent = []
+  })
+
+  it('is named with the next request, until the server has settled it', async () => {
+    answer = lost
+    await save()
+    const change = sent[0]?.[changeHeader]
+
+    expect(change).toMatch(/^[0-9a-f-]{36}$/)
+    expect(sent[0]?.[givenUpHeader]).toBeUndefined()
+
+    // An answer of a server that says nothing about it leaves it open.
+    answer = () => Promise.resolve(new Response('{}', { status: 200 }))
+    await request('/customers')
+    answer = settled
+    await save()
+    await save()
+
+    expect(sent.map((headers) => headers[givenUpHeader])).toEqual([
+      undefined,
+      change,
+      change,
+      undefined,
+    ])
+    expect(sent[1]?.[changeHeader]).toBeUndefined()
+    expect(new Set(sent.map((headers) => headers[changeHeader])).size).toBe(4)
+  })
+
+  it('is one as well where a proxy answers for the server, and not where the server refuses', async () => {
+    answer = () => Promise.resolve(new Response('', { status: 504 }))
+    await save()
+    answer = () => Promise.resolve(new Response('{"message":"Nein."}', { status: 400 }))
+    await save()
+    answer = () => Promise.resolve(new Response('', { status: 500 }))
+    await save()
+    answer = settled
+    await save()
+
+    expect(sent[3]?.[givenUpHeader]).toBe(sent[0]?.[changeHeader])
+  })
+
+  it('is no request that only reads', async () => {
+    answer = lost
+    await request('/customers', { method: 'GET' }).catch(() => undefined)
+    answer = settled
+    await save()
+
+    expect(sent[1]?.[givenUpHeader]).toBeUndefined()
+  })
+
+  it('goes, the oldest first, where there are too many to name', async () => {
+    answer = lost
+
+    for (let n = 0; n <= mostGivenUp; n += 1) {
+      await save()
+    }
+
+    answer = settled
+    await save()
+
+    const named = sent.at(-1)?.[givenUpHeader]?.split(',')
+
+    expect(named).toEqual(sent.slice(1, mostGivenUp + 1).map((headers) => headers[changeHeader]))
   })
 })
