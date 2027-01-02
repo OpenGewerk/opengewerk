@@ -1323,6 +1323,65 @@ describe('the list of deadlines', () => {
     expect(await screen.findByText(/Die erste nicht\./)).toBeTruthy()
   })
 
+  it('still says why one was refused once the refusal of another one comes late (opengewerk#1522)', async () => {
+    const other = aDeadline({ id: 'd-2', parcelNumber: 'P-0043', source: { label: 'P-0043' } })
+
+    server.answer('GET', firstPage, aPage([aDeadline({}), other]))
+    server.answer('POST', '/deadlines/d-1/done', { message: 'Die erste nicht.' }, 409)
+    server.answer('POST', '/deadlines/d-2/done', { message: 'Die zweite nicht.' }, 409)
+    list()
+
+    const user = userEvent.setup()
+    const answered = globalThis.fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === '/deadlines/d-1/done') {
+        await held
+      }
+
+      return answered(path, init)
+    })
+
+    const table = await screen.findByRole('table')
+    const [first, second] = await within(table).findAllByRole('button', { name: 'Erledigt' })
+
+    await user.click(first as HTMLElement)
+    server.answer('GET', firstPage, aPage([]))
+    await user.click(second as HTMLElement)
+    expect(await screen.findByText(/Die zweite nicht\./)).toBeTruthy()
+    release()
+    expect(await screen.findByText(/Die erste nicht\./)).toBeTruthy()
+    expect(screen.getByText(/Die zweite nicht\./)).toBeTruthy()
+  })
+
+  it('is done with a refusal once the same one is tried again and comes through (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({})]))
+    server.answer('POST', '/deadlines/d-1/done', { message: 'Die erste nicht.' }, 409)
+    list()
+
+    const user = userEvent.setup()
+    const ending = async () => {
+      const table = await screen.findByRole('table')
+
+      await user.click(await within(table).findByRole('button', { name: 'Erledigt' }))
+    }
+
+    await ending()
+    expect(await screen.findByText(/Die erste nicht\./)).toBeTruthy()
+    server.answer('POST', '/deadlines/d-1/done', {})
+    server.answer('GET', firstPage, aPage([]))
+    await ending()
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.queryByText(/Die erste nicht\./)).toBeNull()
+  })
+
   it('is done with a save that got lost once the same card is tried again (opengewerk#1522)', async () => {
     server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
     server.answer('PATCH', '/deadlines/d-1', { message: 'Das Speichern nicht.' }, 503)

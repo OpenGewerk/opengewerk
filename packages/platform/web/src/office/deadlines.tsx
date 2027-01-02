@@ -204,10 +204,10 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // was opened. Its dialog belongs to the screen: in a row it would take on
   // the look of its cell, and go with the row when the list is read again.
   const [ending, setEnding] = useState<View | null>(null)
-  // What the server refused last. Its line says so as long as it is there:
+  // What the server refused, one per deadline. Its line says so as long as it is there:
   // moved to a later day, the deadline may be behind what is loaded, and the
   // refusal would go with it and look like a success.
-  const [refusal, setRefusal] = useState<Refusal<View> | null>(null)
+  const [refusals, setRefusals] = useState<readonly Refusal<View>[]>([])
   // The saves on a card whose answer got lost, which say something only while that is open. One
   // per deadline: the answer to one left before must not take away what the open one says.
   const [lost, setLost] = useState<readonly Refusal<View>[]>([])
@@ -257,12 +257,15 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   const narrow = (change: () => void) => {
     change()
     setOpening(null)
-    setRefusal(null)
+    setRefusals([])
     setLost([])
   }
 
   const onRefused = (id: string, refused: Refusal<View> | null) => {
-    setRefusal((before) => (refused === null && before?.deadline.id !== id ? before : refused))
+    setRefusals((before) => [
+      ...before.filter((each) => each.deadline.id !== id),
+      ...(refused === null ? [] : [refused]),
+    ])
     // Only a new try at the same one is done with what is said of it. What got lost by the
     // time of a refusal is from a later try, on the card opened again.
     if (refused === null) {
@@ -271,15 +274,15 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   }
   /** What the card said before it was left has been read. What comes after that has not. */
   const readOn = (id: string | null) => {
-    setRefusal((before) => (before?.deadline.id === id ? null : before))
+    setRefusals((before) => before.filter((each) => each.deadline.id !== id))
     setLost((before) => before.filter((each) => each.deadline.id !== id))
   }
 
   const unseen = [
-    ...(refusal === null ? [] : [{ ...refusal, key: 'refused' }]),
+    ...refusals.map((each) => ({ ...each, key: `refused ${each.deadline.id}` })),
     ...lost
       .filter((each) => each.deadline.id === editing)
-      .map((each) => ({ ...each, key: 'lost' })),
+      .map((each) => ({ ...each, key: `lost ${each.deadline.id}` })),
   ].filter((each) => !rows.some((row) => row.id === each.deadline.id))
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
@@ -316,7 +319,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               placeholder={props.words.searchPlaceholder}
               onChange={(event) => {
                 setSearch(event.target.value)
-                setRefusal(null)
+                setRefusals([])
                 setLost([])
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
@@ -406,7 +409,9 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 }
 
                 // What was said of it before is over, and only the newer is shown.
-                setRefusal((before) => (before?.deadline.id === now.deadline.id ? null : before))
+                setRefusals((before) =>
+                  before.filter((each) => each.deadline.id !== now.deadline.id),
+                )
                 setLost((before) => [
                   ...before.filter((each) => each.deadline.id !== now.deadline.id),
                   now,

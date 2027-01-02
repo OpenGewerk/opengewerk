@@ -149,6 +149,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Eingabe, sobald die Antwort kam (#1522). Das Formular lässt sich jetzt erst nach der Antwort verlassen. Und lehnt der
   Mailserver den Link an eine neue E-Mail-Adresse spät ab, bleibt eine Adresse stehen, die inzwischen danach
   eingetragen wurde.
+- Für Anwendungen auf dem Fundament: `RecordForm` gibt das Formular jetzt als drittes Argument an `onSubmit` (#1522).
+  Erst wer es an `client.update` weiterreicht, kann einen Wert nach einer verlorenen Antwort wieder zurückstellen.
+  `discardWaitingAddress` und `discardCorrectedAddress` verlangen jetzt die Adressen, die verworfen werden sollen. Warum:
+  Sonst träfe „Verwerfen“ auch eine Adresse, die inzwischen jemand anderes eingetragen hat.
 - Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
   Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
   Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.
