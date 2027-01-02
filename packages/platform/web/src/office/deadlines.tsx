@@ -247,6 +247,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     change()
     setEditing(null)
     setRefusal(null)
+    setLost(null)
   }
 
   const onRefused = (refused: Refusal<View> | null) => {
@@ -310,9 +311,9 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 key={filter.value}
                 pressed={status === filter.value}
                 onPress={() => {
-                  setStatus(filter.value)
-                  setEditing(null)
-                  setRefusal(null)
+                  narrow(() => {
+                    setStatus(filter.value)
+                  })
                 }}
               >
                 {filter.label}

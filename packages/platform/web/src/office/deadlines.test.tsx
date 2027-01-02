@@ -955,6 +955,65 @@ describe('the list of deadlines', () => {
     })
 
     it.each([
+      [
+        'state',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.click(screen.getByRole('button', { name: 'Alle' }))
+          await user.click(screen.getByRole('button', { name: 'Offen' }))
+        },
+      ],
+      [
+        'kind',
+        async (user: ReturnType<typeof userEvent.setup>) => {
+          await user.selectOptions(screen.getByLabelText('Nach Art filtern'), 'door.check')
+          await user.selectOptions(screen.getByLabelText('Nach Art filtern'), '')
+        },
+      ],
+    ])(
+      'says nothing any more once the list was narrowed by %s and its card opened anew (opengewerk#1522)',
+      async (_, narrowAndBack) => {
+        const mine = aDeadline({ ownLeadDays: 2 })
+
+        for (const narrowed of [
+          firstPage,
+          '/deadlines?status=all&limit=50',
+          '/deadlines?status=open&kind=door.check&limit=50',
+        ]) {
+          server.answer('GET', narrowed, aPage([mine]))
+        }
+
+        server.answer(method, path, { message: 'Gerade nicht.' }, status)
+        list()
+
+        const user = userEvent.setup()
+        const open = async () => {
+          await user.click(
+            await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }),
+          )
+        }
+
+        await open()
+        await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+        await user.click(screen.getByRole('button', { name: press }))
+        await screen.findByText('Gerade nicht.')
+        await narrowAndBack(user)
+        await open()
+
+        // A colleague ends it, while the card that is open now has sent nothing.
+        const before = asked(firstPage)
+
+        server.answer('GET', firstPage, aPage([]))
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await waitFor(() => {
+          expect(asked(firstPage)).toBeGreaterThan(before)
+          expect(screen.queryByRole('button', { name: 'Frist zu Paket P-0042 ändern' })).toBeNull()
+        })
+        expect(screen.queryByText(/Gerade nicht/)).toBeNull()
+      },
+    )
+
+    it.each([
       ['its card was closed', 'Abbrechen'],
       ['another one was opened', 'Frist zu P-0043 ändern'],
     ])('still says that a deadline was refused once %s before the answer', async (_, button) => {
