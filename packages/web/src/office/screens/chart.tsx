@@ -108,9 +108,22 @@ export function ChartScreen() {
               what is on screen and its drafts, and says so until a reading goes
               through again. */}
           {view.isError || view.isPaused ? (
-            <p role="alert" className="text-body font-semibold text-conflict">
-              Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="alert" className="text-body font-semibold text-conflict">
+                Der Kontenrahmen ließ sich nicht neu laden; was hier steht, kann veraltet sein.
+              </p>
+              {/* A choice whose answer got lost can be taken back only once it is
+                  read what stands there (#1522). */}
+              <Button
+                size="small"
+                disabled={lock.writing || view.isFetching}
+                onClick={() => {
+                  void view.refetch()
+                }}
+              >
+                Noch einmal laden
+              </Button>
+            </div>
           ) : null}
           <ChoicePanel view={view.data} mayWrite={mayWrite} {...lock} />
           {view.data.chart === null ? null : (

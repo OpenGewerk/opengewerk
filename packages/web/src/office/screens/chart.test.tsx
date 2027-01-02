@@ -690,6 +690,35 @@ describe('a choice whose answer got lost (#1522)', () => {
   })
 })
 
+describe('a choice whose answer got lost, and the reading after it too (#1522)', () => {
+  it('may be taken back once the chart is asked for again', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/chart', { ...kept, own: [] })
+    serverSays('PUT', '/settings/chart', {}, 502)
+    mount()
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'SKR04' }))
+    serverSays('GET', '/settings/chart', { message: 'Das Lesen nicht.' }, 502)
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(stale)).toBeTruthy()
+
+    serverSays('GET', '/settings/chart', { ...kept, chart: 'skr04', own: [] })
+
+    const again = screen.getByRole('button', { name: 'Noch einmal laden' })
+
+    await waitFor(() => {
+      expect(locked(again)).toBe(false)
+    })
+    await userEvent.click(again)
+    expect(await screen.findByText('Gewählt: SKR04.')).toBeTruthy()
+    expect(screen.queryByText(stale)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'SKR03' }))
+    expect(locked(screen.getByRole('button', { name: 'Speichern' }))).toBe(false)
+  })
+})
+
 describe('a choice the server refuses', () => {
   it('reads the chart again, so that the own account that holds it is seen', async () => {
     signedInAs('owner')
