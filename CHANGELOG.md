@@ -141,6 +141,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rollen unter „Zugänge“ sind so lange gesperrt, weil ein Haken immer alle Rollen speichert. Kommt die Antwort zu
   einer Frist erst, wenn schon eine andere offen ist oder dieselbe noch einmal, bleibt diese jetzt offen, samt dem, was
   darin eingetragen ist.
+- Wer unter „Zugänge“ zwei Rollen schnell hintereinander anhakte, verlor die erste wieder (#1522). Die Kästen warten
+  jetzt, bis die Liste neu gelesen ist.
 - Nach „Verwerfen“ einer wartenden E-Mail-Adresse zeigt das Feld wieder die geltende (#1522). Die verworfene blieb
   darin stehen, und das nächste Speichern forderte sie noch einmal an.
 - Wer „Zugang anlegen“ verließ, während noch gespeichert wurde, und gleich den nächsten anlegte, verlor dessen

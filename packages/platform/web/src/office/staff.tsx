@@ -15,7 +15,7 @@ import { Cell, Column } from '../components/table.js'
 import { date, moment } from '../format.js'
 import { deviceName } from '../session/device-name.js'
 import { accountQuery, useRight } from '../session/queries.js'
-import { readWhereLost } from '../session/read-anew.js'
+import { readAnew, readWhereLost } from '../session/read-anew.js'
 import {
   invite,
   openInvitations,
@@ -136,9 +136,9 @@ export function StaffScreen({
   const roles = useMutation({
     mutationFn: ({ userId, wanted }: { userId: string; wanted: readonly string[] }) =>
       setRoles(userId, wanted),
-    onSuccess: refresh,
     // Nobody ticks a box again before it is read what stands there: the next
     // change sends all of the roles, by what the row shows (opengewerk#1522).
+    onSuccess: () => readAnew(queries, ['staff'], ['invitations']),
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Rollen ließen sich nicht ändern.'))
 

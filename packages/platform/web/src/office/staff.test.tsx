@@ -456,6 +456,48 @@ describe('the staff screen', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Diese Rolle gibt es hier nicht.')
   })
 
+  it('keeps a role just given where another box is ticked right after it (opengewerk#1522)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    await mayChange()
+
+    const person = userEvent.setup()
+    const box = (role: string) =>
+      within(rowOf('Max Mitglied')).getByLabelText<HTMLInputElement>(role)
+    const through = globalThis.fetch
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === undefined || init.method === 'GET') {
+        await reading
+      }
+
+      return through(path, init)
+    })
+    await person.click(box('Gast'))
+    await waitFor(() => {
+      expect(sent('PATCH', '/staff/u-2')).toHaveLength(1)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(box('Leitung').disabled).toBe(true)
+
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['member', 'guest'] }])
+    read()
+    await waitFor(() => {
+      expect(box('Leitung').disabled).toBe(false)
+    })
+    await person.click(box('Leitung'))
+    await waitFor(() => {
+      const last = sent('PATCH', '/staff/u-2')[1] as { readonly roles: readonly string[] }
+
+      expect([...last.roles].sort()).toEqual(['guest', 'lead', 'member'])
+    })
+  })
+
   it('takes a role away again that was given though the answer got lost, and not before the list is read (opengewerk#1522)', async () => {
     server.answer('PATCH', '/staff/u-2', null, 502)
     staffScreen()
