@@ -150,13 +150,15 @@ describe('the changes a page has given up', () => {
 
   it('are not waited for where every request that carries them could be stopped', async () => {
     const { changes } = changesAt()
+    // So patient that this test would be given up long before it is.
+    const { changes: patient } = changesAt(10 * minute)
     const [stopped, half] = [newId<'change'>(), newId<'change'>()]
 
-    changes.begin('mia', stopped, '/sync', () => true)
+    patient.begin('mia', stopped, '/sync', () => true)
+    expect(await patient.giveUp('mia', [stopped], '/sync')).toEqual([stopped])
+
     changes.begin('mia', half, '/sync', () => true)
     changes.begin('mia', half, '/sync', () => false)
-
-    expect(await changes.giveUp('mia', [stopped], '/sync')).toEqual([stopped])
     expect(await refusalOf(changes.giveUp('mia', [half], '/sync'))).toBe(503)
   })
 })

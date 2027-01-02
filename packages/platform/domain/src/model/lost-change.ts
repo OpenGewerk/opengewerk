@@ -23,8 +23,8 @@ export const givenUpHeader = 'x-given-up'
 /**
  * How many given up changes a page names at most, the latest ones. Without a
  * network every attempt is one more, and after so many of them with no answer
- * in between a request from before the first is not on its way any more. Not
- * more, as the server answers with the list: a proxy may take no more than
+ * in between a request from before the first is hardly on its way any more.
+ * Not more, as the server answers with the list: a proxy may take no more than
  * four kilobytes of headers in all, and this is about half of that.
  */
 export const mostGivenUp = 50

@@ -187,7 +187,7 @@ const changing = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 /**
  * Keeps a change whose answer got lost from overtaking a newer one. Registered
  * by the application as the first interceptor of every route, with
- * `LostChanges` beside it: behind the guards, which know the account, and
+ * `LostChanges` beside it as a value, `new LostChanges()`: behind the guards, which know the account, and
  * around everything a route does, however many transactions that takes.
  *
  * A request that names nothing goes through as it always did, the one of a
