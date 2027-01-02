@@ -2347,6 +2347,37 @@ describe('an exchange with the server', () => {
       expect(sent()).toEqual([{ kind: 'steel' }])
     })
 
+    it('leaves it alone at another record also where the first one fails only then', async () => {
+      const client = await start(transport)
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [
+          row({ id: 's-1', name: 'Hall', kind: 'wood' }),
+          row({ id: 's-2', name: 'Hall', kind: 'wood', changeSequence: 2 }),
+        ],
+      })
+
+      let fail = (_error: Error) => {}
+      const patching = vi.spyOn(writer, 'patch').mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject
+          }),
+      )
+      const first = save(client, { ...opened, name: 'Cellar' })
+
+      await vi.waitFor(() => {
+        expect(patching).toHaveBeenCalledOnce()
+      })
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+      fail(lost)
+      await first
+      await client.update('shelves', 's-2', { ...opened, kind: 'glass' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }, { kind: 'glass' }])
+    })
+
     it('sends a field in doubt beside it as the form shows it, also where the device holds the same', async () => {
       const client = await afterLosing()
 

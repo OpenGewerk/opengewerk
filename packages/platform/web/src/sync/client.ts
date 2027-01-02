@@ -1268,19 +1268,26 @@ export class SyncClient {
           return { outcome: 'queued', id }
         }
 
+        // Not where the form stands for another record by the time the answer comes.
+        const noteSent = (answered: boolean) => {
+          if (form !== undefined && this.recordOf.get(form) === `${entity}/${id}`) {
+            this.noteSent(form, sendable, answered)
+          }
+        }
+
         try {
           await this.writer.patch(entity, id, sendable, this.store.owner)
         } catch (error) {
           // A refusal leaves all as it was, also what an earlier save left open.
           if (!isRefusedForGood(error)) {
-            this.noteSent(form, sendable, false)
+            noteSent(false)
             unsure = { unsure: true }
           }
 
           throw error
         }
 
-        this.noteSent(form, sendable, true)
+        noteSent(true)
       }
 
       await this.synchronise()

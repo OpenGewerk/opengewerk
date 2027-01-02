@@ -198,8 +198,9 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   // moved to a later day, the deadline may be behind what is loaded, and the
   // refusal would go with it and look like a success.
   const [refusal, setRefusal] = useState<Refusal<View> | null>(null)
-  // A save on the card whose answer got lost, which says something only while that is open.
-  const [lost, setLost] = useState<Refusal<View> | null>(null)
+  // The saves on a card whose answer got lost, which say something only while that is open. One
+  // per deadline: the answer to one left before must not take away what the open one says.
+  const [lost, setLost] = useState<readonly Refusal<View>[]>([])
   const refresh = useRefresh(props.afterChange)
   const wanted = useDeferredValue(search.trim())
   const { people } = props.usePeople()
@@ -247,23 +248,21 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
     change()
     setEditing(null)
     setRefusal(null)
-    setLost(null)
+    setLost([])
   }
 
   const onRefused = (refused: Refusal<View> | null) => {
     setRefusal(refused)
-    setLost(null)
+    setLost([])
   }
   /** What the card said before it was left has been read. What comes after that has not. */
   const readOn = (id: string | null) => {
-    const others = (before: Refusal<View> | null) => (before?.deadline.id === id ? null : before)
-
-    setRefusal(others)
-    setLost(others)
+    setRefusal((before) => (before?.deadline.id === id ? null : before))
+    setLost((before) => before.filter((each) => each.deadline.id !== id))
   }
 
   const unseen =
-    [refusal, lost?.deadline.id === editing ? lost : null].find(
+    [refusal, lost.find((each) => each.deadline.id === editing) ?? null].find(
       (each) => each !== null && !rows.some((row) => row.id === each.deadline.id),
     ) ?? null
   const opened = rows.find((row) => row.id === editing) ?? null
@@ -302,7 +301,7 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
               onChange={(event) => {
                 setSearch(event.target.value)
                 setRefusal(null)
-                setLost(null)
+                setLost([])
               }}
               className="h-8 w-[260px] rounded-control border border-line-strong bg-surface px-2.5 text-[14px] text-ink max-lg:h-10 max-lg:w-full"
             />
@@ -382,7 +381,12 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
                 setEnding(opened)
               }}
               onRefused={onRefused}
-              onLost={setLost}
+              onLost={(now) => {
+                setLost((before) => [
+                  ...before.filter((each) => each.deadline.id !== now.deadline.id),
+                  now,
+                ])
+              }}
               // Only itself: an answer that comes late finds another one open by then.
               onClose={() => {
                 readOn(opened.id)

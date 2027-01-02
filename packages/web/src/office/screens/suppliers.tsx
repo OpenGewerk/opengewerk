@@ -62,7 +62,7 @@ import {
 } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, Pencil, Plus, Trash2, Truck } from 'lucide-react'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 
 import { addressLine, countryOptions } from '../../app/format.js'
 import { useMay } from '../../app/queries.js'
@@ -334,7 +334,19 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
   const [unsure, setUnsure] = useState(false)
   // Whether any save got no answer, also one of the word on the metal alone: what is
   // shown may be from before it.
-  const [stale, setStale] = useState(false)
+  // Left that way and come back to, it is as well, until it is read.
+  const [left] = useState(
+    () => queries.getQueryState(['supplier-markup', supplierId])?.isInvalidated === true,
+  )
+  const [stale, setStale] = useState(left)
+
+  useEffect(() => {
+    if (left) {
+      void readAnew(queries, ['supplier-markup', supplierId]).then(() => {
+        setStale(false)
+      })
+    }
+  }, [left, queries, supplierId])
 
   const save = useMutation({
     mutationFn: (said: {

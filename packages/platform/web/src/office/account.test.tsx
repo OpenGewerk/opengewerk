@@ -264,6 +264,28 @@ describe('the own details on the account screen', () => {
     expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'Mia@nord.example.de' }])
   })
 
+  it.each([
+    ['take back the address that waits where it is the one in doubt', 'Mia.neu@nord.example.de', 1],
+    ['leave it alone where it was entered elsewhere since', 'mia.anders@nord.example.de', 0],
+  ])('%s (opengewerk#1522)', async (_, email, times) => {
+    const { details, type, confirm } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('DELETE', '/auth/account/address', {})
+    server.answer('GET', '/auth/account/address', {
+      email,
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await details.findByText(email)
+    await type('mia@nord.example.de')
+    await confirm()
+    await waitFor(() => {
+      expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'mia@nord.example.de' }])
+    })
+    expect(sent('DELETE', '/auth/account/address')).toHaveLength(times)
+  })
+
   it('leave an address alone that was set back and discarded with its button (opengewerk#1522)', async () => {
     const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
 

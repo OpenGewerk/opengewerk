@@ -1063,8 +1063,16 @@ function EditAccess<Value>({
 
     // The fields of the request that is on its way.
     let asked: readonly string[] = []
+    // Where it was taken or nobody answered: a refused one may be entered by somebody else.
+    const addressAsked = () => {
+      if (asked.includes('email')) {
+        setAddresses((before) => [...before, email.trim().toLowerCase()])
+      }
+    }
     const answered = () => {
       const known = asked
+
+      addressAsked()
 
       setUnsure((before) => before.filter((field) => !known.includes(field)))
       onSaved()
@@ -1089,12 +1097,6 @@ function EditAccess<Value>({
         const sent = {
           ...(nameChanged ? { name: name.trim() } : {}),
           ...(emailChanged ? { email: email.trim() } : {}),
-        }
-
-        if (sent.email !== undefined) {
-          const address = sent.email.toLowerCase()
-
-          setAddresses((before) => [...before, address])
         }
 
         await correctAccount(person.userId, sent)
@@ -1148,6 +1150,7 @@ function EditAccess<Value>({
       )
 
       if (!isRefusedForGood(error)) {
+        addressAsked()
         // It may have come through, and the list behind the dialog then says so.
         onSaved()
       }

@@ -472,6 +472,52 @@ describe('a supplier', () => {
     })
   })
 
+  it('opens no form after a lost answer on a page left and come back to either, before it is read (#1522)', async () => {
+    const standing = (basisPoints: number) => {
+      serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+        basisPoints,
+        business: 2500,
+        pending: false,
+      })
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    standing(2200)
+    // What was read counts as new for a while, as it does in the application.
+    await mount('/lieferanten/s-1', 30_000)
+
+    const through = globalThis.fetch
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    standing(3000)
+
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => {
+      read = resolve
+    })
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      await reading
+
+      return through(path, init)
+    })
+    await act(() => router.navigate({ to: '/lieferanten' }))
+    await act(() => router.navigate({ to: '/lieferanten/s-1' }))
+    expect(await screen.findByText(/^22 %, ein eigener Aufschlag/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    read()
+    expect(await screen.findByText(/^30 %, ein eigener Aufschlag/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    })
+  })
+
   it('opens no form again without a connection before it is read what stands there (#1522)', async () => {
     const standing = (basisPoints: number) => {
       serverSays('GET', /^\/suppliers\/s-1\/markup$/, {

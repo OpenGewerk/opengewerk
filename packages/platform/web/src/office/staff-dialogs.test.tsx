@@ -1333,6 +1333,61 @@ describe('the access of somebody', () => {
       ])
     })
 
+    it('takes back an address whose answer got lost, and which the list says is waiting', async () => {
+      const { person, dialog } = await afterLosing('/staff/u-2/account', 502, async (shown) => {
+        await typed('E-Mail', 'm.neu@nord.example.de')(shown)
+        server.answer('GET', '/staff', [
+          lea,
+          {
+            ...max,
+            pendingEmail: 'M.neu@nord.example.de',
+            pendingUntil: '2026-10-31T09:14:00.000Z',
+          },
+        ])
+      })
+
+      await within(dialog).findByText('M.neu@nord.example.de')
+      server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().slice(-2)).toEqual([
+        'DELETE /staff/u-2/account/address',
+        'PATCH /staff/u-2/account',
+      ])
+    })
+
+    it('leaves an address refused here that somebody else entered after it', async () => {
+      const { person, dialog } = await afterLosing(
+        '/staff/u-2/account',
+        502,
+        typed('E-Mail', 'm.neu@nord.example.de'),
+      )
+
+      server.answer('PATCH', '/staff/u-2/account', { message: 'Schon vergeben.' }, 409)
+      await typed('E-Mail', 'mo@nord.example.de')(dialog)
+      await save(person, dialog)
+      expect(await within(dialog).findByText('Schon vergeben.')).toBeTruthy()
+      server.answer('GET', '/staff', [
+        lea,
+        {
+          ...max,
+          pendingEmail: 'mo@nord.example.de',
+          pendingUntil: '2026-10-31T09:14:00.000Z',
+        },
+      ])
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      await within(dialog).findByText('mo@nord.example.de')
+      server.answer('PATCH', '/staff/u-2/account', {})
+      await typed('E-Mail', max.email)(dialog)
+      await save(person, dialog)
+      await untilClosed()
+
+      expect(written().filter((line) => line.startsWith('DELETE'))).toEqual([])
+    })
+
     it('sends a last day set back that has passed once, and a role without it then', async () => {
       server.answer('GET', '/staff', [lea, { ...max, lastDay: '2020-01-31' }])
 

@@ -47,6 +47,11 @@ export function OwnDetails() {
   // and goes out again, also where it was set back to what the account said before.
   // The account read again does not tell: without a connection it is the one kept here.
   const [unsure, setUnsure] = useState<readonly ('name' | 'email')[]>([])
+  // The addresses among them. One that waits and is none of them was entered elsewhere, in
+  // another tab, and stays.
+  const [addresses, setAddresses] = useState<readonly string[]>([])
+  const waitsFor = waiting.data?.email.toLowerCase()
+  const mayBeFromHere = waitsFor === undefined || addresses.includes(waitsFor)
 
   // What stands in the fields: what was typed, or else what the account says.
   const shownName = name ?? account.data?.name ?? ''
@@ -80,7 +85,7 @@ export function OwnDetails() {
     try {
       // Set back to the one in force: the one that may wait for its link must not
       // take effect any more, and a change that changes nothing leaves it.
-      if (unsure.includes('email') && !anotherEmail) {
+      if (unsure.includes('email') && !anotherEmail && mayBeFromHere) {
         await discardWaitingAddress()
       }
 
@@ -99,6 +104,10 @@ export function OwnDetails() {
       setTrouble(error instanceof RequestRefused ? error.message : 'Die Änderung kam nicht an.')
 
       if (!isRefusedForGood(error)) {
+        if (change.email !== undefined) {
+          setAddresses((before) => [...before, shownEmail.trim().toLowerCase()])
+        }
+
         setUnsure((before) => [
           ...new Set([
             ...before,
