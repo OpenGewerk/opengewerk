@@ -5,7 +5,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -990,6 +990,10 @@ describe('the access of somebody', () => {
     await waitFor(() => {
       expect(written()).toEqual(['DELETE /staff/u-2/account/address'])
     })
+    // The one that is shown, and not one somebody else entered since.
+    expect(sent('DELETE', '/staff/u-2/account/address')).toEqual([
+      { addresses: ['m.neu@nord.example.de'] },
+    ])
   })
 
   it.each([
@@ -1063,6 +1067,107 @@ describe('the access of somebody', () => {
     })
     expect(screen.queryByText('Max Mitglied')).toBeNull()
     expect(screen.queryByText(invitation.email)).toBeNull()
+  })
+
+  /** Holds the answer to a request back until it is let go, and everything else goes on. */
+  function holdBack(method: string, path: string) {
+    const reached = globalThis.fetch
+    let letGo = () => {}
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      const answer = await reached(asked, init)
+
+      if (init?.method === method && asked === path) {
+        await held
+      }
+
+      return answer
+    })
+
+    return letGo
+  }
+
+  it('leaves the dialog of another one open where the answer to one left before comes late', async () => {
+    server.answer('PATCH', '/staff/u-2/account', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const first = await accessOfMax(person)
+    const letGo = holdBack('PATCH', '/staff/u-2/account')
+    const reads = () => server.heard.filter((call) => call.path === '/staff').length
+    const before = reads()
+
+    await userEvent.type(within(first).getByLabelText('Name'), 'x')
+    await save(person, first)
+    await person.keyboard('{Escape}')
+    await untilClosed()
+    await person.click(screen.getByRole('button', { name: 'Lea Leitung bearbeiten' }))
+
+    const second = await screen.findByRole('dialog', { name: 'Zugang bearbeiten' })
+
+    await userEvent.type(within(second).getByLabelText('Name'), 'y')
+    letGo()
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(within(second).getByLabelText<HTMLInputElement>('Name').value).toBe('Lea Leitungy')
+    expect(second.isConnected).toBe(true)
+  })
+
+  it('leaves a new access begun anew open where the one left before was made late', async () => {
+    server.answer('POST', '/staff', { link: '/einladung/eins' })
+    staffScreen()
+
+    const person = userEvent.setup()
+    const first = await newAccess(person)
+    const letGo = holdBack('POST', '/staff')
+
+    await userEvent.type(within(first).getByLabelText(/^Name/), 'Lina Link')
+    await userEvent.type(within(first).getByLabelText(/^E-Mail/), 'lina@nord.example.de')
+    await person.click(within(first).getByRole('button', { name: 'Link erzeugen' }))
+    await person.keyboard('{Escape}')
+    await untilClosed()
+
+    const second = await newAccess(person)
+
+    await userEvent.type(within(second).getByLabelText(/^Name/), 'Otto')
+    letGo()
+    expect(await screen.findByLabelText('Einmal-Link')).toBeTruthy()
+    expect(second.isConnected).toBe(true)
+  })
+
+  it('saves nothing from an open dialog over a list that could not be read anew', async () => {
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+
+    await userEvent.type(within(dialog).getByLabelText(/^Letzter Tag/), '2999-10-31')
+    server.answer('GET', '/staff', { message: 'Gerade nicht.' }, 503)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    expect(await within(dialog).findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+
+    const button = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Speichern' })
+
+    expect(button.disabled).toBe(true)
+    fireEvent.submit(button.closest('form') as HTMLFormElement)
+    expect(written()).toEqual([])
+
+    // A colleague gave another role meanwhile, and that one goes out with the day.
+    server.answer('GET', '/staff', [lea, { ...max, roles: ['lead'] }])
+    server.answer('PATCH', '/staff/u-2', {})
+    await person.click(within(dialog).getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(button.disabled).toBe(false)
+    })
+    await person.click(button)
+    await untilClosed()
+    expect(sent('PATCH', '/staff/u-2')).toMatchObject([{ roles: ['lead'], lastDay: '2999-10-31' }])
   })
 
   it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {

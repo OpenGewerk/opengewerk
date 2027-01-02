@@ -1125,8 +1125,15 @@ export class SyncClient {
       : this.edit(entity, id, 'update', changed, seen)
   }
 
-  /** The fields a form sent to a route, and whether the last time was answered (opengewerk#1522). */
-  private readonly sentFrom = new WeakMap<object, ReadonlyMap<string, boolean>>()
+  /**
+   * The fields a form sent to a route (opengewerk#1522): null where the last time was left
+   * without an answer, or else the round of the exchange that had begun by the answer.
+   */
+  private readonly sentFrom = new WeakMap<object, ReadonlyMap<string, number | null>>()
+
+  /** The rounds of the exchange so far, and the last one that brought everything. */
+  private round = 0
+  private broughtBy = 0
 
   /** The record a form wrote to last, as an object of its own each time the form turns to one. */
   private readonly recordOf = new WeakMap<object, { readonly record: string }>()
@@ -1141,13 +1148,14 @@ export class SyncClient {
     }
   }
 
-  private sent(form: object | undefined): ReadonlyMap<string, boolean> {
+  private sent(form: object | undefined): ReadonlyMap<string, number | null> {
     return (form === undefined ? undefined : this.sentFrom.get(form)) ?? new Map()
   }
 
   private noteSent(form: object | undefined, sent: Draft, answered: boolean): void {
     if (form !== undefined) {
-      const fields = Object.keys(sent).map((field) => [field, answered] as const)
+      const known = answered ? this.round : null
+      const fields = Object.keys(sent).map((field) => [field, known] as const)
 
       this.sentFrom.set(form, new Map([...this.sent(form), ...fields]))
     }
@@ -1173,7 +1181,9 @@ export class SyncClient {
 
   /** The fields of a form a save asked for without an answer: nobody knows what stands there. */
   unanswered(form: object | undefined): ReadonlySet<string> {
-    return new Set([...this.sent(form)].flatMap(([field, answered]) => (answered ? [] : [field])))
+    return new Set(
+      [...this.sent(form)].flatMap(([field, known]) => (known === null ? [field] : [])),
+    )
   }
 
   /**
@@ -1245,6 +1255,12 @@ export class SyncClient {
     // after, also come back to this one, and what becomes of this save is none of its then.
     const turned = form === undefined ? undefined : this.recordOf.get(form)
     const sentBefore = this.sent(form)
+    // Sent before, and no pull that began after the answer has brought it yet.
+    const isOpen = (field: string) => {
+      const known = sentBefore.get(field)
+
+      return known !== undefined && (known === null || this.broughtBy <= known)
+    }
 
     try {
       // Asked of the store first: the route takes the cookie of whoever is
@@ -1263,7 +1279,7 @@ export class SyncClient {
           Object.entries(values).filter(
             ([field, value]) =>
               !this.rules.isSetByServer(entity, field) &&
-              (held === null || sentBefore.has(field) || !sameAsHeld(held[field], value)),
+              (held === null || isOpen(field) || !sameAsHeld(held[field], value)),
           ),
         )
 
@@ -1669,6 +1685,7 @@ export class SyncClient {
     this.publish({ exchanging: true, ...(this.outdated ? outdatedTrouble : untroubled) })
 
     const files = this.files
+    const round = ++this.round
 
     this.files = 'new'
 
@@ -1711,6 +1728,11 @@ export class SyncClient {
       const pulled = await this.pullChanges()
 
       this.outdated = pulled.outdated
+
+      // One that stopped at the limit of its pages may not have brought a save yet.
+      if (pulled.complete) {
+        this.broughtBy = round
+      }
 
       // Everything that settled is in the rows now, as the server holds it,
       // once the pull got to the end. One that stopped at the limit of its

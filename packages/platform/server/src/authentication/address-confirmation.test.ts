@@ -10,7 +10,12 @@ import type { MailContext } from '../mail/context.js'
 import { type FakeSmtpServer, fakeSmtpServer } from '../mail/test-smtp.js'
 import { smtpTransport } from '../mail/transport.js'
 import { SecretKey } from '../secrets/key.js'
-import { addressNeedsMail, addressUnconfirmed, confirmAddress } from './address-confirmation.js'
+import {
+  addressNeedsMail,
+  addressUnconfirmed,
+  confirmAddress,
+  requestAddress,
+} from './address-confirmation.js'
 import { sweepExpiredAddresses } from './address-sweep.js'
 import { correctAccount } from './administration.js'
 import type { AddressMail } from './notices.js'
@@ -574,6 +579,32 @@ describe('an address taken back by whoever asked for it (opengewerk#1522)', () =
         [idOf(nina)],
       )
     ).rows.some((row) => row.email === email)
+
+  it('stays where the mail to one entered before it is refused late', async () => {
+    const account = { userId: idOf(nina), name: nina.name, email: 'nina.neu@nord.example.de' }
+    const ask = (email: string, confirmation: () => Promise<void>) =>
+      requestAddress(
+        instance.database,
+        { ready: () => Promise.resolve(true), confirmation } as unknown as AddressMail,
+        account,
+        email,
+        idOf(nina),
+      )
+    const refused = () => Promise.reject(new Error('refused'))
+
+    await expect(ask('nina.eins@nord.example.de', refused)).rejects.toThrow(
+      'ließ sich nicht senden',
+    )
+    expect(await waitsFor('nina.eins@nord.example.de')).toBe(false)
+
+    await expect(
+      ask('nina.eins@nord.example.de', async () => {
+        await ask('nina.zwei@nord.example.de', () => Promise.resolve())
+        await refused()
+      }),
+    ).rejects.toThrow('ließ sich nicht senden')
+    expect(await waitsFor('nina.zwei@nord.example.de')).toBe(true)
+  })
 
   it.each(['one’s own', 'corrected'])(
     'goes where it is the one that waits, and leaves another one: %s',

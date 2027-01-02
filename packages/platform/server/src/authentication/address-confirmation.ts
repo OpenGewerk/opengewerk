@@ -141,8 +141,13 @@ export async function requestAddress(
       { change: email !== normalise(account.email), token, expiresAt },
     )
   } catch (error) {
-    // A link nobody received leaves nothing waiting.
-    await discardAddress(database, account.userId, requestedBy)
+    // A link nobody received leaves nothing waiting. Only its own: another address may
+    // have been entered while the mail server took its time.
+    await database.forInstance(
+      (tx) =>
+        tx.delete(authAddressConfirmations).where(eq(authAddressConfirmations.tokenHash, hash)),
+      requestedBy,
+    )
     console.error('The mail with the link to an address was refused.', error)
 
     throw new BadGatewayException(

@@ -40,6 +40,28 @@ describe('a field in doubt (opengewerk#1522)', () => {
     expect(unsure.current.has('role')).toBe(false)
   })
 
+  it.each([
+    ['is none where what was asked for was read before the answer was given up', ['Mo'], false],
+    ['is none either where somebody else has set it since', ['Mo', 'Mia'], false],
+    ['is one where only something else was read', ['Mia'], true],
+  ])('%s', (_, reads, doubtful) => {
+    const { result, rerender } = renderHook(({ name }) => useDoubts({ name }), {
+      initialProps: { name: 'Max' },
+    })
+    // The render the save was sent in.
+    const { add } = result.current
+
+    for (const name of reads) {
+      rerender({ name })
+    }
+
+    act(() => {
+      add({ name: 'Mo' })
+    })
+
+    expect(result.current.has('name')).toBe(doubtful)
+  })
+
   it('is none any more once it is settled, and the others stay', () => {
     const unsure = after('Mo')
 

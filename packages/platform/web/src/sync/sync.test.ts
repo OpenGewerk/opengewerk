@@ -2473,6 +2473,55 @@ describe('an exchange with the server', () => {
     ])
   })
 
+  it('sends nothing the device holds by now once a pull has brought the save (opengewerk#1522)', async () => {
+    const client = await start(transport)
+    const shelf = (name: string, version: number) => ({
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name, kind: 'wood', version, changeSequence: version })],
+    })
+
+    await holding(client, transport, shelf('Hall', 1))
+
+    const before = { name: 'Hall', kind: 'wood' }
+    const saved = { name: 'Cellar', kind: 'wood' }
+    const form = {}
+
+    transport.refuse = new TypeError('Failed to fetch')
+    await client.update('shelves', 's-1', saved, before, undefined, form)
+    transport.refuse = null
+    await holding(client, transport, shelf('Cellar', 2))
+    // Another device sets it back, and the form that is still open does the same.
+    await holding(client, transport, shelf('Hall', 3))
+    await client.update('shelves', 's-1', before, saved, undefined, form)
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([{ name: 'Cellar' }])
+  })
+
+  it('sends a value set back also after a pull that stopped before its end (opengewerk#1522)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'shelves',
+      rows: [row({ id: 's-1', name: 'Hall', kind: 'wood' })],
+    })
+
+    const before = { name: 'Hall', kind: 'wood' }
+    const saved = { name: 'Cellar', kind: 'wood' }
+    const form = {}
+
+    // There is always one more page, and the save is on none of those it gets to.
+    vi.spyOn(transport, 'pull').mockImplementation((since: number) =>
+      Promise.resolve({ changes: [], cursor: since + 1, hasMore: true }),
+    )
+    await client.update('shelves', 's-1', saved, before, undefined, form)
+    await client.update('shelves', 's-1', before, saved, undefined, form)
+
+    expect(writer.patched.map(({ values }) => values)).toEqual([
+      { name: 'Cellar' },
+      { name: 'Hall' },
+    ])
+  })
+
   it('sends again what the route set along with a save no pull has brought yet (opengewerk#1522)', async () => {
     const client = await start(transport)
 

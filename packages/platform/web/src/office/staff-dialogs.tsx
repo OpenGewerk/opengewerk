@@ -2,7 +2,7 @@ import { accessRights, berlinClock, type RoleDefinition } from '@opengewerk/plat
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Check, Plus } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { useApplication, useStaffSentences } from '../application.js'
@@ -545,7 +545,6 @@ export function StaffDialogsScreen<Value = undefined>({
           additions={additions}
           endingRoles={endingRoles}
           onDone={(made) => {
-            setCreating(false)
             setLink(made.link)
             setMailedTo(made.link === null ? made.email : null)
             refresh()
@@ -567,6 +566,7 @@ export function StaffDialogsScreen<Value = undefined>({
           additions={additions}
           endingRoles={endingRoles}
           afterLastDay={afterLastDay}
+          asked={together(people)}
           onSaved={refresh}
           onClose={() => {
             setEditing(null)
@@ -772,6 +772,25 @@ function LastDayField({
   )
 }
 
+/**
+ * Whether the dialog a request was sent from is still open when the answer
+ * comes. It may have been left with Escape, and the one open by then is
+ * another one, which the answer must not close.
+ */
+function useStillOpen() {
+  const open = useRef(true)
+
+  useEffect(() => {
+    open.current = true
+
+    return () => {
+      open.current = false
+    }
+  }, [])
+
+  return open
+}
+
 function Trouble({ children }: { readonly children: string | null }) {
   return children ? (
     <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -822,6 +841,7 @@ function NewAccess<Value>({
   // click sets it and the submit that follows in the same moment reads it,
   // before React would have rendered a new value.
   const way = useRef<'link' | 'mail'>('link')
+  const stillOpen = useStillOpen()
 
   async function submit() {
     if (role === null) {
@@ -851,6 +871,10 @@ function NewAccess<Value>({
       })
 
       onDone({ link, email: email.trim() })
+
+      if (stillOpen.current) {
+        onClose()
+      }
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht anlegen.'))
       onLost(error)
@@ -966,6 +990,7 @@ function EditAccess<Value>({
   additions,
   endingRoles,
   afterLastDay,
+  asked: list,
   onSaved,
   onClose,
 }: {
@@ -977,6 +1002,8 @@ function EditAccess<Value>({
   readonly additions: StaffAdditions<Value> | undefined
   readonly endingRoles: readonly string[]
   readonly afterLastDay: StaffDialogsScreenProps<Value>['afterLastDay']
+  /** The list the person is from. Over one that could not be read anew nothing is saved. */
+  readonly asked: ReturnType<typeof together>
   /** After each request that went through, so that the lists behind the dialog follow. */
   readonly onSaved: () => void
   readonly onClose: () => void
@@ -985,6 +1012,7 @@ function EditAccess<Value>({
   // without one names nothing, and the server would refuse a change that
   // carried it along.
   const held = person.roles.filter((key) => roles.some((role) => role.key === key))
+  const stillOpen = useStillOpen()
   // Followed where nobody typed: the last day a colleague sets while this is
   // open would otherwise be taken back by a save that changes the role alone.
   const [working, setWorking] = useState(false)
@@ -1052,7 +1080,7 @@ function EditAccess<Value>({
   const needsLastDay = (picked === null ? held : [picked]).some((key) => endingRoles.includes(key))
 
   async function save() {
-    if (role === null) {
+    if (role === null || list.isError) {
       return
     }
 
@@ -1132,7 +1160,9 @@ function EditAccess<Value>({
         answered()
       }
 
-      onClose()
+      if (stillOpen.current) {
+        onClose()
+      }
     } catch (error) {
       const unknown = isRefusedForGood(error) ? [] : asked
       // An account nobody corrects from here, whatever was asked for before: asking for
@@ -1196,6 +1226,7 @@ function EditAccess<Value>({
           void save()
         }}
       >
+        <FromBefore asked={list} locked />
         <FieldLabel>Angaben</FieldLabel>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field
@@ -1242,7 +1273,7 @@ function EditAccess<Value>({
                 disabled={working}
                 onClick={() => {
                   setTrouble(null)
-                  discardCorrectedAddress(person.userId).then(
+                  discardCorrectedAddress(person.userId, [person.pendingEmail ?? '']).then(
                     () => {
                       // Nothing asked for here waits any more, and the next save leaves it at that.
                       setAnsweredFor((before) => ({ ...before, email: undefined }))
@@ -1295,7 +1326,12 @@ function EditAccess<Value>({
           <Button type="button" disabled={working} onClick={onClose}>
             Abbrechen
           </Button>
-          <Button type="submit" tone="primary" icon={Check} disabled={working || role === null}>
+          <Button
+            type="submit"
+            tone="primary"
+            icon={Check}
+            disabled={working || role === null || list.isError}
+          >
             {working ? 'Einen Moment' : 'Speichern'}
           </Button>
         </DialogActions>

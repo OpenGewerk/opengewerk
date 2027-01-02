@@ -447,7 +447,8 @@ describe('the own details on the account screen', () => {
     server.answer('GET', '/auth/account/address', undefined)
     await userEvent.click(within(status).getByRole('button', { name: 'Verwerfen' }))
     await waitFor(() => {
-      expect(sent('DELETE', '/auth/account/address')).toHaveLength(1)
+      // The one that is shown, and not one entered elsewhere since.
+      expect(sent('DELETE', '/auth/account/address')).toEqual([{ addresses: [waiting.email] }])
     })
     await waitFor(() => {
       expect(details.queryByRole('status')).toBeNull()

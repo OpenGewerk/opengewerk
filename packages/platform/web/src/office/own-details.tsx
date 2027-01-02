@@ -144,11 +144,11 @@ export function OwnDetails() {
     }
   }
 
-  async function discard() {
+  async function discard(shown: string) {
     setTrouble(null)
 
     try {
-      await discardWaitingAddress()
+      await discardWaitingAddress([shown])
       setSent(false)
       // Nothing asked for here waits any more.
       unsure.settle(['email'])
@@ -222,7 +222,7 @@ export function OwnDetails() {
             <Button
               size="small"
               onClick={() => {
-                void discard()
+                void discard(pending.email)
               }}
             >
               Verwerfen

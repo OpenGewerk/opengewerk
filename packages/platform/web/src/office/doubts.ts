@@ -1,8 +1,10 @@
 import { useState } from 'react'
 
-interface Doubt {
-  readonly asked: string
-  readonly over: string
+interface Known<Name extends string> {
+  /** What was read of each field since the form is open, each value as it came. */
+  readonly reads: ReadonlyMap<Name, readonly string[]>
+  /** The fields in doubt, with what was asked for. */
+  readonly doubts: ReadonlyMap<Name, string>
 }
 
 /**
@@ -15,30 +17,56 @@ interface Doubt {
  * may set the field from then on, and no save from here takes it back.
  */
 export function useDoubts<Name extends string>(stands: Readonly<Record<Name, string>>) {
-  const [doubts, setDoubts] = useState<ReadonlyMap<Name, Doubt>>(new Map<Name, Doubt>())
+  const names = Object.keys(stands) as Name[]
+  const [known, setKnown] = useState<Known<Name>>(() => ({
+    reads: new Map(names.map((name) => [name, [stands[name]]])),
+    doubts: new Map(),
+  }))
+  const readsOf = (name: Name) => known.reads.get(name) ?? []
+  const changed = names.filter((name) => readsOf(name).at(-1) !== stands[name])
 
-  if ([...doubts].some(([name, { over }]) => stands[name] !== over)) {
-    setDoubts(
-      new Map(
-        [...doubts]
-          .filter(([name, { asked, over }]) => stands[name] === over || stands[name] !== asked)
-          .map(([name, { asked }]) => [name, { asked, over: stands[name] }]),
+  if (changed.length > 0) {
+    setKnown({
+      reads: new Map([
+        ...known.reads,
+        ...changed.map((name) => [name, [...readsOf(name), stands[name]]] as const),
+      ]),
+      doubts: new Map(
+        [...known.doubts].filter(
+          ([name, asked]) => !changed.includes(name) || stands[name] !== asked,
+        ),
       ),
-    )
+    })
   }
 
   return {
-    has: (name: Name) => doubts.has(name),
-    /** To be called from the render the save was sent in, with what it asked for. */
+    has: (name: Name) => known.doubts.has(name),
+    /**
+     * To be called from the render the save was sent in, with what it asked for. What was
+     * read since then may have said already that it came through, whatever was read after.
+     */
     add: (asked: Partial<Readonly<Record<Name, string>>>) => {
-      const added = (Object.entries(asked) as [Name, string][]).map(
-        ([name, value]) => [name, { asked: value, over: stands[name] }] as const,
-      )
+      const fields = Object.entries(asked) as [Name, string][]
 
-      setDoubts((before) => new Map([...before, ...added]))
+      setKnown((now) => {
+        const doubts = new Map(now.doubts)
+
+        for (const [name, value] of fields) {
+          if ((now.reads.get(name) ?? []).slice(readsOf(name).length).includes(value)) {
+            doubts.delete(name)
+          } else {
+            doubts.set(name, value)
+          }
+        }
+
+        return { ...now, doubts }
+      })
     },
-    settle: (names: readonly string[]) => {
-      setDoubts((before) => new Map([...before].filter(([name]) => !names.includes(name))))
+    settle: (settled: readonly string[]) => {
+      setKnown((now) => ({
+        ...now,
+        doubts: new Map([...now.doubts].filter(([name]) => !settled.includes(name))),
+      }))
     },
   }
 }
