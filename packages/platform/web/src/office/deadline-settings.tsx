@@ -199,7 +199,7 @@ function KindCard<Kind extends DeadlineKindView>({
     },
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
-      void readWhereLost(queries, error, ['settings', 'deadlines'])
+      void readWhereLost(queries, error, ['settings', 'deadlines'], ['deadlines'])
     },
   })
 

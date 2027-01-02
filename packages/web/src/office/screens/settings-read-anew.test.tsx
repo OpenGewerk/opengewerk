@@ -1549,8 +1549,13 @@ describe('the holidays', () => {
     says('GET', path, holidays('DE-BY', []))
     says('GET', `${path}&state=DE-BY`, holidays('DE-BY', []))
     says('GET', `${path}&state=DE-HE`, { ...holidays('DE-BY', []), shown: 'DE-HE' })
+    // The absences count by them.
+    queries.setQueryData(['absences', 'a year'], [])
     await person.click(save())
     expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.getQueryState(['absences', 'a year'])?.isInvalidated).toBe(true)
+    })
     await person.selectOptions(state(), 'DE-HE')
     await waitFor(() => {
       expect(held(save())).toBe(false)

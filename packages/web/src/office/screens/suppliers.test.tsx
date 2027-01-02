@@ -384,6 +384,36 @@ describe('a supplier', () => {
     })
   })
 
+  it('reads the articles again where the answer to a markup got lost, and not where it was refused (#1522)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/suppliers\/s-1\/articles\?/, sold(0, true))
+    serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
+      basisPoints: 2200,
+      business: 2500,
+      pending: false,
+    })
+    await mount('/lieferanten/s-1')
+    await screen.findByRole('table', { name: 'Artikel des Lieferanten' })
+
+    const reads = () =>
+      calls.filter((call) => call.method === 'GET' && call.path.includes('/articles?')).length
+    const before = reads()
+    const save = async (status: number) => {
+      serverSays('PUT', /^\/suppliers\/s-1\/markup$/, { message: `Nicht ${status}.` }, status)
+      await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByText(`Nicht ${status}.`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await userEvent.clear(screen.getByLabelText('Eigener Aufschlag'))
+    await userEvent.type(screen.getByLabelText('Eigener Aufschlag'), '30')
+    await save(422)
+    expect(reads()).toBe(before)
+    await save(502)
+    expect(reads()).toBe(before + 1)
+  })
+
   it('leaves the markup alone in a form opened again after a lost answer, and shows it as it stands (#1522)', async () => {
     const standing = (basisPoints: number) => {
       serverSays('GET', /^\/suppliers\/s-1\/markup$/, {
@@ -692,6 +722,8 @@ describe('a supplier', () => {
       await screen.findByText(/^Der neue Stand ließ sich nicht laden/, {}, { timeout: 4000 }),
     ).toBeTruthy()
     expect(table.isConnected).toBe(true)
+    expect(within(table).getByText('Mantelleitung 0')).toBeTruthy()
+    expect(within(table).getAllByText(/^0,54 €/)).toHaveLength(25)
   })
 
   it('says so too where it had no article before, once for each part that could not be read (#1522)', async () => {

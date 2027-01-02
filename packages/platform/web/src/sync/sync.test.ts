@@ -2335,6 +2335,18 @@ describe('an exchange with the server', () => {
       expect(sent()).toEqual([{ kind: 'steel' }])
     })
 
+    it('leaves the field alone at another record the same form is open for by then', async () => {
+      const client = await afterLosing()
+
+      await holding(client, transport, {
+        entity: 'shelves',
+        rows: [row({ id: 's-2', name: 'Attic', kind: 'wood', version: 1, changeSequence: 5 })],
+      })
+      await client.update('shelves', 's-2', { ...opened, kind: 'steel' }, opened, undefined, form)
+
+      expect(sent()).toEqual([{ kind: 'steel' }])
+    })
+
     it('sends a field in doubt beside it as the form shows it, also where the device holds the same', async () => {
       const client = await afterLosing()
 

@@ -112,7 +112,7 @@ function LegalText({
     },
     onError: (error) => {
       setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
-      void readWhereLost(queries, error, ['instance-legal-texts'])
+      void readWhereLost(queries, error, ['instance-legal-texts'], legalTextsQuery.queryKey)
     },
   })
   const changedAt = changedLine(view)

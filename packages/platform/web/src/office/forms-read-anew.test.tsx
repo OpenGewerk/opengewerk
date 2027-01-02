@@ -352,8 +352,13 @@ describe('what somebody else saved meanwhile', () => {
 
     const person = await opened(form)
 
+    // The deadlines name what is set here.
+    queries.setQueryData(['deadlines', 'kinds'], [])
     await person.click(button())
     expect(await screen.findByRole('alert')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.getQueryState(['deadlines', 'kinds'])?.isInvalidated).toBe(true)
+    })
     await person.clear(box('Vorlauf'))
     await person.type(box('Vorlauf'), '1')
     // It came through all the same, and somebody has changed another since.

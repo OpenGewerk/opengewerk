@@ -360,6 +360,7 @@ function SupplierMarkupPanel({ supplierId }: { readonly supplierId: string }) {
           queryKey: ['supplier-markup', supplierId],
           refetchType: 'none',
         })
+        void queries.invalidateQueries({ queryKey: ['articles'] })
       }
 
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))

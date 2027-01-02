@@ -117,7 +117,7 @@ export function HolidaysScreen() {
           ? error.message
           : 'Die Feiertage ließen sich nicht speichern.',
       )
-      void readWhereLost(queries, error, holidaysKey)
+      void readWhereLost(queries, error, holidaysKey, absencesKey)
     } finally {
       setBusy(false)
     }

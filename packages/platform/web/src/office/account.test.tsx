@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -262,6 +262,24 @@ describe('the own details on the account screen', () => {
     expect(await details.findByText('Gespeichert.')).toBeTruthy()
     expect(sent('DELETE', '/auth/account/address')).toHaveLength(1)
     expect(sent('PATCH', '/auth/account')).toEqual([{ email: 'Mia@nord.example.de' }])
+  })
+
+  it('leave an address alone that was set back and discarded with its button (opengewerk#1522)', async () => {
+    const { details, type } = await losing('E-Mail', 'mia.neu@nord.example.de')
+
+    server.answer('GET', '/auth/account/address', {
+      email: 'mia.neu@nord.example.de',
+      expiresAt: '2026-10-31T09:14:00.000Z',
+    })
+    server.answer('DELETE', '/auth/account/address', {})
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await type('mia@nord.example.de')
+    expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', false)
+    await userEvent.click(await details.findByRole('button', { name: 'Verwerfen' }))
+    await waitFor(() => {
+      expect(details.getByRole('button', { name: 'Ändern' })).toHaveProperty('disabled', true)
+    })
   })
 
   it('are read again where the answer got lost, as the change may stand there (opengewerk#1522)', async () => {

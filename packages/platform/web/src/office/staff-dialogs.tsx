@@ -1025,6 +1025,11 @@ function EditAccess<Value>({
   }
 
   const taken = { name: answeredFor.name?.value, email: answeredFor.email?.value }
+  // The addresses this dialog asked for. One that waits and is none of them is from somebody
+  // else, and no save from here takes it back.
+  const [addresses, setAddresses] = useState<readonly string[]>([])
+  const waiting = person.pendingEmail?.toLowerCase()
+  const mayBeFromHere = waiting === undefined || addresses.includes(waiting)
   const nameChanged =
     name.trim() !== person.name ||
     name.trim() !== (taken.name ?? person.name) ||
@@ -1072,6 +1077,7 @@ function EditAccess<Value>({
         // Not along with a name alone: what waits by then is from somebody else.
         if (
           emailChanged &&
+          mayBeFromHere &&
           (unsure.includes('email') || taken.email !== undefined) &&
           email.trim().toLowerCase() === person.email.toLowerCase()
         ) {
@@ -1081,6 +1087,12 @@ function EditAccess<Value>({
         const sent = {
           ...(nameChanged ? { name: name.trim() } : {}),
           ...(emailChanged ? { email: email.trim() } : {}),
+        }
+
+        if (sent.email !== undefined) {
+          const address = sent.email.toLowerCase()
+
+          setAddresses((before) => [...before, address])
         }
 
         await correctAccount(person.userId, sent)
@@ -1198,13 +1210,21 @@ function EditAccess<Value>({
                 disabled={working}
                 onClick={() => {
                   setTrouble(null)
-                  discardCorrectedAddress(person.userId).then(onSaved, (error: unknown) => {
-                    setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
-
-                    if (!isRefusedForGood(error)) {
+                  discardCorrectedAddress(person.userId).then(
+                    () => {
+                      // Nothing asked for here waits any more, and the next save leaves it at that.
+                      setAnsweredFor((before) => ({ ...before, email: undefined }))
+                      setUnsure((before) => before.filter((field) => field !== 'email'))
                       onSaved()
-                    }
-                  })
+                    },
+                    (error: unknown) => {
+                      setTrouble(saidWhy(error, 'Die Adresse ließ sich nicht verwerfen.'))
+
+                      if (!isRefusedForGood(error)) {
+                        onSaved()
+                      }
+                    },
+                  )
                 }}
               >
                 Verwerfen

@@ -1407,7 +1407,46 @@ describe('the access of somebody', () => {
         ])
       })
 
-      it('takes back no address with a name alone, once its own was taken back', async () => {
+      /** The dialog once the list says which address waits for its link. */
+      async function untilWaits(dialog: HTMLElement, pendingEmail: string) {
+        server.answer('GET', '/staff', [
+          lea,
+          { ...max, pendingEmail, pendingUntil: '2026-10-31T09:14:00.000Z' },
+        ])
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        await within(dialog).findByText(pendingEmail)
+      }
+
+      const discarded = () => written().filter((each) => each.startsWith('DELETE'))
+
+      it.each([
+        ['a name alone', 'Name', 'Mo', { name: 'Mo' }],
+        ['a role', 'E-Mail', max.email, undefined],
+      ])(
+        'takes back no address of a colleague with %s, once its own was taken back',
+        async (_, label, value, corrected) => {
+          const { person, dialog } = await afterLosingTheRole(
+            typed('E-Mail', 'm.neu@nord.example.de'),
+          )
+
+          server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+          server.answer('PATCH', '/staff/u-2', { message: 'Gerade nicht.' }, 409)
+          await typed('E-Mail', max.email)(dialog)
+          await save(person, dialog)
+          await within(dialog).findByText('Gerade nicht.')
+          server.answer('PATCH', '/staff/u-2', {})
+          await untilWaits(dialog, 'mia@nord.example.de')
+          await typed(label, value)(dialog)
+          await save(person, dialog)
+          await untilClosed()
+
+          expect(sent('PATCH', '/staff/u-2/account')[2]).toEqual(corrected)
+          expect(discarded()).toHaveLength(1)
+        },
+      )
+
+      it('takes back nothing with a name alone either, before the list says what waits', async () => {
         const { person, dialog } = await afterLosingTheRole(
           typed('E-Mail', 'm.neu@nord.example.de'),
         )
@@ -1417,14 +1456,59 @@ describe('the access of somebody', () => {
         await typed('E-Mail', max.email)(dialog)
         await save(person, dialog)
         await within(dialog).findByText('Gerade nicht.')
-        // A colleague enters another address meanwhile, which waits for its link.
         server.answer('PATCH', '/staff/u-2', {})
         await typed('Name', 'Mo')(dialog)
         await save(person, dialog)
         await untilClosed()
 
-        expect(sent('PATCH', '/staff/u-2/account').at(-1)).toEqual({ name: 'Mo' })
-        expect(written().filter((each) => each.startsWith('DELETE'))).toHaveLength(1)
+        expect(discarded()).toHaveLength(1)
+      })
+
+      it('takes back no address of a colleague that replaced its own', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        await typed('E-Mail', max.email)(dialog)
+        await untilWaits(dialog, 'mia@nord.example.de')
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toEqual([])
+      })
+
+      it('takes back its own address that the list says waits', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'M.Neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+        await typed('E-Mail', max.email)(dialog)
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toHaveLength(1)
+      })
+
+      it('takes nothing back again that was discarded with its button', async () => {
+        const { person, dialog } = await afterLosingTheRole(
+          typed('E-Mail', 'm.neu@nord.example.de'),
+        )
+
+        server.answer('DELETE', '/staff/u-2/account/address', { userId: 'u-2' })
+        await untilWaits(dialog, 'm.neu@nord.example.de')
+        await typed('E-Mail', max.email)(dialog)
+        server.answer('GET', '/staff', [lea, max])
+        await person.click(within(dialog).getByRole('button', { name: 'Verwerfen' }))
+        await waitFor(() => {
+          expect(within(dialog).queryByText('m.neu@nord.example.de')).toBeNull()
+        })
+        await save(person, dialog)
+        await untilClosed()
+
+        expect(discarded()).toHaveLength(1)
+        expect(sent('PATCH', '/staff/u-2/account')).toHaveLength(1)
       })
 
       it.each([

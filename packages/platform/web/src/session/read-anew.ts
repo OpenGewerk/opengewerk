@@ -70,14 +70,16 @@ export async function readAnew(
  * come through all the same (opengewerk#1522). A form goes by what was read
  * when it says that there is nothing to save. Set back to what stood there
  * before, it would say so, and the server would keep what nobody wants any
- * more. A refusal changed nothing, and nothing is read.
+ * more. A refusal changed nothing, and nothing is read. `beside` is what the
+ * change touches as well, read anew as `readAnew` does.
  */
 export async function readWhereLost(
   queries: QueryClient,
   error: unknown,
   own: QueryKey,
+  ...beside: readonly QueryKey[]
 ): Promise<void> {
   if (!isRefusedForGood(error)) {
-    await readAnew(queries, own)
+    await readAnew(queries, own, ...beside)
   }
 }

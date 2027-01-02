@@ -134,6 +134,8 @@ export function OwnDetails() {
     try {
       await discardWaitingAddress()
       setSent(false)
+      // Nothing asked for here waits any more.
+      setUnsure((before) => before.filter((field) => field !== 'email'))
       void queries.invalidateQueries({ queryKey: ['waiting-address'] })
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das kam nicht an.')

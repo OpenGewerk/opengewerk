@@ -1106,6 +1106,8 @@ export class SyncClient {
     // take back what somebody else changed there meanwhile.
     const changed = opened === undefined ? values : changedSince(opened, values)
 
+    this.noteRecord(form, `${entity}/${id}`)
+
     return this.needsConnection(entity)
       ? this.writeDirectly(
           entity,
@@ -1125,6 +1127,20 @@ export class SyncClient {
 
   /** The fields a form sent to a route, and whether the last time was answered (opengewerk#1522). */
   private readonly sentFrom = new WeakMap<object, ReadonlyMap<string, boolean>>()
+
+  /** The record a form wrote to last. */
+  private readonly recordOf = new WeakMap<object, string>()
+
+  /** A form that stays for another record asked for nothing there yet. */
+  private noteRecord(form: object | undefined, record: string): void {
+    if (form !== undefined) {
+      if (this.recordOf.get(form) !== record) {
+        this.sentFrom.delete(form)
+      }
+
+      this.recordOf.set(form, record)
+    }
+  }
 
   private sent(form: object | undefined): ReadonlyMap<string, boolean> {
     return (form === undefined ? undefined : this.sentFrom.get(form)) ?? new Map()
