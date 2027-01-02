@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
@@ -812,6 +812,43 @@ describe('the list of deadlines', () => {
     await waitFor(() => {
       expect(lead().value).toBe('7')
     })
+  })
+
+  it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {
+    server.answer('GET', firstPage, aPage([aDeadline({ ownLeadDays: 2 })]))
+    server.answer('PATCH', '/deadlines/d-1', { message: 'Gerade nicht.' }, 503)
+    list()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Frist zu Paket P-0042 ändern' }))
+    await user.type(screen.getByLabelText('Vorlauf in Tagen'), '7')
+
+    const reached = globalThis.fetch
+
+    // The connection goes while the change is on its way.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        onlineManager.setOnline(false)
+      }
+
+      return reached(path, init)
+    })
+
+    try {
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByText('Gerade nicht.')
+
+      // Nothing failed: the reading waits for the connection.
+      expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+
+      onlineManager.setOnline(true)
+      await waitFor(() => {
+        expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+      })
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it('keeps the list where neither a change nor the reading after it is answered (opengewerk#1522)', async () => {

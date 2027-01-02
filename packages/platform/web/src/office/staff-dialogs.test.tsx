@@ -1,5 +1,5 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -1019,6 +1019,45 @@ describe('the access of somebody', () => {
       expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
     })
     expect(screen.queryByText('Max Mitglied')).toBeNull()
+  })
+
+  it('says that the list is from before where there is no connection to read it anew either (opengewerk#1522)', async () => {
+    staffScreen()
+    await screen.findByText('Max Mitglied')
+    server.answer('PUT', '/staff/u-2/block', { message: 'Gerade nicht.' }, 502)
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Max Mitglied sperren' }))
+
+    const reached = globalThis.fetch
+
+    // The connection goes while the change is on its way.
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        onlineManager.setOnline(false)
+      }
+
+      return reached(path, init)
+    })
+
+    try {
+      await person.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sperren' }),
+      )
+      await screen.findByText('Gerade nicht.')
+
+      // Nothing failed: the reading waits for the connection.
+      expect(await screen.findAllByText(/^Der neue Stand ließ sich nicht laden/)).toHaveLength(1)
+      expect(screen.getByText('Max Mitglied')).toBeTruthy()
+
+      onlineManager.setOnline(true)
+      await waitFor(() => {
+        expect(screen.queryByText(/^Der neue Stand ließ sich nicht laden/)).toBeNull()
+      })
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   describe.each([

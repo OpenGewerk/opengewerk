@@ -27,12 +27,15 @@ interface Asked {
 
 /**
  * Several readings of one page as one, for a single notice above them: the
- * ones that are missing say so themselves, where they would have stood.
+ * ones that are missing say so themselves, where they would have stood. One that
+ * waits for a connection has not failed, and is from before all the same.
  */
 export function together(
-  ...all: readonly (Asked & Pick<UseQueryResult, 'data' | 'error'>)[]
+  ...all: readonly (Asked & Pick<UseQueryResult, 'data' | 'error' | 'isPaused'>)[]
 ): Asked {
-  const failed = all.filter((each) => each.isError && !missing(each))
+  const failed = all.filter(
+    (each) => each.data !== undefined && (each.isError || each.isPaused) && !missing(each),
+  )
 
   return {
     isError: failed.length > 0,
