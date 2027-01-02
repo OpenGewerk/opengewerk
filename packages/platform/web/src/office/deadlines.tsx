@@ -263,8 +263,11 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
   const onRefused = (id: string, refused: Refusal<View> | null) => {
     setRefusal((before) => (refused === null && before?.deadline.id !== id ? before : refused))
-    // Neither a try at another one nor a late answer to it takes away what is said of this one.
-    setLost((before) => before.filter((each) => each.deadline.id !== id))
+    // Only a new try at the same one is done with what is said of it. What got lost by the
+    // time of a refusal is from a later try, on the card opened again.
+    if (refused === null) {
+      setLost((before) => before.filter((each) => each.deadline.id !== id))
+    }
   }
   /** What the card said before it was left has been read. What comes after that has not. */
   const readOn = (id: string | null) => {
@@ -273,8 +276,10 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
   }
 
   const unseen = [
-    ...(refusal === null ? [] : [refusal]),
-    ...lost.filter((each) => each.deadline.id === editing),
+    ...(refusal === null ? [] : [{ ...refusal, key: 'refused' }]),
+    ...lost
+      .filter((each) => each.deadline.id === editing)
+      .map((each) => ({ ...each, key: 'lost' })),
   ].filter((each) => !rows.some((row) => row.id === each.deadline.id))
   const opened = rows.find((row) => row.id === editing) ?? null
   const openedKind =
@@ -379,8 +384,8 @@ export function DeadlineListScreen<View extends DeadlineView, Kind extends Deadl
 
           {pages.isFetching
             ? null
-            : unseen.map(({ deadline, said }) => (
-                <p key={deadline.id} role="alert" className="m-0 text-[13px] text-conflict">
+            : unseen.map(({ deadline, said, key }) => (
+                <p key={key} role="alert" className="m-0 text-[13px] text-conflict">
                   {`${deadline.kindTitle}, ${props.source.name(deadline)}: ${said}`}
                 </p>
               ))}

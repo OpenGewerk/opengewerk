@@ -86,8 +86,8 @@ interface Followed<Draft> {
  * through all the same: a field that was in it stays as typed until something
  * else is read of it, also where somebody sets it back to what stood there before.
  *
- * And `follow` gives one field up: it shows what was read last, and goes on
- * following, whatever was typed or sent of it before.
+ * And `follow` gives one field up: it shows what stands by the last reading or
+ * the last answer to a save, and goes on following, whatever was typed or sent of it before.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
